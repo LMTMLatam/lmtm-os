@@ -188,17 +188,22 @@ export async function ideasSuperRedes(db: Db, clientId: string): Promise<{ lista
     const m = /<!-- clickup:([^\s>]+) -->/.exec(p.description ?? "");
     if (m) porTarea.set(m[1], { identifier: p.identifier ?? "s/n", status: p.status });
   }
-  const ideas = (j.tasks ?? []).map((raw): IdeaSuperRedes => {
+  const { OUR_TAG, TAG_VENCIDA } = await import("./competitor-content.js");
+  const ideas = (j.tasks ?? []).flatMap((raw): IdeaSuperRedes[] => {
     const t = aTarea(raw);
-    return {
+    const pedida = t.tags.includes(TAG_PEDIDO) || TAGS_PEDIDO_LEGACY.some((x) => t.tags.includes(x));
+    const generada = t.tags.includes(TAG_LISTO) || TAGS_LISTO_LEGACY.some((x) => t.tags.includes(x));
+    // Lo viejo del agente no se muestra (24/11): vencida sin revisar, o cerrada sin que nadie pidiera la pieza.
+    if (t.tags.includes(TAG_VENCIDA)) return [];
+    if (t.tags.includes(OUR_TAG) && raw.status?.type === "closed" && !pedida && !generada) return [];
+    return [{
       id: t.id, nombre: t.name, url: t.url, status: raw.status?.status ?? null,
       creada: raw.date_created ? new Date(Number(raw.date_created)).toISOString() : null,
       // El texto completo vive en ClickUp: con la descripción entera eran ~320 KB por cliente (mediana 2.800 caracteres).
       tipo: t.tipo, estado: campo(raw, /^\s*estado/i), aprobacion: campo(raw, /aprobaci[oó]n/i), copy: t.copy && t.copy.length > 900 ? `${t.copy.slice(0, 900)}…` : t.copy,
-      pedida: t.tags.includes(TAG_PEDIDO) || TAGS_PEDIDO_LEGACY.some((x) => t.tags.includes(x)),
-      generada: t.tags.includes(TAG_LISTO) || TAGS_LISTO_LEGACY.some((x) => t.tags.includes(x)),
+      pedida, generada,
       productor: porTarea.get(t.id) ?? null,
-    };
+    }];
   });
   ideas.sort((a, b) => (b.creada ?? "").localeCompare(a.creada ?? ""));
   return { listaId, ideas };

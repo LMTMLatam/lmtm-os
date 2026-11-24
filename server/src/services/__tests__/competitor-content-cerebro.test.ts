@@ -55,7 +55,31 @@ describe("memoriaEnTexto (lo que leen el chat y lmtmGetClientBrain)", () => {
 
 describe("destinoDeIdeas", () => {
   const idea = (o: Partial<SrTask>): SrTask =>
-    ({ name: "idea", ours: true, aprobacion: null, estado: null, objetivo: null, enCurso: false, cerrada: false, score: null, devolucion: null, ...o });
+    ({ name: "idea", ours: true, aprobacion: null, estado: null, objetivo: null, enCurso: false, cerrada: false, creada: null, vencida: false, pedida: false, score: null, devolucion: null, ...o });
+  const hoy = Date.parse("2026-11-24T12:00:00Z");
+  const haceDias = (d: number) => hoy - d * 86_400_000;
+
+  it("abierta, sin tocar y de más de 30 días vence: no es pendiente ni descarte", () => {
+    const d = destinoDeIdeas([idea({ creada: haceDias(45) }), idea({ creada: haceDias(10) })], hoy);
+    expect(d.vencidas).toHaveLength(1);
+    expect(d.pending).toBe(1);
+    expect(d.cerradas).toHaveLength(0);
+  });
+  it("con puntuación o devolución no vence: el equipo la miró", () => {
+    const d = destinoDeIdeas([idea({ creada: haceDias(45), score: 3 }), idea({ creada: haceDias(45), devolucion: "falta el dato" })], hoy);
+    expect(d.vencidas).toHaveLength(0);
+    expect(d.pending).toBe(2);
+  });
+  it("cerrada con la etiqueta de vencida sigue siendo vencida, no descarte del equipo", () => {
+    const d = destinoDeIdeas([idea({ cerrada: true, vencida: true, creada: haceDias(45) })], hoy);
+    expect(d.vencidas).toHaveLength(1);
+    expect(d.cerradas).toHaveLength(0);
+  });
+  it("pedir la pieza es adoptarla aunque sea vieja", () => {
+    const d = destinoDeIdeas([idea({ pedida: true, creada: haceDias(45) })], hoy);
+    expect(d.taken).toHaveLength(1);
+    expect(d.vencidas).toHaveLength(0);
+  });
 
   it("cerrada sin tomar es descarte, no pendiente", () => {
     const d = destinoDeIdeas([idea({ cerrada: true }), idea({ cerrada: true }), idea({})]);

@@ -760,7 +760,7 @@ export async function sweepDailyIdeas(db: Db): Promise<{ clients: number; create
 // posts as good as the team's, and eventually a fully automatic pipeline.
 
 const FEEDBACK_KEY = "super-redes-feedback";
-const OUR_TAG = "idea-lmtm-os";
+export const OUR_TAG = "idea-lmtm-os";
 
 type SrCustomField = {
   name?: string;
@@ -782,6 +782,12 @@ export type SrTask = {
   name: string; ours: boolean; aprobacion: string | null; estado: string | null; objetivo: string | null;
   /** Estado de ClickUp: el equipo la movió a trabajo («in progress») o la cerró. */
   enCurso: boolean; cerrada: boolean;
+  /** Cuándo se creó (ms), si ClickUp lo dice. */
+  creada: number | null;
+  /** Lleva la etiqueta de vencida (ver TAG_VENCIDA). */
+  vencida: boolean;
+  /** El equipo pidió la pieza («generar contenido») o ya está hecha: eso es adoptarla. */
+  pedida: boolean;
   /** "Puntuación" (1-5) que el equipo le puso a la idea — señal fina de calidad. */
   score: number | null;
   /** "Devolución" escrita del equipo — la señal de aprendizaje más fuerte. */
@@ -799,7 +805,7 @@ function scoreOf(f: SrCustomField | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-async function readSuperRedesTasks(db: Db, clientId: string): Promise<SrTask[] | null> {
+async function readSuperRedesTasks(db: Db, clientId: string): Promise<{ listId: string; tasks: SrTask[] } | null> {
   const token = process.env.CLICKUP_API_TOKEN?.trim();
   if (!token) return null;
   const H = { Authorization: token, "Content-Type": "application/json" };
@@ -831,8 +837,11 @@ async function readSuperRedesTasks(db: Db, clientId: string): Promise<SrTask[] |
   const nacimiento = await nacimientoCarpeta(token, client.folderId);
   const noCopiadas = tareas.filter((t) => !nacioConLaCarpeta(Number(t.date_created) || null, nacimiento));
   const propias = sinPlantilla(noCopiadas, (t) => t.name ?? "", await nombresDePlantilla(token), client.folderId);
+  const { TAG_PEDIDO, TAG_LISTO, TAGS_PEDIDO_LEGACY, TAGS_LISTO_LEGACY } = await import("./video-higgsfield.js");
+  const deProduccion = new Set([TAG_PEDIDO, TAG_LISTO, ...TAGS_PEDIDO_LEGACY, ...TAGS_LISTO_LEGACY].map(norm));
   const mapped = propias
     .map((t) => {
+      const tags = (t.tags ?? []).map((tg) => norm(tg.name ?? ""));
       const cfs = t.custom_fields ?? [];
       const byName = (n: string) => cfs.find((c) => norm(c.name ?? "") === norm(n));
       const txt = (f: SrCustomField | undefined) =>
@@ -843,10 +852,13 @@ async function readSuperRedesTasks(db: Db, clientId: string): Promise<SrTask[] |
       return {
         id: t.id ?? "",
         name: (t.name ?? "").trim(),
-        ours: (t.tags ?? []).some((tg) => norm(tg.name ?? "") === OUR_TAG),
+        ours: tags.includes(OUR_TAG),
         // ClickUp: «custom» = cualquier estado entre el inicial y el cierre.
         enCurso: t.status?.type === "custom",
         cerrada: t.status?.type === "closed" || t.status?.type === "done",
+        creada: Number(t.date_created) || null,
+        vencida: tags.includes(TAG_VENCIDA),
+        pedida: tags.some((x) => deProduccion.has(x)),
         aprobacion: dropdownLabel(byName("Aprobación de cliente")),
         estado: dropdownLabel(byName("Estado de producción")),
         objetivo: dropdownLabel(byName("Objetivo de contenido")),
@@ -873,26 +885,66 @@ async function readSuperRedesTasks(db: Db, clientId: string): Promise<SrTask[] |
     } catch { /* best-effort por tarea */ }
     await new Promise((res) => setTimeout(res, 120));
   }
-  return mapped;
+  return { listId: list.id, tasks: mapped };
 }
 
 const isApproved = (t: SrTask) => /aprobad/i.test(t.aprobacion ?? "");
-// "Taken" = the team engaged with it: client review, or produced past IDEA.
-const isTaken = (t: SrTask) => isApproved(t) || /revisi/i.test(t.aprobacion ?? "") || (!!t.estado && !/^idea$/i.test(t.estado)) || t.enCurso;
+// "Taken" = the team engaged with it: client review, produced past IDEA, moved
+// it to work in ClickUp, or asked for the piece.
+const isTaken = (t: SrTask) => isApproved(t) || /revisi/i.test(t.aprobacion ?? "") || (!!t.estado && !/^idea$/i.test(t.estado)) || t.enCurso || t.pedida;
+
+/** La etiqueta de una idea del agente que venció sin que nadie la revisara. */
+export const TAG_VENCIDA = "idea-vencida";
+/** Días sin que nadie la toque para que una idea del agente venza. */
+export const VENCE_EN_DIAS = 30;
 
 /**
  * Qué pasó con las ideas del agente que siguen en la lista. Pura.
  *
- * Cerrada sin haberla tomado = el equipo la descartó sin borrarla. Antes las
- * cerradas contaban como pendientes: 96 ideas que el equipo ya había cerrado
- * tenían frenado el generador de LMTM (24/11). Y una idea «in progress» no
- * contaba como tomada, así que el destilado la daba por rechazada.
+ * - Cerrada sin haberla tomado = descartada sin borrarla. Antes contaban como
+ *   pendientes: 96 ideas cerradas en bloque el 28/09 tenían frenado el
+ *   generador de LMTM (24/11).
+ * - Vencida = más de VENCE_EN_DIAS días abierta sin que nadie la tocara (sin
+ *   tomar, sin puntuar, sin devolución). No es un rechazo ni una pendiente: al
+ *   24/11 había ~130 por cliente, y mientras contaban como pendientes frenaban
+ *   el generador en 53 clientes aunque las ideas nuevas fueran mejores.
+ * - «in progress» o la pieza pedida cuentan como tomadas.
  */
-export function destinoDeIdeas(ours: SrTask[]) {
+export function destinoDeIdeas(ours: SrTask[], ahora = Date.now()) {
   const approved = ours.filter(isApproved);
   const taken = ours.filter((t) => isTaken(t) && !isApproved(t));
-  const cerradas = ours.filter((t) => t.cerrada && !isTaken(t));
-  return { approved, taken, cerradas, pending: ours.length - approved.length - taken.length - cerradas.length };
+  const vieja = (t: SrTask) => t.creada != null && ahora - t.creada > VENCE_EN_DIAS * 86_400_000;
+  const vencidas = ours.filter((t) => !isTaken(t) && (t.vencida || (!t.cerrada && t.score == null && !t.devolucion && vieja(t))));
+  const cerradas = ours.filter((t) => t.cerrada && !isTaken(t) && !t.vencida);
+  return { approved, taken, cerradas, vencidas, pending: ours.length - approved.length - taken.length - cerradas.length - vencidas.length };
+}
+
+/**
+ * Cierra en ClickUp las ideas vencidas: así lo viejo no le aparece más al equipo
+ * (ni en la ficha del panel). La etiqueta va PRIMERO: una idea cerrada sin la
+ * etiqueta se leería como descartada por el equipo. Devuelve cuántas cerró.
+ */
+async function vencerEnClickUp(listId: string, ids: string[]): Promise<number> {
+  const token = process.env.CLICKUP_API_TOKEN?.trim();
+  if (!token || ids.length === 0) return 0;
+  const H = { Authorization: token, "Content-Type": "application/json" };
+  const lista = await fetch(`${CU_API}/list/${listId}`, { headers: H });
+  if (!lista.ok) return 0;
+  const { statuses } = (await lista.json()) as { statuses?: Array<{ status?: string; type?: string }> };
+  const cierre = statuses?.find((s) => s.type === "closed")?.status;
+  if (!cierre) return 0;
+  // ClickUp corta a los 100 pedidos por minuto por token, y el token lo comparte todo el servidor.
+  const pausa = () => new Promise((r) => setTimeout(r, 700));
+  let cerradas = 0;
+  for (const id of ids) {
+    const tag = await fetch(`${CU_API}/task/${id}/tag/${encodeURIComponent(TAG_VENCIDA)}`, { method: "POST", headers: H }).catch(() => null);
+    await pausa();
+    if (!tag?.ok) continue;
+    const res = await fetch(`${CU_API}/task/${id}`, { method: "PUT", headers: H, body: JSON.stringify({ status: cierre }) }).catch(() => null);
+    await pausa();
+    if (res?.ok) cerradas += 1;
+  }
+  return cerradas;
 }
 
 /**
@@ -903,8 +955,9 @@ export function destinoDeIdeas(ours: SrTask[]) {
 export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{ updated: boolean; pending?: number }> {
   const companyId = await resolveCompanyId(db, clientId);
   if (!companyId) return { updated: false };
-  const tasks = await readSuperRedesTasks(db, clientId).catch(() => null);
-  if (!tasks) return { updated: false };
+  const leidas = await readSuperRedesTasks(db, clientId).catch(() => null);
+  if (!leidas) return { updated: false };
+  const { listId, tasks } = leidas;
   const ours = tasks.filter((t) => t.ours);
   const team = tasks.filter((t) => !t.ours);
   if (ours.length === 0) {
@@ -929,8 +982,14 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
     .filter((p) => !have.has(norm(p.title)))
     .map((p) => p.title);
 
-  const { approved, taken, cerradas, pending } = destinoDeIdeas(ours);
+  const { approved, taken, cerradas, vencidas, pending } = destinoDeIdeas(ours);
   const descartadas = discarded.length + cerradas.length;
+  // Hasta 40 por vuelta (~1 min de ClickUp por cliente): las ~130 viejas de cada cliente se cierran en unos días.
+  const porCerrar = vencidas.filter((t) => !t.cerrada && t.id).slice(0, 40).map((t) => t.id as string);
+  if (porCerrar.length > 0) {
+    const n = await vencerEnClickUp(listId, porCerrar).catch(() => 0);
+    console.log(`[ideas] ${n} de ${porCerrar.length} ideas vencidas cerradas en ClickUp (cliente ${clientId})`);
+  }
   const teamTaken = team.filter(isTaken);
   const ourRate = ours.length ? Math.round(((approved.length + taken.length) / ours.length) * 100) : 0;
   const teamRate = team.length ? Math.round((teamTaken.length / team.length) * 100) : 0;
@@ -963,7 +1022,7 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
         : "",
       `Aprobadas/tomadas del agente (${approved.length + taken.length}):\n${fmt([...approved, ...taken]) || "(ninguna)"}`,
       `\nDescartadas del agente (${descartadas}):\n${[...discarded.slice(0, 15).map((n) => `- ${n} (borrada)`), ...cerradas.slice(0, 10).map((t) => `- ${t.name} (cerrada)`)].join("\n") || "(ninguna)"}`,
-      `\nTodavía sin revisar: ${pending}.`,
+      `\nTodavía sin revisar: ${pending}. Vencidas sin que nadie las revisara (más de ${VENCE_EN_DIAS} días): ${vencidas.length}. Ninguna de las dos cosas es un rechazo.`,
       `\nPosteos del equipo tomados/aprobados (referencia de calidad, ${teamTaken.length}):\n${fmt(teamTaken) || "(sin posteos del equipo)"}`,
     ].filter(Boolean).join("\n");
     bullets = (await aiNarrative(system, user).catch(() => null))?.trim() ?? "";
@@ -1029,7 +1088,7 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
   const today = new Date().toISOString().slice(0, 10);
   const content = [
     `Feedback Super Redes (auto, ${today}) — destino de las ideas del agente en la lista "Super Redes Sociales":`,
-    `- Ideas del agente: ${ours.length} en la lista → ${approved.length} aprobadas, ${taken.length} tomadas (revisión/producción), ${pending} pendientes. Descartadas por el equipo (borradas, renombradas o cerradas): ${descartadas}.`,
+    `- Ideas del agente: ${ours.length} en la lista → ${approved.length} aprobadas, ${taken.length} tomadas (revisión/producción), ${pending} pendientes, ${vencidas.length} vencidas (más de ${VENCE_EN_DIAS} días sin que nadie las revisara: no son rechazo). Descartadas por el equipo (borradas, renombradas o cerradas): ${descartadas}.`,
     `- Tasa de adopción: agente ${ourRate}% vs equipo ${teamRate}%. Meta: igualar o superar al equipo de forma sostenida — ahí el pipeline pasa a 100% automático.`,
     avgScore != null ? `- Puntuación del equipo: promedio ${avgScore.toFixed(1)}/5 sobre ${scored.length} idea${scored.length === 1 ? "" : "s"} puntuada${scored.length === 1 ? "" : "s"}.` : "",
     devolucionLines.length ? `- Devoluciones del equipo (aplicar a rajatabla en la próxima tanda):\n${devolucionLines.join("\n")}` : "",
@@ -1180,6 +1239,8 @@ async function readClientPostNames(db: Db, clientId: string): Promise<string[] |
       // cerró el loop: ideas sobre el píxel → review «agencia especializada en
       // píxel» → más ideas sobre el píxel (LMTM, 07/07 a 24/11).
       if ((t.tags ?? []).some((tg) => norm(tg.name ?? "") === OUR_TAG)) continue;
+      // Una tarea para una persona («[HUMANO · …] Pegar las 6 piezas…») no es un posteo.
+      if (/^\s*\[HUMANO/i.test(t.name ?? "")) continue;
       if (t.name && !nacioConLaCarpeta(Number(t.date_created) || null, nacimiento)) names.push(t.name.trim());
     }
   }
