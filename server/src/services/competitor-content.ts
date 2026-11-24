@@ -11,7 +11,8 @@ import { competitors, contentIdeas, clients, clientMemory, videoReferences, cont
 import { and, desc, eq, gte, lte, ne } from "drizzle-orm";
 import { aiNarrative } from "./agency-ops.js";
 import { getRedesCalendar } from "./clickup-sync.js";
-import { getBrainContext, upsertMemory, hasMemory } from "./customer-brain.js";
+import { getClientBrain, upsertMemory, AVISO_SUPUESTOS } from "./customer-brain.js";
+import { curarMemoria } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { NON_LATIN_RE } from "./entrega-checks.js";
 import { bloqueDeAngulos } from "./angulos-creativos.js";
@@ -196,6 +197,36 @@ async function queFuncionaBlock(db: Db, client: { id: string; industry: string |
   }
 }
 
+// Alertas de la operación (saldo, tracking roto, script caído) y a quién se le
+// escribe del lado del cliente: sirven para trabajar la cuenta, no para pensar posteos.
+const fueraDeIdeas = (m: { kind: string; key: string }) => m.kind === "risk" || m.kind === "event" || m.key === "decisor";
+
+/**
+ * El cerebro del cliente para pensar contenido. Pura.
+ *
+ * Antes se usaba el recorte de 2.500 caracteres de getBrainContext: a LMTM le
+ * entraban siempre las mismas tres notas fijadas y el feedback se cortaba antes
+ * de sus lecciones — 92 de 127 ideas salieron sobre el píxel (24/11). Ahora es
+ * la memoria curada que lee un agente con lmtmCliente (sin vencidas ni
+ * repetidas, con tope por tipo), con el feedback del equipo ENTERO y sin las
+ * alertas de operación: de una («clics sin leads = revisar el píxel») nació ese loop.
+ */
+export function cerebroParaIdeas(
+  rows: Array<{ kind: string; key: string; content: string; pinned: boolean; confidence: unknown; updatedAt: Date | string }>,
+  ahora = new Date(),
+): string {
+  const notas = curarMemoria(rows.filter((m) => m.key !== FEEDBACK_KEY && !fueraDeIdeas(m)), ahora, 4);
+  const lineas = notas.map((m) => {
+    const tope = m.key === "enfoque-tecnico" ? 1500 : 400;
+    return `- [${m.kind}]${m.supuesto ? " SUPUESTO:" : ""} ${m.content.length > tope ? `${m.content.slice(0, tope - 1)}…` : m.content}`;
+  });
+  const feedback = rows.find((m) => m.key === FEEDBACK_KEY)?.content.trim();
+  return [notas.some((m) => m.supuesto) ? AVISO_SUPUESTOS : "", lineas.join("\n"), feedback ?? ""].filter(Boolean).join("\n\n");
+}
+
+const OPERACION_NO_ES_TEMA =
+  "Las notas de la memoria sobre la operación de la cuenta (saldo, cuentas publicitarias, píxel o tracking, scripts, incidentes, tareas internas) son contexto de trabajo de la agencia, NO temas de contenido: nunca las conviertas en una idea.";
+
 const USAR_LO_QUE_FUNCIONA =
   "Si el contexto trae 'QUÉ FUNCIONA EN ORGÁNICO' o 'LO QUE LE FUNCIONA A LA COMPETENCIA', elegí ángulos y formatos que rinden en el rubro, en la cuenta o en la competencia (o reutilizá una publicación que dobló lo normal con una vuelta nueva) y nombrá el dato en el rationale (por ejemplo: 'cliente-real rinde 1,9× en inmobiliaria'). Esos son los únicos datos de performance que podés citar. De la competencia se toma el ángulo, nunca el texto.";
 
@@ -216,7 +247,7 @@ export async function generateContentPlan(db: Db, clientId: string): Promise<{ b
   }
 
   const comps = await db.select().from(competitors).where(eq(competitors.clientId, clientId));
-  const brain = await getBrainContext(db, clientId, 2500).catch(() => "");
+  const brain = await getClientBrain(db, clientId).then((m) => cerebroParaIdeas(m)).catch(() => "");
 
   const compBlock = comps.length
     ? comps.map((c) => {
@@ -236,6 +267,7 @@ export async function generateContentPlan(db: Db, clientId: string): Promise<{ b
     GROUNDING_RULE,
     fechaDeHoy(),
     "Si el contexto del cliente incluye 'Feedback Super Redes', aplicalo a rajatabla: más de los patrones que el equipo aprueba, nada de lo que descarta.",
+    OPERACION_NO_ES_TEMA,
     // La voz de la marca, aprendida de lo que el cliente YA publicó. Sin esto el
     // copy salía correcto pero genérico: la misma pieza le servía a una
     // inmobiliaria y a una peluquería. Ver marca-aprendida.ts.
@@ -643,7 +675,7 @@ export async function generateDailyIdeaForClient(db: Db, clientId: string): Prom
   if (today) return { created: false };
 
   const comps = await db.select().from(competitors).where(eq(competitors.clientId, clientId));
-  const brain = await getBrainContext(db, clientId, 2500).catch(() => "");
+  const brain = await getClientBrain(db, clientId).then((m) => cerebroParaIdeas(m)).catch(() => "");
   const compBlock = comps.length
     ? comps.map((c) => `- ${c.name}${c.notes ? ` — ${c.notes}` : ""}`).join("\n")
     : "(sin competidores cargados)";
@@ -659,6 +691,7 @@ export async function generateDailyIdeaForClient(db: Db, clientId: string): Prom
     GROUNDING_RULE,
     fechaDeHoy(),
     "Si el contexto del cliente incluye 'Feedback Super Redes', aplicalo a rajatabla: más de los patrones que el equipo aprueba, nada de lo que descarta.",
+    OPERACION_NO_ES_TEMA,
     USAR_LO_QUE_FUNCIONA,
     'Respondé SOLO con un array JSON de UN elemento: [{"kind":"posteo","format":"<UNA de: Post|Photo Post|Story|Carrusel|Tips y Trucos|Guia|Clip corto|Reel|Video Largo|Vivo|Articulo|Blog>","title":"la idea en una línea","copy":"la idea CERRADA según el spec de abajo","objetivo":"COMERCIAL|ENGAGMENT|CONCEPTO","rationale":"en qué se diferencia de la competencia"}]',
     IDEA_CERRADA_SPEC,
@@ -1078,16 +1111,26 @@ export async function backfillIdeasToSuperRedes(db: Db): Promise<{ clients: numb
 
 const CONTENT_REVIEW_KEY = "content-review-posts";
 
-/** Read task names from the client's "Redes Sociales" + "Super Redes Sociales"
- * ClickUp lists (for the one-time content review). Best-effort. */
-async function readClientPostNames(db: Db, clientId: string): Promise<string[]> {
+/** La review se rehace cada 30 días, y una vez todas las anteriores al 24/11/26:
+ *  esas leyeron también las ideas del propio agente (ver readClientPostNames). Pura. */
+export function reviewVencida(hecha: Date | string, ahora = Date.now()): boolean {
+  return new Date(hecha).getTime() < Math.max(Date.parse("2026-11-24"), ahora - 30 * 86_400_000);
+}
+
+/** Títulos de los posteos del EQUIPO en "Redes Sociales" + "Super Redes Sociales"
+ * + "Producción de video". null = no se puede leer (sin token o sin carpeta);
+ * [] = se leyó y el equipo no tiene posteos. Si ClickUp falla, tira: una lista
+ * que no se leyó no es una lista vacía. */
+async function readClientPostNames(db: Db, clientId: string): Promise<string[] | null> {
   const token = process.env.CLICKUP_API_TOKEN?.trim();
-  if (!token) return [];
+  if (!token) return null;
   const [client] = await db.select({ folderId: clients.clickupFolderId }).from(clients).where(eq(clients.id, clientId));
   const folderId = client?.folderId;
-  if (!folderId) return [];
+  if (!folderId) return null;
   const H = { Authorization: token, "Content-Type": "application/json" };
-  const lists = (await (await fetch(`${CU_API}/folder/${folderId}/list?archived=false`, { headers: H })).json()) as {
+  const resListas = await fetch(`${CU_API}/folder/${folderId}/list?archived=false`, { headers: H });
+  if (!resListas.ok) throw new Error(`ClickUp ${resListas.status} al listar la carpeta ${folderId}`);
+  const lists = (await resListas.json()) as {
     lists?: Array<{ id: string; name: string }>;
   };
   // "Redes Sociales" + "Super Redes Sociales" + "Producción de video": las
@@ -1102,36 +1145,46 @@ async function readClientPostNames(db: Db, clientId: string): Promise<string[]> 
   const nacimiento = await nacimientoCarpeta(token, folderId);
   const names: string[] = [];
   for (const l of targets) {
-    try {
-      const r = (await (await fetch(`${CU_API}/list/${l.id}/task?include_closed=true&page=0`, { headers: H })).json()) as {
-        tasks?: Array<{ name: string; date_created?: string }>;
-      };
-      for (const t of r.tasks ?? []) {
-        if (t.name && !nacioConLaCarpeta(Number(t.date_created) || null, nacimiento)) names.push(t.name.trim());
-      }
-    } catch { /* best-effort per list */ }
+    const res = await fetch(`${CU_API}/list/${l.id}/task?include_closed=true&page=0`, { headers: H });
+    if (!res.ok) throw new Error(`ClickUp ${res.status} al leer la lista ${l.name}`);
+    const r = (await res.json()) as {
+      tasks?: Array<{ name: string; date_created?: string; tags?: Array<{ name?: string }> }>;
+    };
+    for (const t of r.tasks ?? []) {
+      // Las ideas del propio agente no son «lo que publica el cliente». Leerlas
+      // cerró el loop: ideas sobre el píxel → review «agencia especializada en
+      // píxel» → más ideas sobre el píxel (LMTM, 07/07 a 24/11).
+      if ((t.tags ?? []).some((tg) => norm(tg.name ?? "") === OUR_TAG)) continue;
+      if (t.name && !nacioConLaCarpeta(Number(t.date_created) || null, nacimiento)) names.push(t.name.trim());
+    }
   }
   return sinPlantilla(names, (n) => n, await nombresDePlantilla(token), folderId).slice(0, 120);
 }
 
 /**
- * ONE-TIME per client: review the posts already in its ClickUp lists, distill
- * what the client publishes (tipos, objetivos, tono, formatos, rubro) and save
- * that to the client's brain (memory) so every future idea is grounded in it.
- * Idempotent — skips a client that already has the review memory.
+ * Review the posts the TEAM has in the client's ClickUp lists, distill what the
+ * client publishes (tipos, objetivos, tono, formatos, rubro) and save that to
+ * the client's brain (memory) so every future idea is grounded in it.
+ * Skips a client whose review is still fresh (see reviewVencida).
  */
 export async function reviewClientContentOnce(db: Db, clientId: string): Promise<{ reviewed: boolean }> {
   const companyId = await resolveCompanyId(db, clientId);
   if (!companyId) return { reviewed: false };
-  // Idempotent: skip if we already reviewed this client. Check the memory table
-  // by key directly — scanning the truncated brain context missed the entry once
-  // a client's brain grew past the char cap, re-running the AI review every boot.
-  if (await hasMemory(db, clientId, CONTENT_REVIEW_KEY).catch(() => false)) return { reviewed: false };
+  // Se mira la tabla por clave, no el contexto recortado del cerebro: ahí la
+  // entrada se perdía y la review se rehacía en cada arranque.
+  const esLaReview = and(eq(clientMemory.clientId, clientId), eq(clientMemory.key, CONTENT_REVIEW_KEY));
+  const [previa] = await db.select({ updatedAt: clientMemory.updatedAt }).from(clientMemory).where(esLaReview).limit(1);
+  if (previa && !reviewVencida(previa.updatedAt)) return { reviewed: false };
 
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) return { reviewed: false };
   const names = await readClientPostNames(db, clientId);
-  if (names.length === 0) return { reviewed: false };
+  if (!names) return { reviewed: false };
+  if (names.length === 0) {
+    // Sin posteos del equipo no hay qué reseñar: la review que hubiera salió de las ideas del agente.
+    if (previa) await db.delete(clientMemory).where(esLaReview);
+    return { reviewed: false };
+  }
 
   const system = [
     "Sos analista de contenido de LMTM. Te paso los títulos de los posteos que un cliente ya tiene cargados en ClickUp.",
@@ -1151,7 +1204,7 @@ export async function reviewClientContentOnce(db: Db, clientId: string): Promise
   return { reviewed: true };
 }
 
-/** One-time review sweep across all active clients (skips already-reviewed). */
+/** Review sweep across all active clients (skips the ones with a fresh review). */
 export async function sweepContentReviewOnce(db: Db): Promise<{ clients: number; reviewed: number }> {
   const rows = await activeClients(db);
   let reviewed = 0;
@@ -1169,9 +1222,9 @@ let contentTimer: ReturnType<typeof setInterval> | null = null;
 
 export function initContentIdeas(db: Db): void {
   if (contentTimer) return;
-  // Boot: (1) ONE-TIME content review to seed each client's brain from its
-  // existing posts, then (2) create today's idea for any client missing one.
-  // The review is idempotent, so this only does real work the first time.
+  // Boot: (1) content review to seed each client's brain from the team's
+  // posts, then (2) create today's idea for any client missing one.
+  // The review only does real work when it's missing or stale (reviewVencida).
   setTimeout(() => {
     void (async () => {
       const rev = await sweepContentReviewOnce(db).catch((e) => {
