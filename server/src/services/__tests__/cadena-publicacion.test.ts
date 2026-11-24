@@ -45,6 +45,16 @@ describe("aviso de publicación sin agente", () => {
     expect(t.indexOf("Se pierden")).toBeLessThan(t.indexOf("Make no despacha"));
   });
 
+  it("un post a las 04:00 en punto no tiene horario cargado: se suma a lo que le falta", () => {
+    const t = armarAvisoCadena([], [
+      { ...cliente, id: "h", nombre: "POST 62", fecha: "2026-11-30T07:00:00.000Z", falta: ["copy"] }, // 04:00 de Argentina
+      { ...cliente, id: "i", nombre: "POST 63", fecha: "2026-11-30T18:00:00.000Z", falta: ["aprobación"] },
+    ])!;
+    expect(t).toContain("«POST 62»: falta copy / horario");
+    expect(t).toContain("«POST 63»: falta aprobación\n");
+    expect(t).toContain("Los de las 04:00 no tienen horario");
+  });
+
   it("sin calendario pero con publicaciones en la red no es una falla, y se dice", () => {
     const t = armarAvisoCadena([rota("TAMARINDO", "sin_calendario", { publicoEnLaSemana: 10 }), rota("HANSHI", "sin_calendario", { publicoEnLaSemana: 0 })], [])!;
     const sinCalendario = t.slice(t.indexOf("Sin calendario cargado"), t.indexOf("No es falla"));

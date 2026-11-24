@@ -460,6 +460,13 @@ export function fechaDePost(iso: string): string {
 }
 
 /**
+ * Puro. Un post a las 04:00 en punto de Argentina no tiene horario: verificado el 09/11/2026 (SKYGARDEN, IKIGAI), el
+ * script de la planilla deja esa hora fija cuando la celda «Horario» de la fila está vacía. Es un dato que falta, no
+ * una hora elegida: el 24/11 eran 9 de los 19 posts por perderse.
+ */
+export const sinHorario = (iso: string) => / 04:00$/.test(fechaDePost(iso));
+
+/**
  * Puro. El aviso diario de publicación, ordenado por lo que se pierde primero (24/11). Las partes son las del
  * mensaje que armaba el agente (skill lmtm-ejemplos-alertas): lo que se pierde si no se completa, con su fecha;
  * lo que está roto, por eslabón; y lo que parece roto y no lo está. null si no hay nada para decir.
@@ -475,9 +482,10 @@ export function armarAvisoCadena(rotas: CadenaRota[], porPerder: PostPorPerder[]
     lineas.push(`*⏳ Se pierden si no se completan antes (próximos ${DIAS_POR_PERDER} días)*`);
     const ordenados = [...porPerder].sort((a, b) => a.fecha.localeCompare(b.fecha));
     for (const p of ordenados.slice(0, 20)) {
-      lineas.push(`• ${fechaDePost(p.fecha)} · ${p.cliente} — «${Array.from(p.nombre).slice(0, 70).join("")}»: falta ${p.falta.join(" / ") || "completar"}`);
+      lineas.push(`• ${fechaDePost(p.fecha)} · ${p.cliente} — «${Array.from(p.nombre).slice(0, 70).join("")}»: falta ${[...p.falta, ...(sinHorario(p.fecha) ? ["horario"] : [])].join(" / ") || "completar"}`);
     }
     if (ordenados.length > 20) lineas.push(`• …y ${ordenados.length - 20} más`);
+    if (ordenados.some((p) => sinHorario(p.fecha))) lineas.push("_Los de las 04:00 no tienen horario: la celda «Horario» de la planilla está vacía y el post queda a esa hora fija._");
     lineas.push("_Al llegar la fecha el despachador los descarta en silencio: hay que completarlos ANTES, aprobar después no sirve._", "");
   }
   const orden = (Object.keys(ORDEN_AVISO) as Eslabon[]).sort((a, b) => ORDEN_AVISO[a] - ORDEN_AVISO[b]);
