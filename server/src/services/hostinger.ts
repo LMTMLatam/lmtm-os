@@ -181,15 +181,23 @@ const vulns = resumenVulns;
 // el del grupo hotelero (18/11/26); left/top negativos, el de SRP (08/11/26).
 const ESTILO_OCULTO = /(left|top)\s*:\s*-\d{3,}px|display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])|opacity\s*:\s*0(?![.\d])|(?:^|;)\s*height\s*:\s*[0-2](?:\.\d+)?px/i;
 const APERTURA_OCULTA = /<(div|p|span|section)\b[^>]*\sstyle\s*=\s*["']([^"']*)["'][^>]*>/gi;
-const SPAM = /casino|casinò|tragamonedas|apuestas|\bbet\b|1xbet|slots?\b|póker|poker|viagra|cialis|préstamo|loan|porn|escort|gambling|jeux en ligne|spielautomaten|kasino/i;
+const SPAM = /casino|casinò|tragamonedas|apuestas|\bbet\b|1xbet|slots?\b|póker|poker|viagra|cialis|préstamo|loan|porn|escort|gambling|jeux en ligne|spielautomaten|kasino|kasyn|καζίν|казино|ставк|betting|jackpot|wager/i;
+/**
+ * Los dos estilos que solo usa el spam de SEO: sacar el bloque de la pantalla o dejarlo de 1 px de alto. Un sitio no
+ * le esconde así a la gente un enlace a OTRO sitio: con esto alcanza, sin palabra clave. 24/11: en ellibertador-hotel
+ * quedaban 17 bloques así en la portada (polaco, griego, ucraniano, «chicken road game», Betwinner) y el detector
+ * marcaba 1, porque pedía «casino» o «bet»; el limpiador contestaba «no había nada para cambiar» desde el 20/11.
+ * display:none y los demás siguen pidiendo palabra clave: los usan menús y avisos legítimos.
+ */
+const CAMUFLADO = /(left|top)\s*:\s*-\d{3,}px|(?:^|;)\s*height\s*:\s*[0-2](?:\.\d+)?px/i;
 const TOPE_BLOQUE = 200_000;
 
 /**
  * Bloques con estilo oculto, ENTEROS: la etiqueta que abre hasta la que la cierra, contando las anidadas
  * (cortar en el primer cierre dejaba el resto del bloque visible). Solo los de más afuera. Pura.
  */
-export function bloquesOcultos(html: string): Array<{ inicio: number; fin: number; cuerpo: string }> {
-  const out: Array<{ inicio: number; fin: number; cuerpo: string }> = [];
+export function bloquesOcultos(html: string): Array<{ inicio: number; fin: number; cuerpo: string; estilo: string }> {
+  const out: Array<{ inicio: number; fin: number; cuerpo: string; estilo: string }> = [];
   let desde = 0;
   for (const m of html.matchAll(APERTURA_OCULTA)) {
     if (m.index! < desde || !ESTILO_OCULTO.test(m[2])) continue;
@@ -203,7 +211,7 @@ export function bloquesOcultos(html: string): Array<{ inicio: number; fin: numbe
       if (nivel === 0) { fin = t.index + t[0].length; break; }
     }
     if (fin < 0) continue; // sin cierre: no se toca lo que no se puede delimitar
-    out.push({ inicio: m.index!, fin, cuerpo: html.slice(m.index! + m[0].length, fin) });
+    out.push({ inicio: m.index!, fin, cuerpo: html.slice(m.index! + m[0].length, fin), estilo: m[2] });
     desde = fin;
   }
   return out;
@@ -217,10 +225,10 @@ export function bloquesOcultos(html: string): Array<{ inicio: number; fin: numbe
 export function spamOculto(html: string, dominio: string): Array<{ texto: string; links: string[] }> {
   const propio = dominio.replace(/^www\./, "").split(".").slice(-3).join(".");
   const out: Array<{ texto: string; links: string[] }> = [];
-  for (const { cuerpo } of bloquesOcultos(html)) {
+  for (const { cuerpo, estilo } of bloquesOcultos(html)) {
     const links = [...cuerpo.matchAll(/href=["'](https?:\/\/[^"']+)["']/gi)].map((x) => x[1]).filter((u) => !u.includes(propio));
     const texto = cuerpo.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    if (links.length > 0 && (SPAM.test(texto) || SPAM.test(links.join(" ")) || /dofollow/i.test(cuerpo))) out.push({ texto: texto.slice(0, 200), links });
+    if (links.length > 0 && (CAMUFLADO.test(estilo) || SPAM.test(texto) || SPAM.test(links.join(" ")) || /dofollow/i.test(cuerpo))) out.push({ texto: texto.slice(0, 200), links });
   }
   return out;
 }

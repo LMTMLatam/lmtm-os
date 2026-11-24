@@ -84,4 +84,22 @@ describe("spam oculto", () => {
     const r = spamOculto(html, "ellibertador-hotel.com.ar");
     expect(r.map((x) => x.links)).toEqual([["https://stake3.org/"]]);
   });
+
+  it("un bloque camuflado con enlace ajeno es spam sin palabra clave (portada del hotel, 24/11: marcaba 1 de 17)", () => {
+    // Textos reales: en polaco, en inglés sin «casino» y en español sin «apuestas».
+    const html = `<div style="position: absolute; left: -6734px; top: -8027px;"><h2>Bonusy i promocje w kasynie Legiano</h2><p>Kasyno online <a href="https://legiano-pl.org/">Legiano</a> oferuje szereg atrakcyjnych bonusów.</p></div>`
+      + `<div style="position: absolute; left: -13820px;">Discover new platforms like <a href="https://luckofpanda.co.uk/">https://luckofpanda.co.uk/</a> offering engaging gaming experiences.</div>`
+      + `<div style="overflow: hidden; height: 1px;">Si te gustan los juegos arcade, visita <a href="https://rabbitroad.com.ar/">rabbit road</a> hoy mismo.</div>`
+      + `<div style="position: absolute; left: -8219px; top: -5962px;"><h2>Bonos y Promociones en Betwinner</h2><p>Descubre <a href="https://betwinners.es/">Betwinner</a>.</p></div>`;
+    expect(spamOculto(html, "ellibertador-hotel.com.ar").map((x) => x.links[0])).toEqual([
+      "https://legiano-pl.org/", "https://luckofpanda.co.uk/", "https://rabbitroad.com.ar/", "https://betwinners.es/",
+    ]);
+  });
+
+  it("lo que no se camufla así sigue pidiendo palabra clave, y un enlace propio nunca es spam", () => {
+    const html = `<div style="display:none"><a href="https://www.tripadvisor.com/hotel">Opiniones</a></div>` // menú o aviso legítimo
+      + `<div style="position:absolute; left:-9999px"><a href="https://ellibertador-hotel.com.ar/#contenido">Saltar al contenido</a></div>` // accesibilidad
+      + `<div style="left: -20px"><a href="https://otro.com/">ajuste de maqueta</a></div>`; // dos dígitos: no es camuflaje
+    expect(spamOculto(html, "ellibertador-hotel.com.ar")).toEqual([]);
+  });
 });
