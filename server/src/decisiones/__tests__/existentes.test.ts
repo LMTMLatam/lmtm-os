@@ -11,6 +11,7 @@ import {
   propuestasDeCola,
   propuestasDeCosto,
   propuestasDeSaldo,
+  seAgotaPronto,
 } from "../reglas/existentes.js";
 
 describe("cadena de publicación", () => {
@@ -89,6 +90,30 @@ describe("saldo", () => {
     expect(p.tipo).toBe("saldo:bajo");
     expect(p.que).toContain("4 días");
     expect(p.arsPorDia).toBe(10_000);
+  });
+
+  // 24/11: lo que hacía a mano la rutina «Alertas de cartera: saldo por % de spend cap». La tabla es la de la skill
+  // lmtm-ejemplos-alertas (corridas reales del 22/11): el porcentaje solo no decide, deciden los días.
+  it("tope casi consumido: avisa antes de los 7 días, pero un tope alto con saldo para rato no se avisa", () => {
+    const cuenta = (pct: number, dias: number) => {
+      const tope = 1_000_000, gastado = tope * pct, resto = tope - gastado;
+      return balance({ spendCap: tope, amountSpent: gastado, remaining: resto, dailySpend: resto / dias, daysLeft: dias, low: false });
+    };
+    const avisa = (pct: number, dias: number) => propuestasDeSaldo([cuenta(pct, dias)], new Map(), fns).some((p) => p.tipo === "saldo:bajo");
+    expect(avisa(0.998, 1)).toBe(true);   // Google con saldo para un día
+    expect(avisa(0.88, 6)).toBe(true);    // Meta propia: se agota esta semana
+    expect(avisa(0.988, 8)).toBe(true);   // Meta de un cliente: 8 días, pero casi todo el tope gastado
+    expect(avisa(0.96, 35)).toBe(false);  // tope acumulado muy alto
+    expect(avisa(0.956, 52)).toBe(false);
+    expect(avisa(0.73, 13)).toBe(false);  // «no hoy; se mira la semana próxima»
+    expect(seAgotaPronto({ daysLeft: 3, dailySpend: 0, spendCap: 100, amountSpent: 99 })).toBe(false); // sin gasto no se frena nada
+  });
+
+  it("el aviso de saldo lleva tope, porcentaje y hasta qué fecha alcanza", () => {
+    const [p] = propuestasDeSaldo([balance({ spendCap: 1_000_000, amountSpent: 988_000, remaining: 12_000, dailySpend: 1_500, daysLeft: 8, low: false })], new Map(), fns);
+    expect(p.porque.resumen).toMatch(/de un tope de \$\s?1\.000\.000 \(98,8 % consumido\)/);
+    expect(p.porque.resumen).toMatch(/alcanza hasta el \d{2}\/\d{2}/);
+    expect(p.porque.datos?.find((d) => d.etiqueta === "Gastado del tope")).toMatchObject({ valor: 98.8, unidad: "pct" });
   });
 
   it("frenada y por agotarse comparten clave: es la misma cuenta", () => {

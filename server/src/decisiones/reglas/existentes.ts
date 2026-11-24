@@ -84,6 +84,21 @@ const plataforma = (b: Pick<BalanceInfo, "platform">) => (b.platform === "google
 
 /** Días en los que un saldo se agota al ritmo actual y ya merece decisión (como el pacing del monitor). */
 export const DIAS_PARA_AGOTARSE = 7;
+/**
+ * Con el tope casi consumido se avisa antes (24/11). Lo hacía una rutina de Milo todos los días: 23 M de tokens por
+ * semana, 9 cortes y 3 colgadas en 16 corridas, para una cuenta que el código ya tenía leída. La tabla es la de la
+ * skill lmtm-ejemplos-alertas: 98,8 % del tope con 8 días se avisa; 96 % con 35 días no (un tope que se fue subiendo
+ * durante años no dice nada: deciden los días).
+ */
+export const TOPE_CASI_CONSUMIDO = 0.9;
+export const DIAS_CON_TOPE_CASI_CONSUMIDO = 14;
+
+/** Puro. ¿Esta cuenta se queda sin saldo pronto? Solo con gasto y tope conocidos. */
+export function seAgotaPronto(b: Pick<BalanceInfo, "daysLeft" | "dailySpend" | "spendCap" | "amountSpent">): boolean {
+  if (b.daysLeft == null || !(b.dailySpend > 0)) return false;
+  if (b.daysLeft <= DIAS_PARA_AGOTARSE) return true;
+  return b.spendCap > 0 && b.amountSpent / b.spendCap >= TOPE_CASI_CONSUMIDO && b.daysLeft <= DIAS_CON_TOPE_CASI_CONSUMIDO;
+}
 
 /**
  * Cuentas frenadas y por frenarse.
@@ -154,7 +169,7 @@ export function propuestasDeSaldo(
       continue;
     }
 
-    const porAgotarse = b.daysLeft != null && b.daysLeft <= DIAS_PARA_AGOTARSE && b.dailySpend > 0;
+    const porAgotarse = seAgotaPronto(b);
     // Sin gasto conocido no se afirma nada: una cuenta que no gasta no "se
     // frena". El 06/10 salieron 18 "cargá saldo antes de que se frene" con gasto
     // null (cuentas sin uso, saldo 0) y llegaban al link del cliente como pedido:
@@ -164,6 +179,11 @@ export function propuestasDeSaldo(
     // (MUNDO INFLABLE, 08/10) llenaba Hoy de saldo sin nada urgente.
     if (gasta && porAgotarse) {
       const dias = b.daysLeft != null ? Math.max(0, Math.floor(b.daysLeft)) : null;
+      // El aviso lleva los números para actuar sin abrir la plataforma: tope, gastado, porcentaje y hasta cuándo alcanza.
+      const pct = b.spendCap > 0 ? Math.round((b.amountSpent / b.spendCap) * 1000) / 10 : null;
+      // Fecha de Argentina (UTC−3, sin horario de verano), armada a mano: el formato de Intl cambia con la versión de Node.
+      const fin = dias != null ? new Date(Date.now() + dias * 86_400_000 - 3 * 3_600_000) : null;
+      const hasta = fin ? `${String(fin.getUTCDate()).padStart(2, "0")}/${String(fin.getUTCMonth() + 1).padStart(2, "0")}` : null;
       out.push({
         clientId: b.clientId,
         tipo: "saldo:bajo",
@@ -172,11 +192,15 @@ export function propuestasDeSaldo(
           ? `Cargar saldo en la cuenta de ${plataforma(b)}: se frena en ${dias === 0 ? "menos de un día" : `${dias} ${dias === 1 ? "día" : "días"}`}`
           : `Cargar saldo en la cuenta de ${plataforma(b)} antes de que se frene`,
         porque: {
-          resumen: `Quedan ${pesos(b.remaining ?? 0)} y gasta ${pesos(b.dailySpend)} por día.`,
+          resumen: `Quedan ${pesos(b.remaining ?? 0)}${pct != null ? ` de un tope de ${pesos(b.spendCap)} (${String(pct).replace(".", ",")} % consumido)` : ""} y gasta ${pesos(b.dailySpend)} por día${hasta ? `: alcanza hasta el ${hasta}` : ""}.`,
           datos: [
             { etiqueta: "Saldo restante", valor: b.remaining != null ? Math.round(b.remaining) : null, unidad: "ars" },
             { etiqueta: "Gasto diario (7 días)", valor: b.gastoConocido ? gastoDiario : null, unidad: "ars_dia" },
             { etiqueta: "Días hasta frenarse", valor: dias, unidad: "dias" },
+            ...(pct != null ? [
+              { etiqueta: "Tope de la cuenta", valor: Math.round(b.spendCap), unidad: "ars" as const },
+              { etiqueta: "Gastado del tope", valor: pct, unidad: "pct" as const },
+            ] : []),
           ],
         },
         arsPorDia: gastoDiario > 0 ? gastoDiario : null,
