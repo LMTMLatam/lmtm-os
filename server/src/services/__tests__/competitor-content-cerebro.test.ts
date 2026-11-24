@@ -1,7 +1,7 @@
 // Las ideas de LMTM salían todas sobre el píxel (24/11): el contexto se cortaba en
 // 2.500 caracteres, antes de las lecciones del equipo, y entraban alertas de operación.
 import { describe, expect, it } from "vitest";
-import { cerebroParaIdeas, destinoDeIdeas, reviewVencida, type SrTask } from "../competitor-content.js";
+import { cerebroParaIdeas, destinoDeIdeas, ENCABEZADO_REVIEW, reviewVencida, type SrTask } from "../competitor-content.js";
 import { memoriaEnTexto } from "../cerebro.js";
 
 const ahora = new Date("2026-11-24T12:00:00Z");
@@ -101,12 +101,13 @@ describe("destinoDeIdeas", () => {
 
 describe("reviewVencida", () => {
   const t = (iso: string) => Date.parse(iso);
-  it("rehace las anteriores al 24/11/26, que leyeron las ideas del agente", () => {
-    expect(reviewVencida("2026-11-18T10:00:00Z", t("2026-11-25T00:00:00Z"))).toBe(true);
-    expect(reviewVencida("2026-11-24T20:00:00Z", t("2026-11-25T00:00:00Z"))).toBe(false);
+  const actual = `${ENCABEZADO_REVIEW}\n- Rubro: agencia`;
+  it("rehace las armadas de otra forma aunque sean de hoy", () => {
+    expect(reviewVencida("2026-11-24T15:18:00Z", "Review de contenido (de sus posteos en ClickUp):\n- Rubro: píxel", t("2026-11-24T16:00:00Z"))).toBe(true);
+    expect(reviewVencida("2026-11-24T20:00:00Z", actual, t("2026-11-25T00:00:00Z"))).toBe(false);
   });
   it("después se rehace cada 30 días", () => {
-    expect(reviewVencida("2026-11-24T20:00:00Z", t("2026-12-20T00:00:00Z"))).toBe(false);
-    expect(reviewVencida("2026-11-24T20:00:00Z", t("2026-12-26T00:00:00Z"))).toBe(true);
+    expect(reviewVencida("2026-11-24T20:00:00Z", actual, t("2026-12-20T00:00:00Z"))).toBe(false);
+    expect(reviewVencida("2026-11-24T20:00:00Z", actual, t("2026-12-26T00:00:00Z"))).toBe(true);
   });
 });

@@ -1195,10 +1195,15 @@ export async function backfillIdeasToSuperRedes(db: Db): Promise<{ clients: numb
 
 const CONTENT_REVIEW_KEY = "content-review-posts";
 
-/** La review se rehace cada 30 días, y una vez todas las anteriores al 24/11/26:
- *  esas leyeron también las ideas del propio agente (ver readClientPostNames). Pura. */
-export function reviewVencida(hecha: Date | string, ahora = Date.now()): boolean {
-  return new Date(hecha).getTime() < Math.max(Date.parse("2026-11-24"), ahora - 30 * 86_400_000);
+/** El encabezado de la review. Cuando cambia lo que se lee para armarla, se
+ *  cambia acá y todas las reviews hechas con la forma anterior se rehacen. */
+export const ENCABEZADO_REVIEW = "Review de contenido (posteos del equipo en ClickUp, sin lo que arman los agentes):";
+
+/** La review se rehace cada 30 días, o antes si se armó de otra forma (otro
+ *  encabezado): las del 07/07 leyeron las ideas del propio agente y las del
+ *  24/11 a la mañana, los resúmenes de WhatsApp. Pura. */
+export function reviewVencida(hecha: Date | string, contenido: string, ahora = Date.now()): boolean {
+  return !contenido.startsWith(ENCABEZADO_REVIEW) || new Date(hecha).getTime() < ahora - 30 * 86_400_000;
 }
 
 /** Títulos de los posteos del EQUIPO en "Redes Sociales" + "Super Redes Sociales"
@@ -1238,9 +1243,12 @@ async function readClientPostNames(db: Db, clientId: string): Promise<string[] |
       // Las ideas del propio agente no son «lo que publica el cliente». Leerlas
       // cerró el loop: ideas sobre el píxel → review «agencia especializada en
       // píxel» → más ideas sobre el píxel (LMTM, 07/07 a 24/11).
-      if ((t.tags ?? []).some((tg) => norm(tg.name ?? "") === OUR_TAG)) continue;
-      // Una tarea para una persona («[HUMANO · …] Pegar las 6 piezas…») no es un posteo.
-      if (/^\s*\[HUMANO/i.test(t.name ?? "")) continue;
+      // Tampoco los resúmenes de WhatsApp que el resumidor dejó en la lista de Redes
+      // (LMTM, 24/11: la review salió «solo hay notas internas de Tati y Serrat»).
+      const etiquetas = (t.tags ?? []).map((tg) => norm(tg.name ?? ""));
+      if (etiquetas.includes(OUR_TAG) || etiquetas.includes("resumen-wsp")) continue;
+      // Ni una tarea para una persona («[HUMANO · …] Pegar las 6 piezas…») ni una descartada.
+      if (/^\s*\[(HUMANO|DESCARTAD)/i.test(t.name ?? "")) continue;
       if (t.name && !nacioConLaCarpeta(Number(t.date_created) || null, nacimiento)) names.push(t.name.trim());
     }
   }
@@ -1259,8 +1267,8 @@ export async function reviewClientContentOnce(db: Db, clientId: string): Promise
   // Se mira la tabla por clave, no el contexto recortado del cerebro: ahí la
   // entrada se perdía y la review se rehacía en cada arranque.
   const esLaReview = and(eq(clientMemory.clientId, clientId), eq(clientMemory.key, CONTENT_REVIEW_KEY));
-  const [previa] = await db.select({ updatedAt: clientMemory.updatedAt }).from(clientMemory).where(esLaReview).limit(1);
-  if (previa && !reviewVencida(previa.updatedAt)) return { reviewed: false };
+  const [previa] = await db.select({ updatedAt: clientMemory.updatedAt, content: clientMemory.content }).from(clientMemory).where(esLaReview).limit(1);
+  if (previa && !reviewVencida(previa.updatedAt, previa.content)) return { reviewed: false };
 
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) return { reviewed: false };
@@ -1284,7 +1292,7 @@ export async function reviewClientContentOnce(db: Db, clientId: string): Promise
 
   await upsertMemory(db, {
     companyId, clientId, kind: "context", key: CONTENT_REVIEW_KEY,
-    content: `Review de contenido (de sus posteos en ClickUp):\n${summary.trim()}`,
+    content: `${ENCABEZADO_REVIEW}\n${summary.trim()}`,
     source: "content-review", pinned: true,
   });
   return { reviewed: true };
