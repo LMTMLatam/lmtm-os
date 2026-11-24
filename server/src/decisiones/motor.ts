@@ -729,6 +729,15 @@ export function initMotorDecisiones(db: Db): void {
       return null;
     });
     if (res) console.log(`[decisiones] corrida: ${JSON.stringify(res.operaciones)}`);
+    // El aviso de la cadena de publicación (medida por EFECTO: es lo único que habría cazado los 8 días de MAERS) sale
+    // acá y no en db-maintenance, que corre a los 25 min de cada arranque: el 24/11 llegaba al resumen de las 9:00 con
+    // la foto de 21 h antes y el primer post de la lista ya perdido. A las 8:30 entra fresco.
+    await import("../services/cadena-publicacion.js")
+      .then(({ avisarCadenaRota }) => avisarCadenaRota(db))
+      .then((r) => {
+        if (r.rotas || r.porPerder) console.log(`[decisiones] cadena de publicación: ${r.rotas} eslabones rotos, ${r.porPerder} posts por perderse en 7 días`);
+      })
+      .catch((e) => console.warn("[decisiones] el aviso de la cadena falló:", e instanceof Error ? e.message : e));
   };
   reloj = setInterval(() => void tick(), 10 * 60_000);
   setTimeout(() => void tick(), 2 * 60_000);

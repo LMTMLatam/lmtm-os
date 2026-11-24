@@ -39,6 +39,8 @@ describe("aviso de publicación sin agente", () => {
       { ...cliente, id: "z", nombre: "Reel Fisherton", fecha: "2026-11-27T13:00:00Z", falta: ["aprobación"] },
       { clientId: "c2", cliente: "IKIGAI", id: "y", nombre: "Post espacios", fecha: "2026-11-25T13:00:00Z", falta: ["copy", "pieza"] },
     ])!;
+    // El resumen de las 9:00 corta cada aviso a 140 caracteres: el título solo tiene que alcanzar.
+    expect(t.split("\n")[0]).toBe("*2 posts se pierden en 7 días si no se completan (el primero, mié 25/11 10:00: IKIGAI) · 1 cliente con la cadena rota*");
     expect(t.indexOf("IKIGAI")).toBeLessThan(t.indexOf("COSA PROPIEDADES"));
     expect(t).toContain("• mié 25/11 10:00 · IKIGAI — «Post espacios»: falta copy / pieza");
     expect(t).toContain("• MAERS — 12d");

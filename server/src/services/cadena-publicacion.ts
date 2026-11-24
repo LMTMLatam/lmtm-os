@@ -477,10 +477,16 @@ export function armarAvisoCadena(rotas: CadenaRota[], porPerder: PostPorPerder[]
   const rotasDeVerdad = rotas.filter((r) => !noEsFalla.includes(r));
   if (rotasDeVerdad.length === 0 && porPerder.length === 0) return null;
 
-  const lineas: string[] = ["*Publicación: lo que se pierde y lo que está roto*", ""];
-  if (porPerder.length > 0) {
+  const ordenados = [...porPerder].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const n = (c: number, uno: string, varios: string) => `${c} ${c === 1 ? uno : varios}`;
+  // El resumen de las 9:00 muestra solo los primeros 140 caracteres de cada aviso: lo que importa va en el título.
+  const titulo = [
+    ordenados.length > 0 ? `${n(ordenados.length, "post se pierde", "posts se pierden")} en ${DIAS_POR_PERDER} días si no se completan (el primero, ${fechaDePost(ordenados[0].fecha)}: ${ordenados[0].cliente})` : "",
+    rotasDeVerdad.length > 0 ? `${n(rotasDeVerdad.length, "cliente", "clientes")} con la cadena rota` : "",
+  ].filter(Boolean).join(" · ");
+  const lineas: string[] = [`*${titulo}*`, ""];
+  if (ordenados.length > 0) {
     lineas.push(`*⏳ Se pierden si no se completan antes (próximos ${DIAS_POR_PERDER} días)*`);
-    const ordenados = [...porPerder].sort((a, b) => a.fecha.localeCompare(b.fecha));
     for (const p of ordenados.slice(0, 20)) {
       lineas.push(`• ${fechaDePost(p.fecha)} · ${p.cliente} — «${Array.from(p.nombre).slice(0, 70).join("")}»: falta ${[...p.falta, ...(sinHorario(p.fecha) ? ["horario"] : [])].join(" / ") || "completar"}`);
     }
@@ -509,7 +515,7 @@ export function armarAvisoCadena(rotas: CadenaRota[], porPerder: PostPorPerder[]
 /** Firma corta de un conjunto, para que el aviso se repita cuando cambia lo que dice y no antes. */
 const firma = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 
-/** Aviso diario. Corre en el tick de db-maintenance. */
+/** Aviso diario. Corre a las 8:30 con el motor de decisiones, para entrar fresco al resumen de las 9:00. */
 export async function avisarCadenaRota(db: Db): Promise<{ rotas: number; porPerder: number; entregado: boolean }> {
   const { rotas, ciego, porPerder } = await revisarCadena(db);
   if (ciego) {
