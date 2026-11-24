@@ -2984,7 +2984,9 @@ export function agentToolsRoutes(
             revisados: r.revisados,
             rotos: r.rotas.length,
             porEslabon: r.rotas.reduce<Record<string, number>>((a, x) => { a[x.eslabon] = (a[x.eslabon] ?? 0) + 1; return a; }, {}),
-            clientes: r.rotas.map((x) => ({ cliente: x.cliente, clientId: x.clientId, eslabon: x.eslabon, diasSin: x.diasSin, detalle: x.detalle })),
+            clientes: r.rotas.map((x) => ({ cliente: x.cliente, clientId: x.clientId, eslabon: x.eslabon, diasSin: x.diasSin, detalle: x.detalle, ...(x.publicoEnLaSemana != null ? { publicoEnLaSemana: x.publicoEnLaSemana } : {}) })),
+            // Posts de los próximos 7 días que hoy no pasan las compuertas (aprobación, copy, pieza), por fecha (24/11).
+            porPerder: r.porPerder.slice(0, 60).map((p) => ({ cliente: p.cliente, clientId: p.clientId, nombre: p.nombre, fecha: p.fecha, falta: p.falta })),
           }));
         } catch (e) {
           return reply(false, `get_cadena_publicacion: ${e instanceof Error ? e.message : String(e)}`);

@@ -154,7 +154,8 @@ export async function correrReglas(db: Db, ahora = new Date()): Promise<Resultad
     const { revisarCadena } = await import("../services/cadena-publicacion.js");
     const r = await revisarCadena(db);
     if (r.ciego) return { propuestas: [], evaluada: false, nota: "No se pudo leer Make: no se sabe si la cadena está sana." };
-    return r.rotas.map(propuestaDeCadena);
+    // Sin calendario cargado pero con publicaciones en la red esta semana: publica por otra vía. No es una decisión.
+    return r.rotas.filter((x) => !(x.eslabon === "sin_calendario" && (x.publicoEnLaSemana ?? 0) > 0)).map(propuestaDeCadena);
   }));
 
   // Lo que no se está publicando (salud-posteos.ts): conexiones de Make por

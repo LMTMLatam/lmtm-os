@@ -1,11 +1,63 @@
 import { describe, expect, it } from "vitest";
 import {
+  armarAvisoCadena,
   DIAS_DESPACHO_SIN_RED,
   DIAS_SIN_DESPACHO,
   DIAS_SYNC_CONFIABLE,
   diagnosticar,
+  fechaDePost,
+  postsPorPerder,
+  type CadenaRota,
   type EstadoCliente,
 } from "../cadena-publicacion.js";
+
+// 24/11: lo que hacía a mano la rutina «Detector diario de posts no disparados» (34 M de tokens por semana).
+describe("aviso de publicación sin agente", () => {
+  const ahora = Date.parse("2026-11-24T13:00:00Z");
+  const post = (id: string, date: string, missing: string[]) => ({ id, name: `Post ${id}`, date, readyToPublish: missing.length === 0, missing });
+  const cliente = { clientId: "c1", cliente: "COSA PROPIEDADES" };
+
+  it("junta los posts de los próximos 7 días que no pasan las compuertas, y nada más", () => {
+    const cal = [
+      post("a", "2026-11-25T13:00:00Z", ["copy", "pieza"]),
+      post("b", "2026-11-26T13:00:00Z", []),              // completo
+      post("c", "2026-12-05T13:00:00Z", ["aprobación"]),  // a 11 días: todavía no
+      post("d", "2026-11-23T13:00:00Z", ["copy"]),        // ya pasó: es otro aviso
+    ];
+    expect(postsPorPerder(cal, cliente, ahora)).toEqual([{ ...cliente, id: "a", nombre: "Post a", fecha: "2026-11-25T13:00:00Z", falta: ["copy", "pieza"] }]);
+  });
+
+  it("la fecha va en hora de Argentina, con el día de la semana", () => {
+    expect(fechaDePost("2026-11-25T13:00:00Z")).toBe("mié 25/11 10:00");
+    expect(fechaDePost("2026-11-26T01:30:00Z")).toBe("mié 25/11 22:30"); // todavía es miércoles en Argentina
+  });
+
+  const rota = (cliente: string, eslabon: CadenaRota["eslabon"], extra: Partial<CadenaRota> = {}): CadenaRota => ({ clientId: cliente, cliente, eslabon, detalle: "", diasSin: null, ...extra });
+
+  it("ordena por fecha de pérdida y dice qué le falta a cada post", () => {
+    const t = armarAvisoCadena([rota("MAERS", "despachador_mudo", { diasSin: 12 })], [
+      { ...cliente, id: "z", nombre: "Reel Fisherton", fecha: "2026-11-27T13:00:00Z", falta: ["aprobación"] },
+      { clientId: "c2", cliente: "IKIGAI", id: "y", nombre: "Post espacios", fecha: "2026-11-25T13:00:00Z", falta: ["copy", "pieza"] },
+    ])!;
+    expect(t.indexOf("IKIGAI")).toBeLessThan(t.indexOf("COSA PROPIEDADES"));
+    expect(t).toContain("• mié 25/11 10:00 · IKIGAI — «Post espacios»: falta copy / pieza");
+    expect(t).toContain("• MAERS — 12d");
+    expect(t.indexOf("Se pierden")).toBeLessThan(t.indexOf("Make no despacha"));
+  });
+
+  it("sin calendario pero con publicaciones en la red no es una falla, y se dice", () => {
+    const t = armarAvisoCadena([rota("TAMARINDO", "sin_calendario", { publicoEnLaSemana: 10 }), rota("HANSHI", "sin_calendario", { publicoEnLaSemana: 0 })], [])!;
+    const sinCalendario = t.slice(t.indexOf("Sin calendario cargado"), t.indexOf("No es falla"));
+    expect(sinCalendario).toContain("HANSHI");
+    expect(sinCalendario).not.toContain("TAMARINDO");
+    expect(t).toContain("• TAMARINDO — 10 publicaciones en 7 días");
+  });
+
+  it("si lo único que hay es un cliente que publica por otra vía, no se manda nada", () => {
+    expect(armarAvisoCadena([rota("TAMARINDO", "sin_calendario", { publicoEnLaSemana: 4 })], [])).toBeNull();
+    expect(armarAvisoCadena([], [])).toBeNull();
+  });
+});
 
 const sano: EstadoCliente = {
   tieneDestino: true,

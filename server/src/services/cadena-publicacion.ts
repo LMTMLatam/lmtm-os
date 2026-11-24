@@ -75,7 +75,28 @@ export interface CadenaRota {
   detalle: string;
   /** Días desde la última señal honesta de ese eslabón. null = nunca hubo. */
   diasSin: number | null;
+  /** Publicaciones que SÍ vimos en su red en 7 días. Un «sin calendario» que publicó esta semana publica por otra
+   *  vía: no es una falla (22/11: de 18 sin calendario, tres habían publicado 10, 10 y 4 veces). */
+  publicoEnLaSemana?: number;
 }
+
+/** Un post con fecha en los próximos días que hoy no pasaría las compuertas del despachador. */
+export interface PostPorPerder {
+  clientId: string;
+  cliente: string;
+  id: string;
+  nombre: string;
+  /** ISO, como viene de ClickUp. */
+  fecha: string;
+  falta: string[];
+}
+
+/**
+ * Hasta cuándo se mira hacia adelante para avisar post por post. Lo hacía a mano la rutina «Detector diario de posts
+ * no disparados» de Nicolas: 34 M de tokens por semana y 7 cortes en 11 corridas para leer lo que este módulo ya
+ * tiene leído (24/11). Más de una semana no: las planillas se cargan una vez por mes y saldría todo el mes.
+ */
+export const DIAS_POR_PERDER = 7;
 
 /** Para parear nombres entre ClickUp/Make/DB, que difieren en mayúsculas,
  *  acentos y espacios ("MA Desarrollos" vs "ma desarrollos"). */
@@ -160,17 +181,17 @@ export function diagnosticar(e: EstadoCliente): Eslabon | null {
  * que un cliente no tiene destino, y reportar "todo bien" estando ciego es
  * exactamente el verde mentiroso que este módulo existe para matar.
  */
-export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revisados: number; ciego: boolean }> {
-  if (!makeConfigured()) return { rotas: [], revisados: 0, ciego: true };
+export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revisados: number; ciego: boolean; porPerder: PostPorPerder[] }> {
+  if (!makeConfigured()) return { rotas: [], revisados: 0, ciego: true, porPerder: [] };
 
   let destinos: Awaited<ReturnType<typeof makeDestinos>>;
   try {
     destinos = await makeDestinos();
   } catch (e) {
     console.warn("[cadena] no se pudo leer el datastore de Make:", e instanceof Error ? e.message : e);
-    return { rotas: [], revisados: 0, ciego: true };
+    return { rotas: [], revisados: 0, ciego: true, porPerder: [] };
   }
-  if (destinos.length === 0) return { rotas: [], revisados: 0, ciego: true };
+  if (destinos.length === 0) return { rotas: [], revisados: 0, ciego: true, porPerder: [] };
 
   const porCliente = new Map(destinos.map((d) => [norm(d.cliente), d]));
 
@@ -197,6 +218,7 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
       clientId: organicPosts.clientId,
       ultimo: sql<string | null>`max(${organicPosts.createdTime})`,
       ultimoSync: sql<string | null>`max(${organicPosts.syncedAt})`,
+      enLaSemana: sql<number>`(count(*) filter (where ${organicPosts.createdTime} > now() - interval '7 days'))::int`,
     })
     .from(organicPosts)
     .groupBy(organicPosts.clientId);
@@ -212,8 +234,10 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
   const leidaEl = new Map(lecturas.filter((l) => l.clientId && l.at).map((l) => [l.clientId!, new Date(l.at!)]));
   const ultimoEnRed = new Map<string, Date | null>();
   const ultimoSync = new Map<string, Date | null>();
+  const publicoEnLaSemana = new Map<string, number>();
   for (const r of red) {
     if (!r.clientId) continue;
+    publicoEnLaSemana.set(r.clientId, Number(r.enLaSemana ?? 0));
     ultimoEnRed.set(r.clientId, r.ultimo ? new Date(r.ultimo) : null);
     const insertado = r.ultimoSync ? new Date(r.ultimoSync) : null;
     const leida = leidaEl.get(r.clientId) ?? null;
@@ -221,6 +245,7 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
   }
 
   const rotas: CadenaRota[] = [];
+  const porPerder: PostPorPerder[] = [];
   for (const c of activos) {
     const destino = porCliente.get(norm(c.name));
 
@@ -248,6 +273,7 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
     let listos: number | null = null;
     let proximo: string | null = null;
     let falta: string[] = [];
+    let incompletosPronto: PostPorPerder[] = [];
     try {
       const cal = await getRedesCalendar(db, c.id, Date.now(), Date.now() + 30 * DIA);
       if (cal) {
@@ -256,6 +282,7 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
         listos = ok.length;
         proximo = cal[0]?.date?.slice(0, 10) ?? null;
         falta = [...new Set(cal.flatMap((p) => p.missing))];
+        incompletosPronto = postsPorPerder(cal, { clientId: c.id, cliente: c.name.trim() });
       }
     } catch (e) {
       console.warn(`[cadena] no se pudo leer el calendario de ${c.name}:`, e instanceof Error ? e.message : e);
@@ -271,6 +298,8 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
       postsFuturos: futuros,
       postsFuturosListos: listos,
     });
+    // Sin destino no publica nada, completo o no: sus posts a medio cargar son consecuencia, no un aviso aparte.
+    if (eslabon !== "sin_destino" && eslabon !== "destino_sin_escenario") porPerder.push(...incompletosPronto);
     if (!eslabon) continue;
 
     const diasSin = eslabon === 'sin_destino' || eslabon === 'sin_calendario' || eslabon === 'contenido_incompleto' || eslabon === 'despacho_sin_registro' ? null
@@ -279,10 +308,24 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
     rotas.push({
       clientId: c.id, cliente: c.name, eslabon, diasSin,
       detalle: DETALLE[eslabon]({ dDespacho, dSync, dRed, futuros, listos, proximo, falta, escenario: queEscenario }),
+      ...(eslabon === "sin_calendario" ? { publicoEnLaSemana: publicoEnLaSemana.get(c.id) ?? 0 } : {}),
     });
   }
 
-  return { rotas, revisados: activos.length, ciego: false };
+  porPerder.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  return { rotas, revisados: activos.length, ciego: false, porPerder };
+}
+
+/** Puro. Los posts del calendario con fecha en los próximos DIAS_POR_PERDER días que no están completos. */
+export function postsPorPerder(
+  cal: Array<{ id: string; name: string; date: string; readyToPublish: boolean; missing: string[] }>,
+  c: { clientId: string; cliente: string },
+  ahora = Date.now(),
+): PostPorPerder[] {
+  const hasta = ahora + DIAS_POR_PERDER * DIA;
+  return cal
+    .filter((p) => !p.readyToPublish && Date.parse(p.date) >= ahora && Date.parse(p.date) <= hasta)
+    .map((p) => ({ ...c, id: p.id, nombre: p.name, fecha: p.date, falta: p.missing }));
 }
 
 interface Contexto {
@@ -409,34 +452,72 @@ const ORDEN_AVISO: Record<Eslabon, number> = {
   sin_calendario: 8,
 };
 
-/** Aviso diario. Corre en el tick de db-maintenance. */
-export async function avisarCadenaRota(db: Db): Promise<{ rotas: number; entregado: boolean }> {
-  const { rotas, ciego } = await revisarCadena(db);
-  if (ciego) {
-    console.warn("[cadena] ciego (Make no respondió) — no se reporta nada para no decir que está todo bien");
-    return { rotas: 0, entregado: false };
-  }
-  if (rotas.length === 0) return { rotas: 0, entregado: false };
+/** «mar 25/11 10:00» en hora de Argentina (UTC−3, sin horario de verano). Puro. */
+export function fechaDePost(iso: string): string {
+  const d = new Date(Date.parse(iso) - 3 * 3_600_000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][d.getUTCDay()]} ${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
 
-  const lineas: string[] = ["*Cadena de publicación — eslabones rotos*", ""];
+/**
+ * Puro. El aviso diario de publicación, ordenado por lo que se pierde primero (24/11). Las partes son las del
+ * mensaje que armaba el agente (skill lmtm-ejemplos-alertas): lo que se pierde si no se completa, con su fecha;
+ * lo que está roto, por eslabón; y lo que parece roto y no lo está. null si no hay nada para decir.
+ */
+export function armarAvisoCadena(rotas: CadenaRota[], porPerder: PostPorPerder[]): string | null {
+  // Publicó esta semana sin calendario cargado: publica por otra vía. Se dice, para que nadie salga a arreglarlo.
+  const noEsFalla = rotas.filter((r) => r.eslabon === "sin_calendario" && (r.publicoEnLaSemana ?? 0) > 0);
+  const rotasDeVerdad = rotas.filter((r) => !noEsFalla.includes(r));
+  if (rotasDeVerdad.length === 0 && porPerder.length === 0) return null;
+
+  const lineas: string[] = ["*Publicación: lo que se pierde y lo que está roto*", ""];
+  if (porPerder.length > 0) {
+    lineas.push(`*⏳ Se pierden si no se completan antes (próximos ${DIAS_POR_PERDER} días)*`);
+    const ordenados = [...porPerder].sort((a, b) => a.fecha.localeCompare(b.fecha));
+    for (const p of ordenados.slice(0, 20)) {
+      lineas.push(`• ${fechaDePost(p.fecha)} · ${p.cliente} — «${Array.from(p.nombre).slice(0, 70).join("")}»: falta ${p.falta.join(" / ") || "completar"}`);
+    }
+    if (ordenados.length > 20) lineas.push(`• …y ${ordenados.length - 20} más`);
+    lineas.push("_Al llegar la fecha el despachador los descarta en silencio: hay que completarlos ANTES, aprobar después no sirve._", "");
+  }
   const orden = (Object.keys(ORDEN_AVISO) as Eslabon[]).sort((a, b) => ORDEN_AVISO[a] - ORDEN_AVISO[b]);
   for (const eslabon of orden) {
-    const grupo = rotas.filter((r) => r.eslabon === eslabon);
+    const grupo = rotasDeVerdad.filter((r) => r.eslabon === eslabon);
     if (grupo.length === 0) continue;
     lineas.push(`*${TITULO[eslabon]}*`);
     for (const r of grupo.slice(0, 15)) lineas.push(`• ${r.cliente}${r.diasSin !== null ? ` — ${r.diasSin}d` : ""}`);
     if (grupo.length > 15) lineas.push(`• …y ${grupo.length - 15} más`);
     lineas.push("");
   }
-  lineas.push("_Medido sobre efecto real (datastore de Make + posts en la red), no sobre etiquetas._");
+  if (noEsFalla.length > 0) {
+    lineas.push("*✅ No es falla: sin calendario cargado, pero publican por otra vía*");
+    for (const r of noEsFalla.slice(0, 15)) lineas.push(`• ${r.cliente} — ${r.publicoEnLaSemana} ${r.publicoEnLaSemana === 1 ? "publicación" : "publicaciones"} en 7 días`);
+    lineas.push("");
+  }
+  lineas.push("_Medido sobre efecto real (calendario de ClickUp, datastore de Make y posts en la red), no sobre etiquetas._");
+  return lineas.join("\n");
+}
+
+/** Firma corta de un conjunto, para que el aviso se repita cuando cambia lo que dice y no antes. */
+const firma = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+
+/** Aviso diario. Corre en el tick de db-maintenance. */
+export async function avisarCadenaRota(db: Db): Promise<{ rotas: number; porPerder: number; entregado: boolean }> {
+  const { rotas, ciego, porPerder } = await revisarCadena(db);
+  if (ciego) {
+    console.warn("[cadena] ciego (Make no respondió) — no se reporta nada para no decir que está todo bien");
+    return { rotas: 0, porPerder: 0, entregado: false };
+  }
+  const texto = armarAvisoCadena(rotas, porPerder);
+  if (!texto) return { rotas: rotas.length, porPerder: 0, entregado: false };
 
   // Nivel 4: una cadena de publicacion rota significa que el cliente no esta
   // recibiendo lo que paga. Interrumpe, con tope.
   const r = await avisarAlEquipo(db, {
     origen: "cadena-publicacion",
     nivel: 4,
-    clave: `cadena-rota:${rotas.map((x) => x.cliente ?? "?").sort().join(",")}`,
-    texto: lineas.join("\n"),
+    clave: `cadena-rota:${rotas.map((x) => x.cliente ?? "?").sort().join(",")}:${firma(porPerder.map((p) => p.id).sort().join(","))}`,
+    texto,
   });
-  return { rotas: rotas.length, entregado: r.estado === "enviado" };
+  return { rotas: rotas.length, porPerder: porPerder.length, entregado: r.estado === "enviado" };
 }

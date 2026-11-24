@@ -90,7 +90,7 @@ export function initDbMaintenance(db: Db): void {
     await import("./cadena-publicacion.js")
       .then(({ avisarCadenaRota }) => avisarCadenaRota(db))
       .then((r) => {
-        if (r.rotas) console.log(`[db-maintenance] cadena de publicación: ${r.rotas} eslabones rotos${r.entregado ? " (avisados)" : ""}`);
+        if (r.rotas || r.porPerder) console.log(`[db-maintenance] cadena de publicación: ${r.rotas} eslabones rotos, ${r.porPerder} posts por perderse en 7 días${r.entregado ? " (avisados)" : ""}`);
       })
       .catch((e) => console.warn("[db-maintenance] verificador de cadena failed:", e));
     // Publicaciones que salieron dos veces en la misma red. Las corridas de
