@@ -11,8 +11,8 @@ import { competitors, contentIdeas, clients, clientMemory, videoReferences, cont
 import { and, desc, eq, gte, lte, ne } from "drizzle-orm";
 import { aiNarrative } from "./agency-ops.js";
 import { getRedesCalendar } from "./clickup-sync.js";
-import { getClientBrain, upsertMemory, AVISO_SUPUESTOS } from "./customer-brain.js";
-import { curarMemoria } from "./cerebro.js";
+import { getClientBrain, upsertMemory } from "./customer-brain.js";
+import { memoriaEnTexto } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { NON_LATIN_RE } from "./entrega-checks.js";
 import { bloqueDeAngulos } from "./angulos-creativos.js";
@@ -202,26 +202,12 @@ async function queFuncionaBlock(db: Db, client: { id: string; industry: string |
 const fueraDeIdeas = (m: { kind: string; key: string }) => m.kind === "risk" || m.kind === "event" || m.key === "decisor";
 
 /**
- * El cerebro del cliente para pensar contenido. Pura.
- *
- * Antes se usaba el recorte de 2.500 caracteres de getBrainContext: a LMTM le
- * entraban siempre las mismas tres notas fijadas y el feedback se cortaba antes
- * de sus lecciones — 92 de 127 ideas salieron sobre el píxel (24/11). Ahora es
- * la memoria curada que lee un agente con lmtmCliente (sin vencidas ni
- * repetidas, con tope por tipo), con el feedback del equipo ENTERO y sin las
- * alertas de operación: de una («clics sin leads = revisar el píxel») nació ese loop.
+ * El cerebro del cliente para pensar contenido: la memoria curada (memoriaEnTexto)
+ * sin las alertas de operación. De una («clics sin leads = revisar el píxel»)
+ * nació el loop de LMTM: 92 de 127 ideas sobre el píxel (24/11). Pura.
  */
-export function cerebroParaIdeas(
-  rows: Array<{ kind: string; key: string; content: string; pinned: boolean; confidence: unknown; updatedAt: Date | string }>,
-  ahora = new Date(),
-): string {
-  const notas = curarMemoria(rows.filter((m) => m.key !== FEEDBACK_KEY && !fueraDeIdeas(m)), ahora, 4);
-  const lineas = notas.map((m) => {
-    const tope = m.key === "enfoque-tecnico" ? 1500 : 400;
-    return `- [${m.kind}]${m.supuesto ? " SUPUESTO:" : ""} ${m.content.length > tope ? `${m.content.slice(0, tope - 1)}…` : m.content}`;
-  });
-  const feedback = rows.find((m) => m.key === FEEDBACK_KEY)?.content.trim();
-  return [notas.some((m) => m.supuesto) ? AVISO_SUPUESTOS : "", lineas.join("\n"), feedback ?? ""].filter(Boolean).join("\n\n");
+export function cerebroParaIdeas(rows: Parameters<typeof memoriaEnTexto>[0], ahora = new Date()): string {
+  return memoriaEnTexto(rows, fueraDeIdeas, ahora);
 }
 
 const OPERACION_NO_ES_TEMA =
@@ -791,9 +777,11 @@ function dropdownLabel(f: SrCustomField | undefined): string | null {
   return (opt?.name ?? opt?.label ?? "").trim() || null;
 }
 
-type SrTask = {
+export type SrTask = {
   id?: string;
   name: string; ours: boolean; aprobacion: string | null; estado: string | null; objetivo: string | null;
+  /** Estado de ClickUp: el equipo la movió a trabajo («in progress») o la cerró. */
+  enCurso: boolean; cerrada: boolean;
   /** "Puntuación" (1-5) que el equipo le puso a la idea — señal fina de calidad. */
   score: number | null;
   /** "Devolución" escrita del equipo — la señal de aprendizaje más fuerte. */
@@ -822,15 +810,26 @@ async function readSuperRedesTasks(db: Db, clientId: string): Promise<SrTask[] |
   };
   const list = (lists.lists ?? []).find((l) => /super\s*redes/i.test(l.name));
   if (!list) return null;
-  const r = (await (await fetch(`${CU_API}/list/${list.id}/task?include_closed=true&page=0`, { headers: H })).json()) as {
-    tasks?: Array<{ id?: string; name?: string; date_created?: string; tags?: Array<{ name?: string }>; custom_fields?: SrCustomField[] }>;
-  };
+  type Tarea = { id?: string; name?: string; date_created?: string; status?: { type?: string }; tags?: Array<{ name?: string }>; custom_fields?: SrCustomField[] };
+  // Todas las páginas (ClickUp da 100 por página): las ideas de la segunda se
+  // contaban como «borradas por el equipo» — así salían 36 descartes de LMTM que
+  // nadie había borrado (24/11). Y si ClickUp falla no hay feedback: una lista
+  // que no se leyó no es una lista vacía.
+  // shortcut: tope de 10 páginas (1.000 tareas); pasado eso, paginar por fecha.
+  const tareas: Tarea[] = [];
+  for (let page = 0; page < 10; page++) {
+    const res = await fetch(`${CU_API}/list/${list.id}/task?include_closed=true&page=${page}`, { headers: H });
+    if (!res.ok) return null;
+    const r = (await res.json()) as { tasks?: Tarea[]; last_page?: boolean };
+    tareas.push(...(r.tasks ?? []));
+    if (r.last_page !== false) break;
+  }
   // Sin lo que vino copiado de otra carpeta: si no, la devolución "aprobada" de
   // las ideas nuevas copia el estilo de otro cliente (Randstad: 70 ideas de
   // Cliente Natural llegaron con la copia de su carpeta).
   const { nombresDePlantilla, sinPlantilla, nacimientoCarpeta, nacioConLaCarpeta } = await import("../ingest/plantilla-clickup.js");
   const nacimiento = await nacimientoCarpeta(token, client.folderId);
-  const noCopiadas = (r.tasks ?? []).filter((t) => !nacioConLaCarpeta(Number(t.date_created) || null, nacimiento));
+  const noCopiadas = tareas.filter((t) => !nacioConLaCarpeta(Number(t.date_created) || null, nacimiento));
   const propias = sinPlantilla(noCopiadas, (t) => t.name ?? "", await nombresDePlantilla(token), client.folderId);
   const mapped = propias
     .map((t) => {
@@ -845,6 +844,9 @@ async function readSuperRedesTasks(db: Db, clientId: string): Promise<SrTask[] |
         id: t.id ?? "",
         name: (t.name ?? "").trim(),
         ours: (t.tags ?? []).some((tg) => norm(tg.name ?? "") === OUR_TAG),
+        // ClickUp: «custom» = cualquier estado entre el inicial y el cierre.
+        enCurso: t.status?.type === "custom",
+        cerrada: t.status?.type === "closed" || t.status?.type === "done",
         aprobacion: dropdownLabel(byName("Aprobación de cliente")),
         estado: dropdownLabel(byName("Estado de producción")),
         objetivo: dropdownLabel(byName("Objetivo de contenido")),
@@ -876,7 +878,22 @@ async function readSuperRedesTasks(db: Db, clientId: string): Promise<SrTask[] |
 
 const isApproved = (t: SrTask) => /aprobad/i.test(t.aprobacion ?? "");
 // "Taken" = the team engaged with it: client review, or produced past IDEA.
-const isTaken = (t: SrTask) => isApproved(t) || /revisi/i.test(t.aprobacion ?? "") || (!!t.estado && !/^idea$/i.test(t.estado));
+const isTaken = (t: SrTask) => isApproved(t) || /revisi/i.test(t.aprobacion ?? "") || (!!t.estado && !/^idea$/i.test(t.estado)) || t.enCurso;
+
+/**
+ * Qué pasó con las ideas del agente que siguen en la lista. Pura.
+ *
+ * Cerrada sin haberla tomado = el equipo la descartó sin borrarla. Antes las
+ * cerradas contaban como pendientes: 96 ideas que el equipo ya había cerrado
+ * tenían frenado el generador de LMTM (24/11). Y una idea «in progress» no
+ * contaba como tomada, así que el destilado la daba por rechazada.
+ */
+export function destinoDeIdeas(ours: SrTask[]) {
+  const approved = ours.filter(isApproved);
+  const taken = ours.filter((t) => isTaken(t) && !isApproved(t));
+  const cerradas = ours.filter((t) => t.cerrada && !isTaken(t));
+  return { approved, taken, cerradas, pending: ours.length - approved.length - taken.length - cerradas.length };
+}
 
 /**
  * Close the loop for ONE client: tally what happened to the agent's ideas in
@@ -890,7 +907,14 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
   if (!tasks) return { updated: false };
   const ours = tasks.filter((t) => t.ours);
   const team = tasks.filter((t) => !t.ours);
-  if (ours.length === 0) return { updated: false };
+  if (ours.length === 0) {
+    // Lista sin ideas del agente: se reescribe solo si ya había feedback (el
+    // equipo las borró todas). Si no, el freno de la cola quedaba para siempre
+    // con el conteo viejo.
+    const [previo] = await db.select({ id: clientMemory.id }).from(clientMemory)
+      .where(and(eq(clientMemory.clientId, clientId), eq(clientMemory.key, FEEDBACK_KEY))).limit(1);
+    if (!previo) return { updated: false };
+  }
 
   // Ideas we generated ≥3 days ago that no longer exist in the list were
   // deleted (or renamed) by the team — the strongest negative signal we get.
@@ -905,11 +929,10 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
     .filter((p) => !have.has(norm(p.title)))
     .map((p) => p.title);
 
-  const approved = ours.filter(isApproved);
-  const taken = ours.filter((t) => isTaken(t) && !isApproved(t));
-  const pending = ours.length - approved.length - taken.length;
+  const { approved, taken, cerradas, pending } = destinoDeIdeas(ours);
+  const descartadas = discarded.length + cerradas.length;
   const teamTaken = team.filter(isTaken);
-  const ourRate = Math.round(((approved.length + taken.length) / ours.length) * 100);
+  const ourRate = ours.length ? Math.round(((approved.length + taken.length) / ours.length) * 100) : 0;
   const teamRate = team.length ? Math.round((teamTaken.length / team.length) * 100) : 0;
 
   // Puntuación (1-5) + Devolución escrita: la señal fina que el equipo carga
@@ -921,10 +944,11 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
 
   // Distill only when there's real signal — otherwise just store the tallies.
   let bullets = "";
-  if (approved.length + taken.length + discarded.length + scored.length + withDevolucion.length > 0) {
+  if (approved.length + taken.length + descartadas + scored.length + withDevolucion.length > 0) {
     const system = [
       "Sos el editor de contenido de LMTM. Analizás qué pasó con ideas de posteo generadas por agentes IA en el ClickUp de un cliente, para que la próxima tanda sea mejor.",
-      "Compará: (a) ideas del agente que el equipo aprobó o tomó en producción, (b) ideas del agente descartadas (borradas) o ignoradas, (c) posteos propios del equipo — el estándar a igualar o superar.",
+      "Compará: (a) ideas del agente que el equipo aprobó o tomó en producción, (b) ideas del agente que el equipo descartó (las borró o las cerró), (c) posteos propios del equipo — el estándar a igualar o superar.",
+      "Las ideas que todavía nadie revisó NO son un rechazo: no cuentan ni a favor ni en contra, y no digas que se descartó una idea que no figura como borrada o cerrada.",
       "SEÑAL PRIORITARIA: las Puntuaciones (1-5) y Devoluciones escritas del equipo dicen POR QUÉ una idea funciona o no — pesalas por encima del destino binario. Citá las devoluciones al derivar patrones.",
       "Devolvé máximo 6 bullets accionables en español rioplatense: patrones de tema/ángulo/objetivo/formato que SÍ adopta el equipo, y qué evitar. Concreto, sin relleno — esto se inyecta como memoria para la próxima generación de ideas.",
     ].join("\n");
@@ -938,7 +962,8 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
         ? `Puntuaciones y devoluciones del equipo (SEÑAL MÁS FUERTE, ${feedbackTasks.length}):\n${fmtScored(feedbackTasks)}\n`
         : "",
       `Aprobadas/tomadas del agente (${approved.length + taken.length}):\n${fmt([...approved, ...taken]) || "(ninguna)"}`,
-      `\nDescartadas o ignoradas del agente (${discarded.length + pending}):\n${[...discarded.slice(0, 15).map((n) => `- ${n} (borrada)`), ...fmt(ours.filter((t) => !isTaken(t)) as SrTask[]).split("\n").filter(Boolean).slice(0, 10)].join("\n") || "(ninguna)"}`,
+      `\nDescartadas del agente (${descartadas}):\n${[...discarded.slice(0, 15).map((n) => `- ${n} (borrada)`), ...cerradas.slice(0, 10).map((t) => `- ${t.name} (cerrada)`)].join("\n") || "(ninguna)"}`,
+      `\nTodavía sin revisar: ${pending}.`,
       `\nPosteos del equipo tomados/aprobados (referencia de calidad, ${teamTaken.length}):\n${fmt(teamTaken) || "(sin posteos del equipo)"}`,
     ].filter(Boolean).join("\n");
     bullets = (await aiNarrative(system, user).catch(() => null))?.trim() ?? "";
@@ -1004,7 +1029,7 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
   const today = new Date().toISOString().slice(0, 10);
   const content = [
     `Feedback Super Redes (auto, ${today}) — destino de las ideas del agente en la lista "Super Redes Sociales":`,
-    `- Ideas del agente: ${ours.length} en la lista → ${approved.length} aprobadas, ${taken.length} tomadas (revisión/producción), ${pending} pendientes. Descartadas por el equipo (borradas/renombradas): ${discarded.length}.`,
+    `- Ideas del agente: ${ours.length} en la lista → ${approved.length} aprobadas, ${taken.length} tomadas (revisión/producción), ${pending} pendientes. Descartadas por el equipo (borradas, renombradas o cerradas): ${descartadas}.`,
     `- Tasa de adopción: agente ${ourRate}% vs equipo ${teamRate}%. Meta: igualar o superar al equipo de forma sostenida — ahí el pipeline pasa a 100% automático.`,
     avgScore != null ? `- Puntuación del equipo: promedio ${avgScore.toFixed(1)}/5 sobre ${scored.length} idea${scored.length === 1 ? "" : "s"} puntuada${scored.length === 1 ? "" : "s"}.` : "",
     devolucionLines.length ? `- Devoluciones del equipo (aplicar a rajatabla en la próxima tanda):\n${devolucionLines.join("\n")}` : "",

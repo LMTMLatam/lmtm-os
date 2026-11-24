@@ -6,7 +6,8 @@ import { clients, metaConnections, metaAdAccountMappings, agentChatSessions } fr
 import { badRequest, unauthorized } from "../errors.js";
 import { assertCompanyAccess } from "./authz.js";
 import { getEnfoqueTecnicoContext } from "../services/clickup-sync.js";
-import { getBrainContext } from "../services/customer-brain.js";
+import { getClientBrain } from "../services/customer-brain.js";
+import { memoriaEnTexto } from "../services/cerebro.js";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 const MAX_LOOP_ITERATIONS = 10;
@@ -933,7 +934,7 @@ export function agentChatRoutes(db: Db) {
           }
           // Customer Brain: living memory (facts, performance, decisions).
           try {
-            const brain = await getBrainContext(db, clientRow.id, 1800);
+            const brain = memoriaEnTexto(await getClientBrain(db, clientRow.id));
             if (brain) clientContextStr += `\n\nMemoria del cliente (Customer Brain):\n${brain}`;
           } catch { /* brain optional */ }
         }

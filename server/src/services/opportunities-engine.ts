@@ -13,7 +13,6 @@ import type { Db } from "@paperclipai/db";
 import { opportunities, clients } from "@paperclipai/db";
 import { and, eq, desc, isNull, gte, sql } from "drizzle-orm";
 import { aggInsights, dayStr, aiNarrative } from "./agency-ops.js";
-import { getBrainContext } from "./customer-brain.js";
 import { learningsForNiche } from "./learning-engine.js";
 import { topContent } from "./knowledge-graph.js";
 import { efemeridesProximasPorRubro } from "./efemerides.js";

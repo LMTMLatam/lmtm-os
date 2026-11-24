@@ -38,22 +38,12 @@ export async function getClientBrain(db: Db, clientId: string) {
     .orderBy(desc(clientMemory.pinned), desc(clientMemory.updatedAt)).limit(100);
 }
 
-/** Compact, prompt-ready context string from the client's brain.
- *
- * Priority: pinned → kind (estrategia/hechos antes que alertas) → recency.
- * Every memory gets a per-line cap so una sola memoria enorme no puede
- * comerse (ni vaciar) todo el presupuesto: el loop viejo hacía `break` en la
- * PRIMERA línea que no entraba, y como el "enfoque-tecnico" pinneado mide
- * hasta 4000 chars, 5 de 6 clientes con enfoque recibían contexto VACÍO en
- * ideas/reportes/oportunidades (detectado 2026-07-07). */
-const KIND_WEIGHT: Record<string, number> = { context: 0, fact: 1, preference: 2, decision: 3, performance: 4, event: 5, risk: 6 };
-
 /**
  * Debajo de esta confianza, una memoria es un SUPUESTO y no un hecho.
  *
  * El caso que lo motivó: un cliente sin referencias propias recibe un perfil
  * "derivado del NICHO" con confidence 0.6 (ver más abajo). El texto decía de
- * dónde salía, pero `getBrainContext` armaba la línea como `- [preference] …`
+ * dónde salía, pero el armador del contexto armaba la línea como `- [preference] …`
  * y TIRABA la confianza — así que al agente le llegaba exactamente igual que un
  * dato medido del cliente. De ahí salió un agente hablando de una inmobiliaria
  * para un cliente que no lo era.
@@ -75,38 +65,6 @@ export function esSupuesto(confidence: unknown): boolean {
   // de menos.
   if (!Number.isFinite(n)) return true;
   return n < UMBRAL_CERTEZA;
-}
-
-export async function getBrainContext(db: Db, clientId: string, maxChars = 2500): Promise<string> {
-  const rows = await getClientBrain(db, clientId);
-  if (rows.length === 0) return "";
-  const ordered = [...rows].sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    const kw = (KIND_WEIGHT[a.kind] ?? 9) - (KIND_WEIGHT[b.kind] ?? 9);
-    if (kw !== 0) return kw;
-    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-  });
-  // Una línea puede usar hasta ~40% del presupuesto: el enfoque técnico entra
-  // resumido y siguen quedando ~60% para feedback, review, notas y performance.
-  const perLineCap = Math.max(800, Math.floor(maxChars * 0.4));
-  let out = "";
-  let huboSupuestos = false;
-  for (const r of ordered) {
-    const room = maxChars - out.length;
-    if (room < 80) break; // no queda espacio útil
-    const supuesto = esSupuesto(r.confidence);
-    if (supuesto) huboSupuestos = true;
-    // El marcador va en la línea y no en un bloque aparte: una advertencia al
-    // pie se pierde cuando el contexto se recorta, y es justo el recorte el que
-    // deja al supuesto suelto y sin su aclaración.
-    let line = `- [${r.kind}]${supuesto ? " SUPUESTO:" : ""} ${r.content}`;
-    const cap = Math.min(perLineCap, room);
-    if (line.length > cap) line = line.slice(0, cap - 1) + "…";
-    out += (out ? "\n" : "") + line;
-  }
-  // El aviso va ARRIBA: si el contexto se corta por presupuesto, lo que
-  // sobrevive es la instrucción, no la última memoria.
-  return huboSupuestos ? `${AVISO_SUPUESTOS}\n\n${out}` : out;
 }
 
 /**

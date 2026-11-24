@@ -21,7 +21,8 @@ import { isNotNull, isNull, ne } from "drizzle-orm";
 import { desc, eq, and, gte, lte, or, inArray, sql } from "drizzle-orm";
 import { issueService } from "../services/issues.js";
 import type { PluginToolDispatcher } from "../services/plugin-tool-dispatcher.js";
-import { getBrainContext, upsertMemory, type MemoryKind } from "../services/customer-brain.js";
+import { getClientBrain, upsertMemory, type MemoryKind } from "../services/customer-brain.js";
+import { memoriaEnTexto } from "../services/cerebro.js";
 import { aggInsights, dayStr, sendWhatsAppToNumber } from "../services/agency-ops.js";
 import { avisarAlEquipo } from "../services/wa-embudo.js";
 import { fetchAccountBalances } from "../services/balance-monitor.js";
@@ -1598,7 +1599,7 @@ export function agentToolsRoutes(
 
       if (tool === "get_client_brain") {
         const clientId = typeof params.clientId === "string" ? params.clientId : "";
-        const brain = await getBrainContext(db, clientId, 4000);
+        const brain = memoriaEnTexto(await getClientBrain(db, clientId));
         return reply(true, brain || "(El cliente todavía no tiene memoria cargada.)");
       }
 

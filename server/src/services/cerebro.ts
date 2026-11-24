@@ -18,7 +18,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { metricasCliente } from "../metricas/index.js";
 import { AGENCIA } from "./cerebro-agencia.js";
-import { esSupuesto } from "./customer-brain.js";
+import { AVISO_SUPUESTOS, esSupuesto } from "./customer-brain.js";
 
 type Fila = Record<string, unknown>;
 const filas = (r: unknown): Fila[] => (Array.isArray(r) ? r : ((r as { rows?: unknown[] }).rows ?? [])) as Fila[];
@@ -71,6 +71,31 @@ export function curarMemoria<T extends { kind: string; key: string; content: str
     out.push({ ...m, supuesto: esSupuesto(m.confidence) });
   }
   return out;
+}
+
+// Cuánto entra de cada nota en un prompt (400 si no figura). El enfoque técnico es
+// la base; el feedback de Super Redes va entero porque sus lecciones están al final.
+const TOPE_NOTA: Record<string, number> = { "enfoque-tecnico": 1500, "super-redes-feedback": Infinity };
+
+/**
+ * La memoria curada de un cliente como texto para un prompt. Pura.
+ *
+ * Reemplaza a getBrainContext, que llenaba el presupuesto con las tres notas
+ * fijadas más largas y dejaba afuera todo lo demás: a LMTM le entraban 3 de 85
+ * notas y el feedback llegaba cortado antes de sus lecciones (24/11). La leen
+ * las ideas, el chat de agentes y lmtmGetClientBrain. `sin` deja afuera lo que
+ * no le sirve a quien la pide.
+ */
+export function memoriaEnTexto<T extends { kind: string; key: string; content: string; pinned: boolean; confidence: unknown; updatedAt: Date | string }>(
+  rows: T[], sin: (m: T) => boolean = () => false, ahora = new Date(),
+): string {
+  const notas = curarMemoria(rows.filter((m) => !sin(m)), ahora, 5);
+  const lineas = notas.map((m) => {
+    const tope = TOPE_NOTA[m.key] ?? 400;
+    return `- [${m.kind}]${m.supuesto ? " SUPUESTO:" : ""} ${m.content.length > tope ? `${m.content.slice(0, tope - 1)}…` : m.content}`;
+  });
+  // El aviso va arriba: es la instrucción que convierte el marcador en conducta.
+  return (notas.some((m) => m.supuesto) ? `${AVISO_SUPUESTOS}\n\n` : "") + lineas.join("\n");
 }
 
 // ── cobertura ───────────────────────────────────────────────────────────────

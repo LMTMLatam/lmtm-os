@@ -1,7 +1,8 @@
 // Las ideas de LMTM salían todas sobre el píxel (24/11): el contexto se cortaba en
 // 2.500 caracteres, antes de las lecciones del equipo, y entraban alertas de operación.
 import { describe, expect, it } from "vitest";
-import { cerebroParaIdeas, reviewVencida } from "../competitor-content.js";
+import { cerebroParaIdeas, destinoDeIdeas, reviewVencida, type SrTask } from "../competitor-content.js";
+import { memoriaEnTexto } from "../cerebro.js";
 
 const ahora = new Date("2026-11-24T12:00:00Z");
 const nota = (key: string, kind: string, content: string, pinned = false, confidence = "0.9") =>
@@ -36,6 +37,41 @@ describe("cerebroParaIdeas", () => {
   it("marca los supuestos y avisa", () => {
     expect(texto).toContain("- [preference] SUPUESTO: Perfil derivado del nicho.");
     expect(texto.startsWith("ATENCIÓN")).toBe(true);
+  });
+});
+
+describe("memoriaEnTexto (lo que leen el chat y lmtmGetClientBrain)", () => {
+  it("tres notas fijadas largas no dejan afuera al resto, y las alertas sí entran", () => {
+    const texto = memoriaEnTexto([
+      nota("enfoque-tecnico", "context", "E".repeat(4000), true),
+      nota("super-redes-feedback", "context", "F".repeat(2200), true),
+      nota("content-review-posts", "context", "R".repeat(1200), true),
+      nota("saldo", "risk", "La cuenta se queda sin saldo el viernes."),
+    ], undefined, ahora);
+    expect(texto).toContain("La cuenta se queda sin saldo el viernes.");
+    expect(texto).toContain("F".repeat(2200));
+  });
+});
+
+describe("destinoDeIdeas", () => {
+  const idea = (o: Partial<SrTask>): SrTask =>
+    ({ name: "idea", ours: true, aprobacion: null, estado: null, objetivo: null, enCurso: false, cerrada: false, score: null, devolucion: null, ...o });
+
+  it("cerrada sin tomar es descarte, no pendiente", () => {
+    const d = destinoDeIdeas([idea({ cerrada: true }), idea({ cerrada: true }), idea({})]);
+    expect(d.cerradas).toHaveLength(2);
+    expect(d.pending).toBe(1);
+  });
+  it("en curso en ClickUp cuenta como tomada", () => {
+    const d = destinoDeIdeas([idea({ enCurso: true })]);
+    expect(d.taken).toHaveLength(1);
+    expect(d.pending).toBe(0);
+  });
+  it("cerrada pero aprobada o producida no es descarte", () => {
+    const d = destinoDeIdeas([idea({ cerrada: true, aprobacion: "APROBADO " }), idea({ cerrada: true, estado: "VIVO" })]);
+    expect(d.approved).toHaveLength(1);
+    expect(d.taken).toHaveLength(1);
+    expect(d.cerradas).toHaveLength(0);
   });
 });
 
