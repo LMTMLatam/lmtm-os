@@ -2,7 +2,23 @@
 // corrida de 30 a 56 turnos gastaba 2 a 5 M de tokens releyendo el contexto. Estos tests
 // cuidan el tope por corrida y la vara de "cuota ajustada".
 import { describe, expect, it } from "vitest";
-import { AVISOS_QUE_NO_DESPIERTAN, consignaDeTurnos, conTopeDeTurnos, CUOTA_AJUSTADA, demasiadosCortes, rastroDeCorte, textoFrenada, TURNOS_MAX } from "../motor.js";
+import { anotarOmision, AVISOS_QUE_NO_DESPIERTAN, consignaDeTurnos, conTopeDeTurnos, CUOTA_AJUSTADA, demasiadosCortes, OMISION_VIGENTE_MS, rastroDeCorte, textoFrenada, TURNOS_MAX } from "../motor.js";
+
+// 24/11: el motor no decía por qué no corría; cinco controles seguidos lo anotaron como «inferencia».
+describe("por qué no corre un agente", () => {
+  it("«desde» es cuándo empezó el freno: no se mueve mientras el motivo sigue, sí cuando cambia o se cortó", () => {
+    const m = new Map<string, { motivo: string; tarea: string | null; desde: number; visto: number }>();
+    anotarOmision(m, "milo", "llm.ritmo_semanal", "LMTM-1", 1_000);
+    anotarOmision(m, "milo", "llm.ritmo_semanal", "LMTM-1", 1_000 + 5 * 60_000);
+    expect(m.get("milo")).toMatchObject({ desde: 1_000, visto: 1_000 + 5 * 60_000 });
+    anotarOmision(m, "milo", "llm.cuota_agotada", "LMTM-1", 2_000_000);
+    expect(m.get("milo")).toMatchObject({ motivo: "llm.cuota_agotada", desde: 2_000_000 });
+    // Corrió en el medio y lo vuelven a frenar por lo mismo horas después: es otro freno.
+    const tarde = 2_000_000 + OMISION_VIGENTE_MS + 1;
+    anotarOmision(m, "milo", "llm.cuota_agotada", "LMTM-2", tarde);
+    expect(m.get("milo")).toMatchObject({ desde: tarde, tarea: "LMTM-2" });
+  });
+});
 
 describe("tope de cortes seguidos", () => {
   const corte = "max_turns_exhausted";

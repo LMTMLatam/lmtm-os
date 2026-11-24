@@ -249,8 +249,8 @@ export function agentesRoutes(db: Db) {
   router.get("/agentes/motor", async (req, res) => {
     try {
       assertBoardOrgAccess(req);
-      const { estadoMotor } = await import("./motor.js");
-      res.json({ agentes: await estadoMotor(db) });
+      const { estadoMotor, cuotaMotor } = await import("./motor.js");
+      res.json({ agentes: await estadoMotor(db), cuota: await cuotaMotor(db).catch(() => null) });
     } catch (e) { responderError(res, e); }
   });
 

@@ -119,12 +119,27 @@ interface AgenteFlota {
  * mientras cada rol pasa al runner y le gana en el evaluador
  * (docs/rediseno/OPTIMIZACION-EQUIPO.md).
  */
-interface AgenteMotor { id: string; nombre: string; estado: string; enMotorPropio: boolean; corridas7d: number; bien7d: number; cortadas7d: number; tareasTerminadas7d: number; ultima: string | null }
+interface AgenteMotor {
+  id: string; nombre: string; estado: string; enMotorPropio: boolean; corridas7d: number; bien7d: number; cortadas7d: number; tareasTerminadas7d: number; ultima: string | null;
+  /** Tiene una tarea para correr y el motor no la arranca: por qué y desde cuándo. */
+  frenado?: { motivo: string; tarea: string | null; desde: string } | null;
+}
+/** La cuota del plan de MiniMax como la ve el motor (0 a 1). */
+interface CuotaMotor { semanaRestante: number; ventanaRestante: number; adelantado: number; finSemana: string; finVentana: string }
+
+const MOTIVO_FRENO: Record<string, string> = {
+  "llm.ritmo_semanal": "el gasto de la semana va adelantado",
+  "llm.cuota_agotada": "la cuota del modelo está agotada",
+  "llm.tope_hora": "ya arrancaron las corridas de esta hora",
+  "llm.tope_diario": "se llegó al tope de corridas del día",
+  "cuota ajustada: solo corre lo de valor": "con la cuota justa solo corre lo de más valor",
+};
 
 function Flota() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["lmtm", "agentes", "flota"], queryFn: () => api.get<{ agentes: AgenteFlota[] }>("/agentes/flota"), staleTime: 5 * 60_000 });
-  const motor = useQuery({ queryKey: ["lmtm", "agentes", "motor"], queryFn: () => api.get<{ agentes: AgenteMotor[] }>("/agentes/motor"), refetchInterval: 60_000 });
+  const motor = useQuery({ queryKey: ["lmtm", "agentes", "motor"], queryFn: () => api.get<{ agentes: AgenteMotor[]; cuota?: CuotaMotor | null }>("/agentes/motor"), refetchInterval: 60_000 });
+  const cuota = motor.data?.cuota ?? null;
   const migrar = useMutation({
     mutationFn: (b: { agentId: string; alMotor: boolean }) => api.post<{ ok: boolean; motivo?: string }>("/agentes/motor/migrar", b),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["lmtm", "agentes"] }),
@@ -137,6 +152,16 @@ function Flota() {
       <p className="-mt-1.5 mb-2 text-[12px] leading-[1.45] text-l-tinta-3">
         «Motor LMTM»: lo corre el motor propio (mismas herramientas y skills, tope de 30 turnos por corrida y de 3 corridas por tarea por día; al tercer corte seguido la tarea se frena para que la mire una persona). «Paperclip»: el heartbeat viejo. Las fallas no cuentan los cortes por el tope.
       </p>
+      {cuota && (
+        <p className="mb-2 text-[12px] leading-[1.45] text-l-tinta-2">
+          Cuota del modelo: queda el <span className="font-semibold text-l-tinta">{Math.round(cuota.semanaRestante * 100)} %</span> de la semana y el {Math.round(cuota.ventanaRestante * 100)} % de la ventana de 5 horas.{" "}
+          {cuota.adelantado >= 0.1
+            ? `El gasto va ${Math.round(cuota.adelantado * 100)} puntos adelantado a la semana: lo automático espera.`
+            : cuota.adelantado >= 0.05
+              ? `El gasto va ${Math.round(cuota.adelantado * 100)} puntos adelantado: solo corre lo de más valor (rutinas, lo pedido por una persona y lo urgente de un cliente).`
+              : "El gasto va al ritmo de la semana: corre todo."}
+        </p>
+      )}
       {migrar.data && !migrar.data.ok && <p className="mb-2 text-[12px] text-l-critico-texto" role="alert">{migrar.data.motivo}</p>}
       {as.some((a) => a.frenadas > 0) && (
         <p className="mb-2 text-[12px] leading-[1.45] text-l-tinta-2">
@@ -163,6 +188,12 @@ function Flota() {
               {a.ultima ? ` · ${haceCuanto(a.ultima)}` : ""}
             </div>
             {a.frenadas > 0 && <div className="text-[12px] text-l-atencion-texto">Frenado por cuota {a.frenadas.toLocaleString("es-AR")} veces en 7 días</div>}
+            {porNombre.get(a.name)?.frenado && (() => {
+              const f = porNombre.get(a.name)!.frenado!;
+              // En minutos y horas: «haceCuanto» cuenta por días y un freno dura un rato.
+              const min = Math.max(1, Math.round((Date.now() - new Date(f.desde).getTime()) / 60_000));
+              return <div className="text-[12px] text-l-atencion-texto">Esperando hace {min < 90 ? `${min} min` : `${Math.round(min / 60)} h`}: {MOTIVO_FRENO[f.motivo] ?? f.motivo}{f.tarea ? ` (le toca ${f.tarea})` : ""}</div>;
+            })()}
             {porNombre.get(a.name) && (() => {
               const m = porNombre.get(a.name)!;
               return (

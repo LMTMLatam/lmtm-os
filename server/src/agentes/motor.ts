@@ -392,12 +392,60 @@ async function ponerEstado(db: Db, agentId: string, status: "running" | "idle" |
     .catch(() => undefined);
 }
 
+/**
+ * Rutinas: la corrida más nueva reemplaza a la anterior. El agente a veces termina sin cerrar la tarea y la de ayer
+ * quedaba «en curso» para siempre: el 24/11 había 6 del 17 al 21/11 (Luna ×3, Caro ×2, Carlos), y se venían
+ * cancelando a mano en cada control desde el 18/11. Se cierra solo si ya existe una más nueva de la MISMA rutina, hace
+ * un día que nadie la toca ni la comenta y no la está corriendo nadie. Devuelve cuántas cerró.
+ */
+export async function cerrarRutinasReemplazadas(db: Db): Promise<number> {
+  const r = await db.execute(sql`
+    with viejas as (
+      select distinct on (i.id) i.id, i.company_id,
+        (select i2.identifier from routine_runs rr2 join issues i2 on i2.id = rr2.linked_issue_id
+          where rr2.routine_id = rr.routine_id and i2.created_at > i.created_at and i2.status <> 'cancelled'
+          order by i2.created_at desc limit 1) nueva
+      from issues i join routine_runs rr on rr.linked_issue_id = i.id
+      where i.status in ('todo', 'in_progress') and i.hidden_at is null and i.origin_kind = 'routine_execution'
+        and i.updated_at < now() - interval '24 hours'
+        and not exists (select 1 from heartbeat_runs r where r.context_snapshot->>'issueId' = i.id::text and r.status in ('queued', 'running'))
+        and not exists (select 1 from issue_comments c where c.issue_id = i.id and c.created_at > now() - interval '24 hours')
+    ), cerradas as (
+      update issues set status = 'cancelled', cancelled_at = now(), updated_at = now()
+      where id in (select id from viejas where nueva is not null) and status in ('todo', 'in_progress')
+      returning id, company_id
+    )
+    insert into issue_comments (company_id, issue_id, author_type, body)
+    select c.company_id, c.id, 'system', 'Cerrada en la limpieza: la reemplazó la corrida más nueva de la misma rutina (' || v.nueva || ').'
+    from cerradas c join viejas v on v.id = c.id
+    returning issue_id`);
+  const filas = (Array.isArray(r) ? r : ((r as { rows?: unknown[] }).rows ?? [])) as unknown[];
+  return filas.length;
+}
+
 let reloj: ReturnType<typeof setInterval> | null = null;
+let ultimaLimpiezaRutinas = 0;
 const enCurso = new Set<string>(); // agentes corriendo ahora
 /** Agentes cuya tarea se omitió (cuota, ritmo) y hasta cuándo no se vuelven a probar. 22/11: los dos primeros de la
  *  lista ocupaban los dos lugares en cada minuto y, con MiniMax sin cuota, Milo (ya en Anthropic) no corría nunca. */
 const omitidos = new Map<string, number>();
 export const ESPERA_OMITIDO_MS = 5 * 60_000;
+/**
+ * Por qué no corrió cada agente la última vez que le tocaba, y con qué tarea. Las omitidas no se loguean (se repiten
+ * cada minuto) y desde el 16/11 el control diario venía INFIRIENDO el freno («flota callada, lo más probable es el
+ * ritmo»). Ahora se lee en /agentes/motor. En memoria: un deploy lo borra y se vuelve a llenar al minuto.
+ */
+type Omision = { motivo: string; tarea: string | null; desde: number; visto: number };
+const ultimaOmision = new Map<string, Omision>();
+/** Una omisión que no se repite en este rato ya no vale: el agente se quedó sin tarea o la tarea cambió. */
+export const OMISION_VIGENTE_MS = 3 * ESPERA_OMITIDO_MS;
+
+/** Puro. Anota una omisión: «desde» es cuándo empezó ESTE freno; «visto», la última vez que se probó. */
+export function anotarOmision(m: Map<string, Omision>, agentId: string, motivo: string, tarea: string | null, ahora = Date.now()): void {
+  const previa = m.get(agentId);
+  const sigue = previa && previa.motivo === motivo && ahora - previa.visto < OMISION_VIGENTE_MS;
+  m.set(agentId, { motivo, tarea, desde: sigue ? previa.desde : ahora, visto: ahora });
+}
 
 /** El reloj del motor: cada minuto mira las tareas de los agentes migrados. */
 export function iniciarMotor(db: Db): void {
@@ -419,13 +467,27 @@ export function iniciarMotor(db: Db): void {
       // rutina del día siguiente no puede tomar la suya (índice único issues_open_routine_execution_uq; Luna 18/11).
       await db.update(issues).set({ executionRunId: null, executionLockedAt: null })
         .where(sql`${issues.executionRunId} in (select id from heartbeat_runs where invocation_source = ${FUENTE} and status not in ('queued', 'running'))`);
+      // Una vez por hora alcanza: las rutinas se disparan una vez por día.
+      if (Date.now() - ultimaLimpiezaRutinas > 60 * 60_000) {
+        ultimaLimpiezaRutinas = Date.now();
+        const n = await cerrarRutinasReemplazadas(db).catch((e) => { console.warn("[motor] limpieza de rutinas falló:", e instanceof Error ? e.message : e); return 0; });
+        if (n) console.log(`[motor] ${n} corridas de rutina viejas cerradas: las reemplazó una más nueva`);
+      }
       const libres = agentes.filter((a) => !enCurso.has(a) && (omitidos.get(a) ?? 0) < Date.now());
       for (const p of await pendientes(db, libres)) {
         if (enCurso.size >= concurrencia) break;
         enCurso.add(p.agentId);
         void correrTarea(db, p)
           // Las omitidas (cuota, ritmo) se repiten cada minuto: no se loguean.
-          .then((r) => { if (r.estado === "omitida") omitidos.set(p.agentId, Date.now() + ESPERA_OMITIDO_MS); else console.log(`[motor] ${p.identifier ?? p.issueId}: ${r.estado}${r.motivo ? ` (${r.motivo})` : ""}`); })
+          .then((r) => {
+            if (r.estado === "omitida") {
+              omitidos.set(p.agentId, Date.now() + ESPERA_OMITIDO_MS);
+              anotarOmision(ultimaOmision, p.agentId, r.motivo ?? "sin motivo", p.identifier);
+            } else {
+              ultimaOmision.delete(p.agentId);
+              console.log(`[motor] ${p.identifier ?? p.issueId}: ${r.estado}${r.motivo ? ` (${r.motivo})` : ""}`);
+            }
+          })
           .catch((e) => console.warn("[motor] falló:", e instanceof Error ? e.message : e))
           .finally(() => enCurso.delete(p.agentId));
       }
@@ -454,10 +516,37 @@ export async function estadoMotor(db: Db) {
   const tareas = (Array.isArray(t) ? t : ((t as { rows?: unknown[] }).rows ?? [])) as Array<{ agent_id: string; terminadas: number }>;
   return todos.map((a) => {
     const c = corridas.find((x) => x.agent_id === a.id);
+    const visto = ultimaOmision.get(a.id);
+    const o = visto && Date.now() - visto.visto < OMISION_VIGENTE_MS ? visto : null;
     return {
       id: a.id, nombre: a.name, estado: a.status, enMotorPropio: agentes.includes(a.id),
       corridas7d: c?.total ?? 0, bien7d: c?.bien ?? 0, cortadas7d: c?.cortadas ?? 0,
       tareasTerminadas7d: tareas.find((x) => x.agent_id === a.id)?.terminadas ?? 0, ultima: c?.ultima ?? null,
+      // Tiene una tarea para correr y el motor no la arranca: por qué y desde cuándo.
+      frenado: o ? { motivo: o.motivo, tarea: o.tarea, desde: new Date(o.desde).toISOString() } : null,
     };
   }).sort((x, y) => Number(y.enMotorPropio) - Number(x.enMotorPropio) || x.nombre.localeCompare(y.nombre));
+}
+
+/**
+ * La cuota del plan de MiniMax como la ve el motor (lo mismo que decide los frenos): cuánto queda de la semana y de la
+ * ventana de 5 h, y cuántos puntos va adelantado el gasto (con 0,05 solo corre lo de valor; con 0,10 no corre nada
+ * automático). null si ningún agente del motor usa MiniMax o MiniMax no contesta.
+ */
+export async function cuotaMotor(db: Db) {
+  const { estadoCuota, proveedorDe, puntosAdelantado } = await import("../services/cuota-llm.js");
+  const { agentes } = await configMotor(db);
+  if (!agentes.length) return null;
+  const filas = await db.select({ adapterConfig: agents.adapterConfig }).from(agents).where(inArray(agents.id, agentes));
+  for (const a of filas) {
+    if (!/minimax\.io/.test(proveedorDe(a.adapterConfig))) continue;
+    const e = await estadoCuota(a.adapterConfig);
+    if (!e) continue; // clave en secret_ref: prueba con el siguiente agente del mismo plan
+    const r2 = (x: number) => Math.round(x * 100) / 100;
+    return {
+      semanaRestante: r2(e.semana.restante), ventanaRestante: r2(e.ventana.restante), adelantado: r2(puntosAdelantado(e)),
+      finSemana: new Date(e.semana.fin).toISOString(), finVentana: new Date(e.ventana.fin).toISOString(),
+    };
+  }
+  return null;
 }
