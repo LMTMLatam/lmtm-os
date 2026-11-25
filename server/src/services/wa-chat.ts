@@ -104,7 +104,7 @@ async function modelo(mensajes: Mensaje[]): Promise<Mensaje> {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}` },
     // El modelo se lee de env en cada llamada, como ANTHROPIC_CHAT_MODEL: cambiarlo no pide deploy.
-    body: JSON.stringify({ model: process.env.WA_CHAT_MODEL ?? "gpt-4o-mini", messages: mensajes, tools: HERRAMIENTAS, max_tokens: 900 }),
+    body: JSON.stringify({ model: process.env.WA_CHAT_MODEL || "gpt-4o-mini", messages: mensajes, tools: HERRAMIENTAS, max_tokens: 900 }),
     signal: AbortSignal.timeout(60_000),
   });
   if (!r.ok) throw new Error(`OpenAI ${r.status}: ${(await r.text()).slice(0, 300)}`);
