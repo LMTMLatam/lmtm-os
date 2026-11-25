@@ -1,0 +1,59 @@
+// Lo que estos tests protegen: el bot le contesta por privado SOLO a quien está en
+// la lista, y la vuelta pregunta → herramienta → respuesta cierra bien.
+import { describe, expect, it } from "vitest";
+import type { Db } from "@paperclipai/db";
+import { estaPermitido, responder, type Mensaje } from "../wa-chat.js";
+
+describe("estaPermitido", () => {
+  const lista = "203753416343691, +54 9 341 555-0000";
+
+  it("reconoce un LID, con dominio y con sufijo de dispositivo", () => {
+    expect(estaPermitido(["203753416343691@lid"], lista)).toBe(true);
+    expect(estaPermitido(["203753416343691:12@lid"], lista)).toBe(true);
+  });
+
+  it("reconoce un teléfono escrito de cualquier forma, en cualquiera de los ids", () => {
+    expect(estaPermitido(["999@lid", "5493415550000@s.whatsapp.net", null], lista)).toBe(true);
+  });
+
+  it("no deja pasar a nadie más, ni con la lista vacía", () => {
+    expect(estaPermitido(["5493410000000@s.whatsapp.net", null, undefined], lista)).toBe(false);
+    expect(estaPermitido(["203753416343691@lid"], "")).toBe(false);
+    expect(estaPermitido(["", null], lista)).toBe(false);
+    expect(estaPermitido(["@lid"], " , ")).toBe(false);
+  });
+});
+
+describe("responder", () => {
+  it("le pasa al modelo el resultado de la herramienta y guarda solo pregunta y respuesta", async () => {
+    const vistas: Mensaje[][] = [];
+    const respuestas: Mensaje[] = [
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "no_existe", arguments: "{}" } }] },
+      { role: "assistant", content: " Listo. " },
+    ];
+    const historial: Mensaje[] = [];
+    const texto = await responder({} as Db, historial, "¿Cómo viene Brachetta?", async (conv) => {
+      vistas.push([...conv]);
+      return respuestas.shift()!;
+    });
+
+    expect(texto).toBe("Listo.");
+    const segunda = vistas[1]!;
+    expect(segunda.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
+    expect(segunda.at(-1)!.content).toContain("No existe la herramienta");
+    expect(historial).toEqual([
+      { role: "user", content: "¿Cómo viene Brachetta?" },
+      { role: "assistant", content: "Listo." },
+    ]);
+  });
+
+  it("corta si el modelo no deja de pedir herramientas", async () => {
+    let llamadas = 0;
+    const texto = await responder({} as Db, [], "hola", async () => {
+      llamadas++;
+      return { role: "assistant", content: null, tool_calls: [{ id: `c${llamadas}`, type: "function", function: { name: "no_existe", arguments: "" } }] };
+    });
+    expect(llamadas).toBe(6);
+    expect(texto).toContain("No llegué a una respuesta");
+  });
+});

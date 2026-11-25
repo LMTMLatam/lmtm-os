@@ -19,6 +19,8 @@
 //   session.status   data:{status, phoneNumber}
 //   session.qr       data:{qrCode}
 //   message.received data:{isGroup, from, body, contact:{pushName}, groupName, timestamp, id}
+//   message.received data:{isGroup:false, from, senderPn, senderLid, body, audio, id}  (chat privado)
+//   session.privacy  data:{groupadd}   (valor que tenía la cuenta al conectar)
 
 import express from "express";
 import pino from "pino";
@@ -31,6 +33,7 @@ import makeWASocket, {
   proto,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  normalizeMessageContent,
 } from "@whiskeysockets/baileys";
 
 const PORT = parseInt(process.env.WA_GATEWAY_PORT || process.env.API_PORT || "8080", 10);
@@ -170,6 +173,22 @@ async function groupName(jid) {
   }
 }
 
+// El bot existe para estar en grupos. Si la cuenta tiene «quién puede añadirme a
+// grupos» en «Mis contactos», solo lo agrega quien está agendado en el celular
+// del bot: al resto WhatsApp le ofrece mandar una invitación al privado, que
+// nadie acepta (25/11). Se corrige al conectar y se avisa qué valor tenía.
+async function abrirGrupos(sock) {
+  try {
+    const antes = (await sock.fetchPrivacySettings(true))?.groupadd ?? null;
+    if (antes !== "all") await sock.updateGroupsAddPrivacy("all");
+    emit("session.privacy", { groupadd: antes ?? "sin dato" });
+    log.info(`privacidad de grupos: ${antes}${antes !== "all" ? " → all" : ""}`);
+  } catch (e) {
+    emit("session.privacy", { error: String(e?.message || e) });
+    log.warn(`privacidad de grupos: ${e?.message || e}`);
+  }
+}
+
 // ── Baileys lifecycle ─────────────────────────────────────────────────────────
 async function startSocket() {
   if (session.starting) return;
@@ -227,6 +246,7 @@ async function startSocket() {
         session.phoneNumber = (sock.user?.id || "").split(":")[0].split("@")[0] || null;
         setStatus("CONNECTED");
         log.info(`connected as ${session.phoneNumber}`);
+        void abrirGrupos(sock);
       } else if (connection === "close") {
         const code = lastDisconnect?.error?.output?.statusCode;
         const loggedOut = code === DisconnectReason.loggedOut;
@@ -253,6 +273,25 @@ async function startSocket() {
         try {
           if (!m.message || m.key?.fromMe) continue;
           const jid = m.key?.remoteJid || "";
+          // Chat privado con el bot (25/11): se reenvía y el servidor decide a
+          // quién le contesta. Solo texto o audio: reacciones y recibos no.
+          if (jid.endsWith("@s.whatsapp.net") || jid.endsWith("@lid")) {
+            const contenido = normalizeMessageContent(m.message);
+            const texto = extractText(contenido);
+            const audio = !!contenido?.audioMessage;
+            if (!texto && !audio) continue;
+            emit("message.received", {
+              isGroup: false,
+              from: jid,
+              senderPn: m.key.senderPn ?? null,
+              senderLid: m.key.senderLid ?? null,
+              body: texto,
+              audio,
+              contact: { pushName: m.pushName ?? null },
+              id: m.key.id ?? null,
+            });
+            continue;
+          }
           if (!jid.endsWith("@g.us")) continue; // group messages only
           const body = extractText(m.message);
           if (!body) continue;

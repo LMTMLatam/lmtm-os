@@ -11,6 +11,7 @@ import { desc, gte, eq, and, sql } from "drizzle-orm";
 import { upsertMemory } from "./customer-brain.js";
 import { resolveCompanyId } from "./intel-common.js";
 import { detectPendingItems } from "./client-tasks.js";
+import { atenderPrivado } from "./wa-chat.js";
 
 const SESSION_ID = "lmtm";
 
@@ -711,9 +712,19 @@ export async function handleWebhook(payload: Record<string, unknown>) {
     if (db) await db.update(waBotConfig).set({ status: "disconnected", updatedAt: new Date() }).catch(() => {});
   }
 
+  // Qué tenía la cuenta en «quién puede añadirme a grupos» al conectar (el gateway lo deja en «todos»).
+  if (event === "session.privacy") {
+    privacidadGrupos = (data.groupadd as string | null | undefined) ?? (data.error ? `error: ${String(data.error)}` : null);
+    console.log(`[wa-bot] privacidad de grupos al conectar: ${privacidadGrupos}`);
+  }
+
   if (event === "message.received") {
     const isGroup = data.isGroup as boolean | undefined;
-    if (!isGroup || !db) return;
+    if (!db) return;
+    if (!isGroup) {
+      atenderPrivado(db, data); // chat privado: solo a quien está en WA_CHAT_PERMITIDOS
+      return;
+    }
 
     const groupJid = data.from as string;
     const body = (data.body as string | undefined) ?? "";
@@ -752,6 +763,7 @@ export async function handleWebhook(payload: Record<string, unknown>) {
 
 // --- Public API ---
 
+let privacidadGrupos: string | null = null;
 let lastAutoStartAt: Date | null = null;
 let lastAutoStartError: string | null = null;
 let autoStartAttempts = 0;
@@ -920,6 +932,8 @@ export async function getWaPublicHealth() {
       connected: cachedStatus === "connected",
       needsPairing: cachedStatus !== "connected" && !!cachedQr, // a human must scan a fresh QR
       connectedPhone: cachedPhone,
+      // Valor de «quién puede añadirme a grupos» al conectar; distinto de "all" = estaba cerrado y se abrió.
+      privacidadGrupos,
       wasEverConnected,
       autoStartAttempts,
       lastAutoStartAt: lastAutoStartAt?.toISOString() ?? null,
