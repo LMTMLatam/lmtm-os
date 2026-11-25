@@ -683,7 +683,7 @@ export async function runDailySummary() {
 
 // --- Webhook handler ---
 
-export async function handleWebhook(payload: Record<string, unknown>) {
+export async function handleWebhook(payload: Record<string, unknown>, delGateway = false) {
   const event = payload.event as string | undefined;
   const data = (payload.data ?? {}) as Record<string, unknown>;
 
@@ -722,7 +722,8 @@ export async function handleWebhook(payload: Record<string, unknown>) {
     const isGroup = data.isGroup as boolean | undefined;
     if (!db) return;
     if (!isGroup) {
-      atenderPrivado(db, data); // chat privado: solo a quien está en WA_CHAT_PERMITIDOS
+      // Chat privado: solo a quien está en WA_CHAT_PERMITIDOS, y solo si el evento trae la clave del gateway.
+      if (delGateway) atenderPrivado(db, data);
       return;
     }
 

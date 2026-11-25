@@ -21,6 +21,7 @@ import {
   ensurePairingForUi,
   setWaProfileName,
 } from "../services/wa-group-bot.js";
+import { claveDelGateway } from "../services/wa-chat.js";
 import { execFileSync } from "node:child_process";
 import { unauthorized } from "../errors.js";
 
@@ -148,7 +149,7 @@ export function waBotRoutes(db: Db) {
 
   router.post("/webhook", async (req, res) => {
     res.json({ ok: true });
-    await handleWebhook(req.body as Record<string, unknown>).catch(() => {});
+    await handleWebhook(req.body as Record<string, unknown>, claveDelGateway(req.get("x-api-key"))).catch(() => {});
   });
 
   router.get("/groups", async (_req, res) => {

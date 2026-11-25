@@ -10,6 +10,7 @@
 // de quien escribe sino su LID (el `sender_jid` de wa_group_messages), así que
 // cada id puede ser un LID o un teléfono; se comparan solo los dígitos.
 
+import { timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { sendWhatsAppToNumber } from "./agency-ops.js";
@@ -29,6 +30,17 @@ const soloDigitos = (v: unknown) => String(v ?? "").split("@")[0]!.split(":")[0]
 export function estaPermitido(ids: unknown[], lista = process.env.WA_CHAT_PERMITIDOS ?? ""): boolean {
   const permitidos = new Set(lista.split(",").map(soloDigitos).filter(Boolean));
   return ids.some((id) => permitidos.has(soloDigitos(id)));
+}
+
+/**
+ * ¿Este webhook lo mandó el gateway? `/wa-bot/webhook` es público: sin esta clave
+ * cualquiera podría mandar un «mensaje privado» diciendo ser alguien de la lista
+ * y recibir la respuesta en su propio número. Pura.
+ */
+export function claveDelGateway(dada: string | undefined, esperada = process.env.OPENWA_API_KEY ?? ""): boolean {
+  const a = Buffer.from(dada ?? "");
+  const b = Buffer.from(esperada);
+  return b.length > 0 && a.length === b.length && timingSafeEqual(a, b);
 }
 
 const sinParametros = { type: "object", properties: {} };

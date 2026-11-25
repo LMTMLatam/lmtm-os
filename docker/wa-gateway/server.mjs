@@ -137,7 +137,8 @@ function emit(event, data) {
   if (!url) return;
   fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // La clave le prueba al servidor que el evento sale de acá: su /webhook es público.
+    headers: { "Content-Type": "application/json", ...(API_KEY ? { "X-API-Key": API_KEY } : {}) },
     body: JSON.stringify({ event, data }),
   }).catch((e) => log.warn(`webhook ${event} failed: ${e?.message || e}`));
 }

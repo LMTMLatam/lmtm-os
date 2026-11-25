@@ -2,7 +2,18 @@
 // la lista, y la vuelta pregunta → herramienta → respuesta cierra bien.
 import { describe, expect, it } from "vitest";
 import type { Db } from "@paperclipai/db";
-import { estaPermitido, responder, type Mensaje } from "../wa-chat.js";
+import { claveDelGateway, estaPermitido, responder, type Mensaje } from "../wa-chat.js";
+
+describe("claveDelGateway", () => {
+  it("solo vale la clave exacta; sin clave configurada no vale ninguna", () => {
+    expect(claveDelGateway("secreta", "secreta")).toBe(true);
+    expect(claveDelGateway("secretA", "secreta")).toBe(false);
+    expect(claveDelGateway("secret", "secreta")).toBe(false);
+    expect(claveDelGateway(undefined, "secreta")).toBe(false);
+    expect(claveDelGateway("", "")).toBe(false);
+    expect(claveDelGateway("ñ", "n1")).toBe(false); // mismo largo en bytes, distinto texto
+  });
+});
 
 describe("estaPermitido", () => {
   const lista = "203753416343691, +54 9 341 555-0000";
