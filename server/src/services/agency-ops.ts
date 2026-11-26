@@ -364,7 +364,7 @@ async function minimaxOnce(systemPrompt: string, userContent: string): Promise<s
   const key = process.env.MINIMAX_API_KEY;
   if (!key) return null;
   const baseUrl = process.env.MINIMAX_BASE_URL ?? "https://api.minimaxi.chat/v1";
-  const model = process.env.MINIMAX_MODEL ?? "MiniMax-M2";
+  const model = process.env.MINIMAX_MODEL ?? "MiniMax-M3";
   try {
     const r = await fetch(`${baseUrl}/text/chatcompletion_v2`, {
       method: "POST",

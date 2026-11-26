@@ -248,7 +248,7 @@ export async function llmExtract(system: string, user: string): Promise<string |
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${mKey}` },
         body: JSON.stringify({
-          model: process.env.MINIMAX_MODEL ?? "MiniMax-M2",
+          model: process.env.MINIMAX_MODEL ?? "MiniMax-M3",
           max_tokens: 1024,
           temperature: 0.2,
           messages: [{ role: "system", content: system }, { role: "user", content: user }],
