@@ -272,6 +272,21 @@ republican anuncios ni piezas de la competencia.
     no tiene `MINIMAX_MODEL` cargada: ese respaldo hoy no contesta. No se tocó; se le avisó a Naza.
   - Segundo despliegue de LMTM-OS con esto: commit `6315502`, deploy `f81bf1ef`. Explee propio: commits `085f7ce` y
     `f2804bc`.
+- 26/11 (noche): el panel se vio andando en producción con Chrome (ficha de un cliente → Competencia): la tabla, el
+  día que le toca, los competidores que también son clientes de LMTM. Dos ajustes salieron de mirar producción
+  (commit `19f10fb`): un sitio sin sitemap ya no figura con SEO «No» sino «sin dato», y si el Explee propio falla con
+  un cliente se reintenta al día siguiente en vez de a la semana.
+- 26/11 21:31 UTC: **primera corrida automática en producción, completa.** LMTM-OS le pidió al Explee propio, por la red
+  privada, los competidores de un cliente inmobiliario: 10 hallados, 5 cargados (los que ya tenía no se duplicaron),
+  cada uno con su sitio y su Instagram.
+  - **Uno de esos 5 era un portal de avisos**, y en la prueba de un hotel de Bariloche había entrado un portal de
+    hoteles: para el modelo un portal «vende lo mismo». Se agregó una segunda pregunta («¿es un portal, directorio,
+    comparador o medio que lista a otras empresas?») y con 3 de 5 o más queda afuera. Vuelto a probar: los dos portales
+    ya no salen. El registro que había entrado se borró de producción (quedaron 4).
+  - Calidad medida hasta acá: 6 clientes de 5 rubros y 2 ciudades, unos 36 competidores, 2 errores, los dos portales,
+    ya filtrados. **No se midió cuántos competidores reales se pierde**, ni se probaron los 51 clientes.
+  - Tercer despliegue de LMTM-OS (`19f10fb`, deploy `aaa061a0`). Explee propio en `7577f9b` (deploy `d52fa075`).
+  - Los dominios públicos de prueba del Explee propio y de su buscador se borraron: quedan solo en la red privada.
 - **Sigue sin hacer:** C3 y C4, la búsqueda (`/v1/google/search`), LinkedIn, X y Reddit.
   - C2 (competidores reales de cada cliente) y C3 (personas y buscador) necesitan el Explee propio corriendo con su
     buscador: hoy no está desplegado y no hay con qué probarlos. C2 del lado de LMTM-OS es chico: pedir
