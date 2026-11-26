@@ -187,11 +187,7 @@ export function senalDe(c: ChannelScore, b: Pick<EvidenceBundle, "evidence">): s
     case "organic_instagram": { const i = dato("instagram"); return `${miles(i.followers)} seguidores, ${i.postsPerWeek ?? "?"} publicaciones por semana, mediana de ${miles(i.medianLikes)} me gusta`; }
     case "organic_tiktok": { const t = dato("tiktok"); return `${t.postsPerWeek ?? "?"} videos por semana, mediana de ${miles(t.medianViewsRecent)} vistas`; }
     case "organic_youtube": { const y = dato("youtube"); return `${miles(y.subscribers)} suscriptores${y.videos != null ? `, ${miles(y.videos)} videos` : ""}`; }
-    case "seo": {
-      const s = dato("seo", "Sitemap");
-      // Sin sitemap REM lo da como «none»: es que no publica uno que se pueda leer, no que el sitio no tenga páginas.
-      return s.totalUrls ? `${miles(s.totalUrls)} páginas en el sitemap, ${miles(s.blogPostsLast90d ?? 0)} actualizadas en 90 días` : "No publica un sitemap que se pueda leer";
-    }
+    case "seo": { const s = dato("seo", "Sitemap"); return `${miles(s.totalUrls ?? 0)} páginas en el sitemap, ${miles(s.blogPostsLast90d ?? 0)} actualizadas en 90 días`; }
     case "lifecycle": return c.signal.replace("Email/lifecycle tools:", "Herramientas de email:");
     default: return c.signal;
   }
@@ -199,9 +195,15 @@ export function senalDe(c: ChannelScore, b: Pick<EvidenceBundle, "evidence">): s
 
 /** Puro: lo que se guarda aparte para listar sin traer la corrida entera. */
 export function resumenDe(b: Pick<EvidenceBundle, "brand" | "generatedAt" | "scorecard" | "evidence">): ResumenRadiografia {
-  const canales = (Object.keys(CANALES) as Canal[]).flatMap((canal) => {
+  const canales = (Object.keys(CANALES) as Canal[]).flatMap((canal): CanalMedido[] => {
     const c = b.scorecard.find((x) => x.channel === canal);
-    return c ? [{ canal, nombre: CANALES[canal], estado: c.status, fuerza: c.strength, senal: senalDe(c, b) }] : [];
+    if (!c) return [];
+    // El SEO se mide por el sitemap. Sin uno que se pueda leer REM dice «none», y en la tabla eso se lee como «no
+    // hace SEO» (visto en producción el 26/11): es sin dato.
+    if (canal === "seo" && !b.evidence.some((e) => e.source === "seo" && e.title.startsWith("Sitemap"))) {
+      return [{ canal, nombre: CANALES[canal], estado: "unknown" as const, fuerza: 0, senal: "No publica un sitemap que se pueda leer" }];
+    }
+    return [{ canal, nombre: CANALES[canal], estado: c.status, fuerza: c.strength, senal: senalDe(c, b) }];
   });
   return { marca: b.brand, generado: b.generatedAt, canales };
 }

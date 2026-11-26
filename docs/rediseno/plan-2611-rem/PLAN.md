@@ -254,6 +254,24 @@ republican anuncios ni piezas de la competencia.
     pasó queda en `clients.metadata.explee`. Se prende con `EXPLEE_URL` y `EXPLEE_KEY`.
   - El buscador desde Railway contesta por Google CSE (DuckDuckGo pide captcha): «inmobiliaria rosario» devolvió 20
     sitios reales de inmobiliarias de Rosario.
+  - **Probada en vivo contra el Explee propio de Railway (26/11):**
+    - Inmobiliaria de Rosario: 6 inmobiliarias de Rosario, cada una con su sitio y el Instagram de su sitio, en 105 s
+      (76 candidatos, 12 fichados). Las 6 son competidores reales.
+    - Casa de climatización de Rosario: 1 competidor, correcto, en 4 min 21 s (75 candidatos, 19 fichados). Encontró
+      pocos porque el modelo le puso de rubro «comercio_mayorista» y la mitad de las búsquedas salió con eso. Se
+      corrigió: ahora busca primero por lo que vende y al final por el rubro. Con eso, el mismo cliente dio 6
+      competidores de climatización de Rosario en 74 s.
+    - Casa de baterías para autos: 6 casas de baterías de Rosario, 168 s. Fábrica de revestimientos antidesgaste:
+      4 fabricantes del mismo nicho en Rosario, 251 s.
+    - En las cinco corridas no entró ninguno que no correspondiera: 23 de 23, en cuatro rubros. Son 4 clientes de 51,
+      los cuatro de Rosario: falta verlo en otras ciudades y en rubros donde la competencia no es local (turismo).
+    - La primera corrida del segundo caso quedó colgada más de 15 minutos por un sitio candidato. Ahora cada sitio tiene
+      75 s y la búsqueda entera 8 minutos; lo hecho se guarda candidato por candidato y se ve en `/jobs/{id}`.
+  - **`MiniMax-M2` ya no existe** en MiniMax («no longer available»). El Explee propio usa `MiniMax-M3`. LMTM-OS todavía
+    tiene `MiniMax-M2` como valor por defecto de su respaldo (`agency-ops.ts`, `client-tasks.ts`, `wa-group-bot.ts`) y
+    no tiene `MINIMAX_MODEL` cargada: ese respaldo hoy no contesta. No se tocó; se le avisó a Naza.
+  - Segundo despliegue de LMTM-OS con esto: commit `6315502`, deploy `f81bf1ef`. Explee propio: commits `085f7ce` y
+    `f2804bc`.
 - **Sigue sin hacer:** C3 y C4, la búsqueda (`/v1/google/search`), LinkedIn, X y Reddit.
   - C2 (competidores reales de cada cliente) y C3 (personas y buscador) necesitan el Explee propio corriendo con su
     buscador: hoy no está desplegado y no hay con qué probarlos. C2 del lado de LMTM-OS es chico: pedir

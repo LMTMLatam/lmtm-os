@@ -50,6 +50,9 @@ describe("clienteQueToca", () => {
     expect(clienteQueToca([{ id: deManana, analizadoAt: null }], ahora)).toBeNull();
     expect(clienteQueToca([{ id: deHoy, analizadoAt: null }, { id: deManana, analizadoAt: null }], ahora)).toBe(deHoy);
     expect(clienteQueToca([{ id: deHoy, analizadoAt: new Date(ahora - 3600_000).toISOString() }], ahora)).toBeNull();
+    // Al que le falló la corrida le toca de nuevo al día siguiente, no a la semana.
+    expect(clienteQueToca([{ id: deHoy, analizadoAt: new Date(ahora - 3600_000).toISOString(), fallo: true }], ahora)).toBeNull();
+    expect(clienteQueToca([{ id: deManana, analizadoAt: new Date(ahora - 25 * 3600_000).toISOString(), fallo: true }], ahora)).toBe(deManana);
     // El de ayer que quedó sin hacer va antes que el de hoy.
     expect(clienteQueToca([{ id: deHoy, analizadoAt: null }, { id: deAyer, analizadoAt: new Date(ahora - 5 * 86_400_000).toISOString() }], ahora)).toBe(deAyer);
   });

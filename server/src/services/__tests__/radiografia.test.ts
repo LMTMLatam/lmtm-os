@@ -127,6 +127,11 @@ describe("lo que lista el panel", () => {
     expect(r.canales[4].senal).toBe("Herramientas de email: Mailchimp");
   });
 
+  it("sin sitemap el SEO es sin dato, no «no hace SEO»", () => {
+    const sinSitemap = { brand: "x", generatedAt: "", scorecard: [canal("seo", "none")], evidence: [{ id: "E1", source: "seo", kind: "observation", title: "No readable sitemap", observedAt: "", data: {} }] } as never;
+    expect(resumenDe(sinSitemap).canales).toEqual([{ canal: "seo", nombre: "SEO", estado: "unknown", fuerza: 0, senal: "No publica un sitemap que se pueda leer" }]);
+  });
+
   it("anuncios pausados: en la Biblioteca y ninguno activo", () => {
     expect(senalDe(canal("paid_meta", "dormant", 1), corrida)).toBe("40 anuncios en la Biblioteca, ninguno activo");
   });

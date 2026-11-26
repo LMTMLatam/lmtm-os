@@ -89,7 +89,11 @@ export async function hallarCompetidores(dominio: string, esperaMs = ESPERA_MS):
   throw new Error(`el Explee propio no terminó en ${Math.round(esperaMs / 60_000)} minutos`);
 }
 
-export interface EstadoExplee { analizadoAt: string; estado: string; rubro?: string | null; ciudad?: string | null; hallados?: number; cargados?: number }
+export interface EstadoExplee {
+  analizadoAt: string; estado: string; rubro?: string | null; ciudad?: string | null; hallados?: number; cargados?: number;
+  /** true = no se pudo hablar con el Explee propio o no terminó: se reintenta al día siguiente, no a la semana. */
+  fallo?: boolean;
+}
 
 /** Descubre y carga los competidores de UN cliente. Lo que pasó queda en `clients.metadata.explee`. */
 export async function descubrirCompetidores(db: Db, clientId: string): Promise<EstadoExplee> {
@@ -109,7 +113,7 @@ export async function descubrirCompetidores(db: Db, clientId: string): Promise<E
         estado: r.reason === "no_profile" ? "el sitio no dice el rubro o la ciudad" : r.reason === "no_search_results" ? "el buscador no devolvió nada" : "ok",
       };
     } catch (e) {
-      estado = { ...estado, estado: (e instanceof Error ? e.message : String(e)).slice(0, 200) };
+      estado = { ...estado, fallo: true, estado: (e instanceof Error ? e.message : String(e)).slice(0, 200) };
     }
   }
   // Solo la clave `explee`: otros servicios escriben en metadata al mismo tiempo.
@@ -117,11 +121,15 @@ export async function descubrirCompetidores(db: Db, clientId: string): Promise<E
   return estado;
 }
 
-/** Puro: a qué cliente le toca, el más atrasado primero. Como la radiografía: una vez por semana, en su día. */
-export function clienteQueToca(lista: Array<{ id: string; analizadoAt: string | null }>, ahora = Date.now()): string | null {
+/**
+ * Puro: a qué cliente le toca, el más atrasado primero. Como la radiografía: una vez por semana, en su día. Uno al
+ * que le falló la corrida vuelve a la cola al día siguiente: una caída del Explee propio no le cuesta la semana.
+ */
+export function clienteQueToca(lista: Array<{ id: string; analizadoAt: string | null; fallo?: boolean }>, ahora = Date.now()): string | null {
   const cola = lista.flatMap((c) => {
     const turno = ultimoTurno(diaDeCliente(c.id), ahora);
     const antes = c.analizadoAt ? Date.parse(c.analizadoAt) : null;
+    if (antes != null && c.fallo) return antes + 86_400_000 <= ahora ? [{ id: c.id, turno: antes + 86_400_000 }] : [];
     return (antes == null ? ahora - turno < 86_400_000 : antes < turno) ? [{ id: c.id, turno }] : [];
   });
   return cola.sort((a, b) => a.turno - b.turno)[0]?.id ?? null;
@@ -136,7 +144,10 @@ export async function descubrirPendiente(db: Db): Promise<{ cliente: string; est
   try {
     const filas = await db.select({ id: clients.id, nombre: clients.name, metadata: clients.metadata }).from(clients)
       .where(and(eq(clients.status, "active"), isNotNull(clients.websiteUrl)));
-    const id = clienteQueToca(filas.map((f) => ({ id: f.id, analizadoAt: ((f.metadata as Record<string, any> | null)?.explee?.analizadoAt as string | undefined) ?? null })));
+    const id = clienteQueToca(filas.map((f) => {
+      const e = (f.metadata as Record<string, any> | null)?.explee as EstadoExplee | undefined;
+      return { id: f.id, analizadoAt: e?.analizadoAt ?? null, fallo: e?.fallo };
+    }));
     if (!id) return null;
     return { cliente: filas.find((f) => f.id === id)!.nombre, estado: await descubrirCompetidores(db, id) };
   } finally {
