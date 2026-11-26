@@ -82,6 +82,84 @@ class Parsers(unittest.TestCase):
         self.assertIsNone(redes.mediana([None, None]))
         self.assertEqual(redes.mediana([1, None, 3]), 2)
 
+    def test_anuncios_google(self):
+        """Muestra real del Centro de Transparencia (26/11): sale con los campos que REM lee de ScrapeCreators."""
+        r = redes.anuncios_de_google(json.loads((M / "google_ads_search_creatives.json").read_text(encoding="utf-8")))
+        self.assertEqual(len(r["ads"]), 40)
+        self.assertEqual(r["number_of_ads_estimate"], 80000)
+        for a in r["ads"]:
+            self.assertRegex(a["creativeId"], r"^CR\d+$")
+            self.assertRegex(a["firstShown"], r"^\d{4}-\d{2}-\d{2}T")
+            self.assertLessEqual(a["firstShown"], a["lastShown"])
+            self.assertIn(a["format"], ("text", "image", "video"))
+            self.assertTrue(a["advertiserName"])
+            self.assertIn(a["creativeId"], a["adUrl"])
+        self.assertTrue(any(a["imageUrl"] for a in r["ads"]))
+        self.assertEqual(redes.anuncios_de_google({}), {"ads": [], "number_of_ads_estimate": 0})  # dominio sin anuncios
+
+    def test_anuncios_meta_dentro_de_la_pagina(self):
+        """El <script> real de la Biblioteca (26/11, recortado a 3 anuncios): trae el total y los campos que lee REM."""
+        r = redes.anuncios_de_meta(json.loads((M / "meta_adlibrary_script_embebido.json").read_text(encoding="utf-8")))
+        self.assertEqual(len(r["results"]), 3)
+        self.assertEqual(r["searchResultsCount"], 7213)
+        self.assertIsNone(r["cursor"])
+        for a in r["results"]:
+            self.assertRegex(a["ad_archive_id"], r"^\d+$")
+            self.assertIn(a["ad_archive_id"], a["url"])
+            self.assertRegex(a["start_date_string"], r"^\d{4}-\d{2}-\d{2}$")
+            self.assertIsInstance(a["is_active"], bool)
+            self.assertIsInstance(a["publisher_platform"], list)
+            self.assertTrue(a["page_name"])
+            for campo in ("body", "title", "cta_text", "link_url", "display_format", "cards", "images", "videos"):
+                self.assertIn(campo, a["snapshot"])
+
+    def test_anuncios_meta_del_paginado(self):
+        texto = (M / "meta_adlibrary_paginacion.json").read_text(encoding="utf-8")
+        r = redes.anuncios_de_meta([texto, texto])  # la misma tanda dos veces: no repite
+        self.assertEqual(len(r["results"]), 10)
+        self.assertIsNone(r["searchResultsCount"])  # el paginado no trae el total: no se inventa
+
+    def test_meta_sin_lista_no_es_sin_anuncios(self):
+        self.assertIsNone(redes.anuncios_de_meta(["no es json", "{}"]))
+        self.assertEqual(redes.anuncios_de_meta(['{"search_results_connection": {"count": 0, "edges": []}}']),
+                         {"results": [], "searchResultsCount": 0, "cursor": None})
+
+    def test_paginas_meta(self):
+        r = redes.paginas_de_meta([(M / "meta_adlibrary_sugerencias.json").read_text(encoding="utf-8")])
+        self.assertEqual(len(r["searchResults"]), 2)
+        for p in r["searchResults"]:
+            self.assertRegex(p["page_id"], r"^\d+$")
+            for campo in ("name", "likes", "ig_username", "ig_followers", "page_alias"):
+                self.assertIn(campo, p)
+        self.assertIsNone(redes.paginas_de_meta([]))
+
+    def test_consulta_de_graphql(self):
+        cuerpo = "av=0&fb_api_req_friendly_name=X&variables=%7B%22queryString%22%3A%22mercado+libre%22%2C%22country%22%3A%22AR%22%7D"
+        self.assertEqual(redes.consulta_de_graphql(cuerpo), "mercado libre")
+        self.assertIsNone(redes.consulta_de_graphql(None))
+        self.assertIsNone(redes.consulta_de_graphql("variables=no-json"))
+
+    def test_canal_de_youtube(self):
+        d = redes.canal_de_youtube(json.loads((M / "youtube_canal_ytdlp.json").read_text(encoding="utf-8")))
+        self.assertEqual(d["channel"], "https://www.youtube.com/channel/UCF5ArvYEOaU36vC4pnWDY8g")
+        self.assertEqual(d["subscriberCount"], 216)
+        self.assertTrue(d["handle"].startswith("@"))
+        vistas = [v["viewCountInt"] for v in d["videos"]]
+        self.assertEqual(vistas, sorted(vistas, reverse=True))  # de más a menos vistas
+        self.assertTrue(all(v["url"].startswith("https://www.youtube.com/watch?v=") and v["thumbnail"] for v in d["videos"]))
+        self.assertEqual(redes.canal_de_youtube({})["videos"], [])
+
+    def test_ref_de_youtube(self):
+        self.assertEqual(redes.ref_de_youtube({"channelId": "UCF5ArvYEOaU36vC4pnWDY8g"}), "channel/UCF5ArvYEOaU36vC4pnWDY8g")
+        self.assertEqual(redes.ref_de_youtube({"handle": "@dunod"}), "@dunod")
+        self.assertIsNone(redes.ref_de_youtube({"handle": "../../etc"}))
+        self.assertIsNone(redes.ref_de_youtube({}))
+
+    def test_dominio_limpio(self):
+        self.assertEqual(redes.dominio_limpio("https://www.Sitio.com.ar/algo?x=1"), "sitio.com.ar")
+        self.assertIsNone(redes.dominio_limpio("no es un dominio"))
+        self.assertIsNone(redes.dominio_limpio("localhost"))
+
 
 class Rotacion(unittest.TestCase):
     """Si Yahoo frena, busca en DuckDuckGo; si frenan los dos, avisa el que se libera antes."""

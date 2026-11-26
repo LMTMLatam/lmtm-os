@@ -9,6 +9,10 @@ Cómo resuelve cada cosa (probado el 17/11 desde la oficina):
   · TikTok      → yt-dlp haciéndose pasar por Chrome (perfil y video: vistas, me gusta, compartidos, guardados)
   · Instagram   → Chromium oculto en /<usuario>/reels/ (12 reels con reproducciones) + yt-dlp por reel
   · tendencias  → Creative Center de TikTok con navegador VISIBLE (en Linux, con xvfb-run)
+  · anuncios de Google → pedido directo al Centro de Transparencia, sin navegador (visto con REA el 26/11, plan 26/11)
+  · anuncios de Meta   → Chromium oculto en la Biblioteca de Anuncios: los primeros 30 vienen dentro de la página y
+                         los anunciantes salen de las sugerencias de su buscador (visto con REA el 26/11)
+  · YouTube     → yt-dlp sobre la lista de videos del canal: suscriptores y los últimos 30 videos con sus vistas
 
 Uso:  python redes.py servir            (REDES_TOKEN, REDES_PUERTO=8790, REDES_DATOS=./datos)
       python redes.py <ruta> k=v ...     (prueba local sin servidor, ej: python redes.py /v3/tiktok/profile/videos handle=x)
@@ -29,9 +33,11 @@ import time
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
+from urllib.request import Request, urlopen
 
-VERSION = "1.0"
+VERSION = "1.3"
 DATOS = Path(os.environ.get("REDES_DATOS", Path(__file__).parent / "datos"))
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 PAISES = json.loads((Path(__file__).parent / "terminos.json").read_text(encoding="utf-8"))["paises"]
@@ -39,7 +45,7 @@ PAISES = json.loads((Path(__file__).parent / "terminos.json").read_text(encoding
 # Pausa entre pedidos al mismo sitio (segundos, al azar) y tope por día. El tope se cambia con REDES_TOPE_<RED>.
 # DuckDuckGo pidió verificación (202) tras ~7 búsquedas en 30 min (17/11): por eso dos buscadores que rotan, lentos.
 RITMO = {"ddg": (25, 45, 150), "yahoo": (15, 30, 300), "tiktok": (2, 5, 600), "instagram": (6, 12, 150),
-         "creative": (5, 9, 40)}
+         "creative": (5, 9, 40), "google_ads": (3, 6, 300), "meta_ads": (20, 40, 120), "youtube": (2, 5, 300)}
 BUSCADORES = ("yahoo", "ddg")
 ESPERA_FRENO = 30 * 60  # primer freno: 30 min; cada freno seguido duplica
 
@@ -134,6 +140,122 @@ def reels_de_instagram(scripts: list[str]) -> list[dict]:
 def medir_contra_autor(videos: list[dict], mediana_autor: float | None) -> None:
     for v in videos:
         v["veces"] = round(v["vistas"] / mediana_autor, 2) if v.get("vistas") is not None and mediana_autor else None
+
+
+def dominio_limpio(v: str) -> str | None:
+    """«https://www.Sitio.com.ar/algo» → «sitio.com.ar». None si no parece un dominio."""
+    d = re.sub(r"^[a-z]+://", "", (v or "").strip().lower()).split("/")[0].split("?")[0].removeprefix("www.")
+    return d if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", d) else None
+
+
+# Los códigos de formato del Centro de Transparencia. Verificado el 26/11 en la página de cada creativo: 1 dice
+# «Formato: Texto» y 2 «Formato: Imágenes». El 3 no se vio: es video por descarte (el filtro tiene esos tres formatos).
+# Un código que no esté acá queda en None.
+FORMATOS_GOOGLE = {1: "text", 2: "image", 3: "video"}
+
+
+def anuncios_de_google(j: dict) -> dict:
+    """La respuesta de SearchCreatives (Centro de Transparencia de Google) → lo que entrega ScrapeCreators en
+    /v1/google/company/ads, con los campos que lee REM. Lo que no vino queda en None."""
+    def fecha(x):
+        s = (x or {}).get("1")
+        return datetime.fromtimestamp(int(s), timezone.utc).isoformat() if s else None
+
+    ads = []
+    for a in j.get("1") or []:
+        img = re.search(r'src="([^"]+)"', ((a.get("3") or {}).get("3") or {}).get("2") or "")
+        ads.append({
+            "advertiserId": a.get("1"), "advertiserName": a.get("12"), "creativeId": a.get("2"),
+            "format": FORMATOS_GOOGLE.get(a.get("4")), "firstShown": fecha(a.get("6")), "lastShown": fecha(a.get("7")),
+            "adUrl": f"https://adstransparency.google.com/advertiser/{a['1']}/creative/{a['2']}?region=anywhere"
+                     if a.get("1") and a.get("2") else None,
+            "imageUrl": img and img[1],
+        })
+    # Google da un rango («entre 80.000 y 90.000»): va el piso.
+    return {"ads": ads, "number_of_ads_estimate": int(j.get("4") or len(ads))}
+
+
+def canal_de_youtube(d: dict) -> dict:
+    """La lista de videos de un canal como la da yt-dlp → el canal y sus videos con los campos que REM lee de
+    ScrapeCreators. Son los últimos, ordenados por vistas: no es «los más vistos de siempre». La lista no trae fechas."""
+    videos = [{"id": e["id"], "title": e.get("title"), "url": e.get("url") or f"https://www.youtube.com/watch?v={e['id']}",
+               "viewCountInt": e.get("view_count"), "lengthSeconds": e.get("duration"),
+               "thumbnail": ((e.get("thumbnails") or [{}])[-1]).get("url")} for e in d.get("entries") or [] if e.get("id")]
+    videos.sort(key=lambda v: v["viewCountInt"] or 0, reverse=True)
+    return {"channel": d.get("channel_url"), "handle": d.get("uploader_id"), "name": d.get("channel"),
+            "subscriberCount": d.get("channel_follower_count"), "description": d.get("description"), "videos": videos}
+
+
+def ref_de_youtube(q: dict) -> str | None:
+    """Lo que pide REM (channelId o handle) → la parte del link del canal; None si no es un canal."""
+    cid, handle = (q.get("channelId") or "").strip(), (q.get("handle") or "").strip().lstrip("@")
+    if re.fullmatch(r"UC[\w-]{20,24}", cid):
+        return f"channel/{cid}"
+    return f"@{handle}" if re.fullmatch(r"[\w.-]{2,60}", handle) else None
+
+
+def _valores_de(o, clave: str, out: list) -> list:
+    """Todos los valores de `clave`, en cualquier nivel de un JSON. Meta cambia el camino hasta el dato, no su nombre."""
+    if isinstance(o, dict):
+        if clave in o:
+            out.append(o[clave])
+        for v in o.values():
+            _valores_de(v, clave, out)
+    elif isinstance(o, list):
+        for v in o:
+            _valores_de(v, clave, out)
+    return out
+
+
+def _jsones(textos: list[str]) -> list:
+    """Cada texto como JSON; si trae varios documentos (uno por línea, como el GraphQL de Meta), cada línea."""
+    out = []
+    for t in textos:
+        for parte in (t, *t.split("\n")):
+            try:
+                out.append(json.loads(parte))
+                break
+            except ValueError:
+                continue
+    return out
+
+
+def anuncios_de_meta(textos: list[str]) -> dict | None:
+    """De los <script> de la Biblioteca de Anuncios (o las respuestas de su GraphQL) → lo que entrega ScrapeCreators en
+    /v1/facebook/adLibrary/company/ads. Meta ya usa los nombres de campo que lee REM: el anuncio pasa como viene y se
+    le agregan `url` y las fechas en texto. None = la página no trajo la lista, que no es lo mismo que «sin anuncios»."""
+    conexiones = [c for j in _jsones(textos) for c in _valores_de(j, "search_results_connection", []) if isinstance(c, dict)]
+    if not conexiones:
+        return None
+    dia = lambda s: datetime.fromtimestamp(s, timezone.utc).date().isoformat() if isinstance(s, (int, float)) else None
+    vistos, ads = set(), []
+    for c in conexiones:
+        for e in c.get("edges") or []:
+            # El primero de cada grupo representa a sus variantes (cuántas son: collation_count).
+            a = ((e.get("node") or {}).get("collated_results") or [None])[0]
+            if not a or not a.get("ad_archive_id") or a["ad_archive_id"] in vistos:
+                continue
+            vistos.add(a["ad_archive_id"])
+            ads.append({**a, "url": f"https://www.facebook.com/ads/library/?id={a['ad_archive_id']}",
+                        "start_date_string": dia(a.get("start_date")), "end_date_string": dia(a.get("end_date"))})
+    # El total viene solo con la página (no en el paginado). Si no vino queda en None: no se cuenta lo que se ve.
+    return {"results": ads, "searchResultsCount": next((c["count"] for c in conexiones if isinstance(c.get("count"), int)), None),
+            "cursor": None}
+
+
+def paginas_de_meta(textos: list[str]) -> dict | None:
+    """Las sugerencias del buscador de la Biblioteca → /v1/facebook/adLibrary/search/companies (page_id, name, likes,
+    ig_username, ig_followers, page_alias: así los nombra Meta). None = el buscador no contestó."""
+    sug = [s for j in _jsones(textos) for s in _valores_de(j, "typeahead_suggestions", []) if isinstance(s, dict)]
+    return {"searchResults": sug[-1].get("page_results") or []} if sug else None
+
+
+def consulta_de_graphql(cuerpo: str | None) -> str | None:
+    """El `queryString` de un pedido al GraphQL de Meta (formulario): para saber a qué texto escrito responde."""
+    try:
+        return json.loads(parse_qs(cuerpo or "").get("variables", ["{}"])[0]).get("queryString")
+    except ValueError:
+        return None
 
 
 # ── Ritmo, topes, frenos y caché ──────────────────────────────────────────────
@@ -382,6 +504,105 @@ def tiktok_tendencias(pais: str) -> dict:
                                                      "puesto": i.get("rankIndex")} for i in items]})
 
 
+@cacheado
+def google_anuncios(domain: str) -> dict:
+    """Los anuncios de Google que apuntan a un dominio. El Centro de Transparencia contesta a un pedido directo, sin
+    navegador, sin clave y sin sesión (visto con REA el 26/11)."""
+    d = dominio_limpio(domain) or _invalido("domain inválido")
+    # shortcut: solo la primera página (40 anuncios), que es lo que pide REM. Para paginar hay que capturar con REA
+    # el pedido de la página 2 (acá no se adivina dónde va el token).
+    cuerpo = urlencode({"f.req": json.dumps({"2": 40, "3": {"12": {"1": d, "2": True}}, "7": {"1": 1, "2": 0, "3": 2032}})})
+    pedido = Request("https://adstransparency.google.com/anji/_/rpc/SearchService/SearchCreatives?authuser=",
+                     data=cuerpo.encode(), headers={"content-type": "application/x-www-form-urlencoded", "user-agent": UA})
+    with ritmo.locks["google_ads"]:
+        ritmo.usar("google_ads")
+        try:
+            with urlopen(pedido, timeout=30) as r:
+                j = json.loads(r.read())
+        except HTTPError as e:
+            if e.code in (403, 429):
+                ritmo.frenar("google_ads", f"Google respondió {e.code}")
+            raise Invalido(f"Google respondió {e.code} para {d}")
+        except ValueError:
+            ritmo.frenar("google_ads", "Google no devolvió datos (¿pide verificación?)")
+        ritmo.anduvo("google_ads")
+    return {"domain": d, **anuncios_de_google(j)}
+
+
+BUSCADOR_META = 'input[type="search"]'
+
+
+def _biblioteca_meta(params: dict, hacer=None):
+    """Abre la Biblioteca de Anuncios de Meta y espera a que cargue. Hace falta navegador: el primer pedido devuelve 403
+    con un script que se verifica y recarga (visto con REA el 26/11). Sin sesión. Devuelve (html, lo que devolvió hacer)."""
+    from playwright.sync_api import TimeoutError as Vencido
+
+    def adentro(pg):
+        try:
+            pg.wait_for_selector(BUSCADOR_META, timeout=30000)
+        except Vencido:
+            return None
+        return hacer(pg) if hacer else True
+
+    html, extra = _navegador(f"https://www.facebook.com/ads/library/?{urlencode(params)}", "meta_ads", hacer=adentro)
+    if extra is None:  # no cargó: verificación sin resolver, pide iniciar sesión o cambió la página. No se insiste.
+        ritmo.frenar("meta_ads", "la Biblioteca de Anuncios no cargó (¿verificación o inicio de sesión?)")
+    ritmo.anduvo("meta_ads")
+    return html, extra
+
+
+def _pais_ads(pais) -> str:
+    pais = (pais or "ALL").upper()
+    return pais if re.fullmatch(r"[A-Z]{2,3}", pais) else _invalido("country inválido")
+
+
+@cacheado
+def meta_anuncios(pagina: str, estado="ACTIVE", pais="ALL") -> dict:
+    """Los anuncios de una página de Facebook en la Biblioteca, de más a menos mostrados (el orden con que abre la
+    página: por eso `sort_by=total_impressions` de ScrapeCreators no cambia nada y no se lee). estado: ACTIVE (por
+    defecto, como ScrapeCreators) o ALL (también los que ya no corren)."""
+    re.fullmatch(r"\d{5,20}", pagina or "") or _invalido("pageId inválido")
+    activos = {"ALL": "all", "ACTIVE": "active"}.get((estado or "ACTIVE").upper()) or _invalido("status: ALL o ACTIVE")
+    html, _ = _biblioteca_meta({"active_status": activos, "ad_type": "all", "country": _pais_ads(pais), "media_type": "all",
+                                "search_type": "page", "view_all_page_id": pagina})
+    # shortcut: solo los 30 primeros, que vienen dentro de la página. Para más hay que bajar y leer las respuestas de
+    # AdLibrarySearchPaginationQuery (de a 10); anuncios_de_meta ya las entiende.
+    r = anuncios_de_meta([s for s in re.findall(r"<script[^>]*>(.*?)</script>", html, re.S) if "search_results_connection" in s])
+    return r or _invalido("la Biblioteca cargó pero no trajo la lista de anuncios (¿cambió el formato?)")
+
+
+@cacheado
+def meta_paginas(query: str, pais="ALL") -> dict:
+    """Las páginas de Facebook que la Biblioteca sugiere para un nombre (su buscador de anunciantes)."""
+    from playwright.sync_api import TimeoutError as Vencido
+    query = (query or "").strip()
+    2 <= len(query) <= 80 or _invalido("query: entre 2 y 80 caracteres")
+
+    def escribir(pg):
+        campo = pg.locator(BUSCADOR_META)
+        campo.click()
+        campo.press("Control+A")
+        try:
+            # Cada tecla puede disparar un pedido: se espera el que responde al texto completo.
+            with pg.expect_response(lambda r: r.url.endswith("/api/graphql/")
+                                    and consulta_de_graphql(r.request.post_data) == query, timeout=20000) as info:
+                campo.press_sequentially(query, delay=random.randint(70, 140))
+            return [info.value.text()]
+        except Vencido:
+            return []
+
+    # Se abre ya buscando ese texto: en la portada sin búsqueda el campo no se deja escribir (26/11).
+    _, respuestas = _biblioteca_meta({"active_status": "all", "ad_type": "all", "country": _pais_ads(pais), "media_type": "all",
+                                      "q": query, "search_type": "keyword_unordered"}, hacer=escribir)
+    return paginas_de_meta(respuestas) or _invalido(f"el buscador de la Biblioteca no contestó para «{query}»")
+
+
+@cacheado
+def youtube_canal(canal: str) -> dict:
+    canal or _invalido("falta channelId o handle")
+    return canal_de_youtube(_ytdlp(f"https://www.youtube.com/{canal}/videos", "youtube", plano=True))
+
+
 def descargar(url: str) -> Path:
     import yt_dlp
     from yt_dlp.networking.impersonate import ImpersonateTarget
@@ -410,6 +631,14 @@ RUTAS = {
     "/v2/instagram/reels/search": lambda q: buscar("instagram", q.get("query"), q.get("pais"), q.get("cantidad"), q.get("medir", True)),
     "/v1/instagram/user/reels": lambda q: instagram_reels(handle=q.get("handle", "")),
     "/v1/instagram/post": lambda q: instagram_post(url=q.get("url", "")),
+    # El dominio se limpia acá para que «https://www.sitio.com/» y «sitio.com» compartan la caché.
+    "/v1/google/company/ads": lambda q: google_anuncios(domain=dominio_limpio(q.get("domain", "")) or ""),
+    "/v1/facebook/adLibrary/company/ads": lambda q: meta_anuncios(
+        pagina=q.get("pageId", ""), estado=(q.get("status") or "ACTIVE").upper(), pais=(q.get("country") or "ALL").upper()),
+    "/v1/youtube/channel": lambda q: {k: v for k, v in youtube_canal(canal=ref_de_youtube(q) or "").items() if k != "videos"},
+    "/v1/youtube/channel-videos": lambda q: {"videos": youtube_canal(canal=ref_de_youtube(q) or "")["videos"]},
+    "/v1/facebook/adLibrary/search/companies": lambda q: meta_paginas(
+        query=(q.get("query") or "").strip(), pais=(q.get("country") or "ALL").upper()),
 }
 
 
