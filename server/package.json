@@ -62,6 +62,7 @@
     "@paperclipai/mcp-google": "workspace:*",
     "@paperclipai/mcp-server": "workspace:^",
     "@paperclipai/plugin-sdk": "workspace:*",
+    "@paperclipai/rem": "workspace:*",
     "@paperclipai/shared": "workspace:*",
     "@types/qrcode": "^1.5.6",
     "@whiskeysockets/baileys": "7.0.0-rc11",

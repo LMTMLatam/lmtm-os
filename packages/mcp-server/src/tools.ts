@@ -1361,6 +1361,15 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
       async (p) => client.requestJson("POST", "/agent-tools/execute", { body: { tool: "get_cliente_listo_para_producir", parameters: p } }),
     ),
     makeTool(
+      "lmtmRadiografiaMarketing",
+      "RADIOGRAFÍA DE MARKETING: cómo consigue clientes el CLIENTE y cada uno de SUS competidores, visto desde afuera, canal por canal (anuncios en Meta y en Google, Instagram, TikTok, YouTube, SEO, email). Sin `host`: el cliente contra todos. Con `host` (un dominio de la lista): ese sitio con cada evidencia y su link, anuncios y publicaciones de muestra, lo que no se pudo ver y qué cambió contra la lectura anterior. estado unknown = SIN DATO, nunca «no lo hace». No dice cuánto invierten. Los marcados esClienteDeLaAgencia nunca se nombran frente a un cliente. Se relee sola todas las semanas. Complementa a lmtmCompetenciaCliente.",
+      z.object({
+        clientId: z.string().min(1).describe("Id, slug o nombre del cliente."),
+        host: z.string().optional().describe("Dominio de un sitio de la lista (ej: perez.com.ar) para ver su evidencia completa."),
+      }),
+      async (p) => client.requestJson("POST", "/agent-tools/execute", { body: { tool: "get_radiografia_marketing", parameters: p } }),
+    ),
+    makeTool(
       "lmtmCompetenciaCliente",
       "El CLIENTE contra SUS competidores: cuánto publicó cada uno en la ventana, la mejor publicación de cada competidor contra lo normal de SU cuenta (índice 2 = el doble) y los ángulos que la competencia usa con éxito y el cliente no tocó, con link de ejemplo. Base de cualquier revisión de competencia. Los marcados esClienteDeLaAgencia nunca se nombran frente a un cliente. Trae también `ultimas` (lo último que publicaron; se relee todos los días) y `web` (términos que repiten varios competidores en su sitio y el puesto del cliente en Google para cada uno).",
       z.object({

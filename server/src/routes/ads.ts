@@ -3286,6 +3286,58 @@ export function adsRoutes(db: Db): Router {
     }
   });
 
+  // GET /clients/:id/radiografia — cómo consigue clientes el cliente y cada competidor, canal por canal (plan 26/11).
+  router.get("/clients/:id/radiografia", async (req, res) => {
+    const row = await resolveClient(req.params.id, db);
+    if (!row) return res.status(404).json({ error: "client not found" });
+    try {
+      const { radiografiaDeCliente } = await import("../services/radiografia.js");
+      res.json(await radiografiaDeCliente(db, row.id));
+    } catch (e) {
+      res.status(500).json({ error: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    }
+  });
+
+  // GET /clients/:id/radiografia/:host — un sitio con toda su evidencia. Solo los sitios de ese cliente.
+  router.get("/clients/:id/radiografia/:host", async (req, res) => {
+    const row = await resolveClient(req.params.id, db);
+    if (!row) return res.status(404).json({ error: "client not found" });
+    try {
+      const { radiografiaDeSitio, sitioParaMostrar, sitiosDeCliente } = await import("../services/radiografia.js");
+      if (!(await sitiosDeCliente(db, row.id)).has(req.params.host)) return res.status(404).json({ error: "Ese sitio no es del cliente ni de sus competidores." });
+      const sitio = await radiografiaDeSitio(db, req.params.host);
+      res.json({ sitio: sitio ? sitioParaMostrar(sitio) : null });
+    } catch (e) {
+      res.status(500).json({ error: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    }
+  });
+
+  // POST /clients/:id/radiografia/:host/analizar — «Analizar ahora». Arranca y vuelve: tarda de segundos a minutos.
+  router.post("/clients/:id/radiografia/:host/analizar", async (req, res) => {
+    const row = await resolveClient(req.params.id, db);
+    if (!row) return res.status(404).json({ error: "client not found" });
+    const { radiografiarAhora, sitiosDeCliente } = await import("../services/radiografia.js");
+    const url = (await sitiosDeCliente(db, row.id)).get(req.params.host);
+    if (!url) return res.status(404).json({ error: "Ese sitio no es del cliente ni de sus competidores." });
+    if (!radiografiarAhora(db, req.params.host, url)) return res.status(409).json({ error: "Ya hay una radiografía corriendo. Probá en unos minutos." });
+    res.status(202).json({ ok: true });
+  });
+
+  // POST /clients/:id/radiografia/:host/informe — el informe escrito, a pedido: es una llamada al modelo.
+  router.post("/clients/:id/radiografia/:host/informe", async (req, res) => {
+    const row = await resolveClient(req.params.id, db);
+    if (!row) return res.status(404).json({ error: "client not found" });
+    try {
+      const { escribirInforme, sitiosDeCliente } = await import("../services/radiografia.js");
+      if (!(await sitiosDeCliente(db, row.id)).has(req.params.host)) return res.status(404).json({ error: "Ese sitio no es del cliente ni de sus competidores." });
+      const r = await escribirInforme(db, req.params.host);
+      if (!r.ok) return res.status(422).json({ error: r.mensaje });
+      res.json({ informe: r.informe });
+    } catch (e) {
+      res.status(500).json({ error: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    }
+  });
+
   router.post("/clients/:id/competitors", async (req, res) => {
     const row = await resolveClient(req.params.id, db);
     if (!row) return res.status(404).json({ error: "client not found" });

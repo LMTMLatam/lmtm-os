@@ -22,7 +22,7 @@ const DIAS_ENTRE_LECTURAS = 7;
 /** Competidores distintos que tienen que repetir un término para que cuente. */
 const MIN_COMPETIDORES = 2;
 
-const NO_ES_WEB = /instagram\.com|facebook\.com|fb\.com|linktr\.ee|wa\.me|whatsapp\.com/i;
+export const NO_ES_WEB = /instagram\.com|facebook\.com|fb\.com|linktr\.ee|wa\.me|whatsapp\.com/i;
 
 const VACIAS = new Set([
   // Artículos, preposiciones y demás: no cargan significado.

@@ -931,6 +931,22 @@ const CORE_TOOLS: ToolDef[] = [
   {
     type: "function",
     function: {
+      name: "get_radiografia_marketing",
+      description:
+        "RADIOGRAFÍA DE MARKETING: cómo consigue clientes el CLIENTE y cada uno de SUS competidores, visto desde afuera, canal por canal (anuncios en Meta, anuncios en Google, Instagram, TikTok, YouTube, SEO, email). Sale de su sitio (píxeles, sitemap), de la Biblioteca de Anuncios de Meta y del Centro de Transparencia de Google. Sin `host`: el cliente contra todos, con el estado y la señal de cada canal. Con `host` (un dominio de la lista): ese sitio con cada evidencia y su link, los anuncios y publicaciones de muestra, lo que no se pudo ver y qué cambió contra la lectura anterior. estado unknown = SIN DATO: no se pudo ver, nunca significa que no lo hace. No dice cuánto invierten ni qué resultado tienen. Los competidores con esClienteDeLaAgencia=true también son clientes de LMTM: nunca se nombran frente a un cliente. Se relee sola todas las semanas (`dia` = el día que le toca a ese cliente); usala antes de opinar sobre la pauta o los canales de la competencia. Complementa a get_competencia_cliente (qué publican y qué les rinde).",
+      parameters: {
+        type: "object",
+        properties: {
+          clientId: { type: "string", description: "Id, slug o nombre del cliente." },
+          host: { type: "string", description: "Dominio de un sitio de la lista (ej: perez.com.ar) para ver su evidencia completa." },
+        },
+        required: ["clientId"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "get_competencia_cliente",
       description:
         "El CLIENTE contra SUS competidores en las últimas semanas: cuánto publicó cada uno, la mejor publicación de cada competidor medida contra lo normal de SU propia cuenta (índice 2 = el doble), y los ángulos que la competencia usa con éxito y el cliente no tocó (oportunidades, con link de ejemplo). Es la base de una revisión de competencia: usala antes de opinar sobre la competencia de un cliente. Los competidores con esClienteDeLaAgencia=true también son clientes de LMTM: sirven para el análisis, nunca se nombran frente a un cliente. Sin modelo: números y links reales. Trae además `ultimas` (lo último que publicaron, se relee todos los días; las de menos de 3 días todavía juntan interacción) y `web` (los términos que repiten varios competidores en la portada de su sitio y el puesto del cliente en Google para cada uno: los que no tiene en la primera página son contenido o keywords para proponer).",
@@ -2940,6 +2956,21 @@ export function agentToolsRoutes(
           }));
         } catch (e) {
           return reply(false, `get_validacion_redes: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+
+      if (tool === "get_radiografia_marketing") {
+        const clientId = typeof params.clientId === "string" ? params.clientId : "";
+        if (!clientId) return reply(false, "Falta clientId.");
+        try {
+          const { radiografiaDeCliente, radiografiaDeSitio, sitioDe, sitioParaMostrar, sitiosDeCliente } = await import("../services/radiografia.js");
+          const host = typeof params.host === "string" ? sitioDe(params.host)?.[0] : undefined;
+          if (!host) return reply(true, JSON.stringify(await radiografiaDeCliente(db, clientId)));
+          if (!(await sitiosDeCliente(db, clientId)).has(host)) return reply(false, `${host} no es el sitio del cliente ni de uno de sus competidores. Pedí la lista sin host.`);
+          const sitio = await radiografiaDeSitio(db, host);
+          return reply(true, sitio ? JSON.stringify(sitioParaMostrar(sitio)) : `${host} todavía no se leyó: se lee un sitio por hora. Se puede adelantar con «Analizar ahora» en la ficha del cliente.`);
+        } catch (e) {
+          return reply(false, `get_radiografia_marketing: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
 

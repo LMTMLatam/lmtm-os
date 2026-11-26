@@ -23,6 +23,14 @@ vi.mock("../../api/clients", () => ({
         ],
       },
     })),
+    radiografia: vi.fn(async () => ({
+      cliente: { host: "mapropiedades.com.ar", nombre: "MA PROPIEDADES", estado: "ok", parcial: false, revisadoAt: "2026-11-26T10:00:00.000Z", resumen: { marca: "MA", generado: "", canales: [
+        { canal: "paid_meta", nombre: "Anuncios en Meta", estado: "active", fuerza: 2, senal: "12 anuncios activos de 40 en la Biblioteca; 3 nuevos en 30 días" },
+        { canal: "organic_tiktok", nombre: "TikTok", estado: "unknown", fuerza: 0, senal: "Sin dato" },
+      ] } },
+      competidores: [{ host: "vanzini.com.ar", nombre: "Vanzini", estado: null, parcial: false, revisadoAt: null, resumen: null }],
+      dia: "martes", sinSitio: 2, corriendo: false, nota: "",
+    })),
     addCompetitor: vi.fn(),
     deleteCompetitor: vi.fn(),
   },
@@ -58,6 +66,14 @@ describe("ficha → Competencia", () => {
     expect(t).toContain("no aparece en Google");
     expect(t).toContain("puesto 6,5 en Google");
     expect(t).toContain("18 de 20 sitios leídos");
+    // La radiografía: el cliente contra sus competidores por canal. Sin dato no es «no lo hace».
+    expect(t).toContain("Cómo consigue clientes cada uno");
+    expect(t).toContain("MA PROPIEDADES · el cliente");
+    const fila = [...container.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent));
+    expect(fila[0].slice(0, 5)).toEqual(["Medio", "—", "—", "—", "—"]);
+    expect(fila[1]).toEqual(["Todavía no se leyó"]);
+    expect(t).toContain("les toca los martes; faltan leer 1");
+    expect(t).toContain("2 competidores no tienen el sitio cargado");
     act(() => root.unmount());
   });
 });

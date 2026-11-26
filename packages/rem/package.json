@@ -1,0 +1,23 @@
+{
+  "name": "@paperclipai/rem",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Copia de reverse-engineer-marketing (dansugc, commit 5b78198): de un sitio, cómo consigue clientes esa empresa. Ver LEEME.md",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "node-html-parser": "^9.0.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.6.0",
+    "typescript": "^5.7.3"
+  }
+}

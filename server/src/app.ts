@@ -463,6 +463,9 @@ export async function createApp(
         // Y su web: qué términos trabaja cada competidor en su portada.
         const { initCompetenciaWeb } = await import("./services/competencia-web.js");
         initCompetenciaWeb(db);
+        // La radiografía de marketing de cada sitio (cliente y competidores), uno por hora.
+        const { initRadiografia } = await import("./services/radiografia.js");
+        initRadiografia(db);
         // El tipo de video de cada video de la competencia («Tipos de video»).
         const { initVideoTipos } = await import("./services/video-tipos.js");
         initVideoTipos(db);

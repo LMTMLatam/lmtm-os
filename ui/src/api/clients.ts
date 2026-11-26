@@ -167,6 +167,10 @@ export const clientsApi = {
   // Competitors + content (pauta vs posteo)
   listCompetitors: (idOrSlug: string) => api.get<{ competitors: Competitor[] }>(`/clients/${idOrSlug}/competitors`),
   competencia: (idOrSlug: string) => api.get<CompetenciaCliente>(`/clients/${idOrSlug}/competencia`),
+  radiografia: (idOrSlug: string) => api.get<RadiografiaCliente>(`/clients/${idOrSlug}/radiografia`),
+  radiografiaSitio: (idOrSlug: string, host: string) => api.get<{ sitio: RadiografiaSitio | null }>(`/clients/${idOrSlug}/radiografia/${encodeURIComponent(host)}`),
+  analizarRadiografia: (idOrSlug: string, host: string) => api.post<{ ok: true }>(`/clients/${idOrSlug}/radiografia/${encodeURIComponent(host)}/analizar`, null),
+  informeRadiografia: (idOrSlug: string, host: string) => api.post<{ informe: string }>(`/clients/${idOrSlug}/radiografia/${encodeURIComponent(host)}/informe`, null),
   addCompetitor: (idOrSlug: string, body: Partial<Competitor> & { name: string }) =>
     api.post<Competitor>(`/clients/${idOrSlug}/competitors`, body),
   deleteCompetitor: (idOrSlug: string, cid: string) =>
@@ -320,6 +324,33 @@ export interface CompetenciaCliente {
     /** posicionDelCliente: su mejor puesto en Google para esa búsqueda; null = no aparece. */
     terminos: Array<{ termino: string; competidores: number; hosts: string[]; posicionDelCliente: number | null }>;
   };
+}
+
+/** Radiografía de marketing (services/radiografia.ts): cómo consigue clientes cada sitio, canal por canal. */
+export interface CanalMedido {
+  canal: "paid_meta" | "paid_google" | "paid_tiktok" | "organic_instagram" | "organic_tiktok" | "organic_youtube" | "seo" | "lifecycle";
+  nombre: string;
+  /** unknown = sin dato: no se pudo ver, no significa que no lo haga. */
+  estado: "active" | "likely" | "dormant" | "none" | "unknown";
+  fuerza: number;
+  senal: string;
+}
+export interface SitioRadiografiado {
+  host: string; nombre: string;
+  /** "ok", el motivo por el que falló la última lectura, o null si todavía no se leyó. */
+  estado: string | null;
+  parcial: boolean; revisadoAt: string | null;
+  resumen: { marca: string; generado: string; canales: CanalMedido[] } | null;
+  esClienteDeLaAgencia?: boolean;
+}
+export interface RadiografiaCliente { dia: string; cliente: SitioRadiografiado | null; competidores: SitioRadiografiado[]; sinSitio: number; corriendo: boolean; nota: string }
+export interface RadiografiaSitio {
+  host: string; estado: string; parcial: boolean; revisadoAt: string;
+  evidencia: Array<{ id: string; fuente: string; titulo: string; url?: string }>;
+  sinDato: Array<{ canal: string; motivo: string; mirarAMano?: string }>;
+  contenido: Array<{ red: string; tipo: string; url: string; texto: string; fecha?: string; estado?: "active" | "inactive" }>;
+  cambios: { desde: string; cambios: Array<{ que: string; antes: string | null; ahora: string | null }>; nuevos: Array<{ red: string; url: string; texto: string }> } | null;
+  informe: string | null; informeAt: string | null;
 }
 
 export interface Competitor {

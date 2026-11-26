@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ExternalLink, Facebook } from "lucide-react";
+import { Radiografia } from "./Radiografia";
 
 const diaMes = (f: string) => f.split("-").reverse().slice(0, 2).join("/");
 
@@ -107,6 +108,7 @@ export function CompetidoresTab({ client }: { client: Client }) {
       <p className="text-sm text-muted-foreground">Competidores de {client.name}. Se usan para generar ideas diferenciadas en la pestaña <span className="font-medium">Ideas de posteos</span>.</p>
 
       {comps.length > 0 && <Medido client={client} />}
+      <Radiografia client={client} />
 
       <Card className="p-3 flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
         <div className="flex-1">

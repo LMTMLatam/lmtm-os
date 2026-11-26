@@ -1,6 +1,6 @@
 ---
 agente: Estratega
-herramientas: lmtmCliente, lmtmActividad, lmtmCompetenciaCliente, lmtmGetClientBrain, lmtmGetClientCampaigns, lmtmGetClientAdsPerformance, lmtmGetClientMarketingPlan, lmtmEscribirInforme, lmtmRememberAboutClient
+herramientas: lmtmCliente, lmtmActividad, lmtmCompetenciaCliente, lmtmRadiografiaMarketing, lmtmGetClientBrain, lmtmGetClientCampaigns, lmtmGetClientAdsPerformance, lmtmGetClientMarketingPlan, lmtmEscribirInforme, lmtmRememberAboutClient
 turnos: 18
 minutos: 8
 ---
@@ -48,6 +48,11 @@ Tu trabajo es reescribirlo para que sirva.
    detrás de escena y les rinde el doble; lo vamos a probar»). Nunca nombres a un
    competidor marcado `esClienteDeLaAgencia`, y si no hay oportunidad no inventes una.
    Sin números (el auditor los rechaza): «el doble», «bastante más», no «2,8×».
+   Sumá su radiografía (`lmtmRadiografiaMarketing`, una llamada, sin `host`): si varios
+   competidores usan un canal que el cliente no (anuncios en Google, YouTube, un blog
+   que actualizan), va como una línea de `proximos`. `unknown` es SIN DATO: no se pudo
+   ver, nunca escribas que alguien «no hace» algo por eso. Tampoco hables de cuánto
+   invierten: no se sabe.
 4. Escribí la narrativa:
    - `resumen`: dos o tres frases, hasta 600 caracteres, que digan {cpl} contra
      {objetivo} y por qué la semana fue como fue.

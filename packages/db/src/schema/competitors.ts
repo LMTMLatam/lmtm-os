@@ -1,7 +1,7 @@
 // LMTM-OS: competitor library + generated content ideas. See migration
 // 0108_competitors_content.sql.
 
-import { pgTable, uuid, text, jsonb, timestamp, index, integer } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, jsonb, timestamp, index, integer, boolean } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { clients } from "./clients.js";
 
@@ -67,6 +67,24 @@ export const competenciaWebs = pgTable("competencia_webs", {
   encabezados: jsonb("encabezados").$type<string[]>().notNull().default([]),
   /** "ok" o por qué no se pudo leer. */
   estado: text("estado").notNull(),
+  revisadoAt: timestamp("revisado_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// La radiografía de marketing de cada sitio (migración 0165, radiografia.ts). Por dominio.
+export const radiografias = pgTable("radiografias", {
+  host: text("host").primaryKey(),
+  /** "ok" o por qué no se pudo armar. */
+  estado: text("estado").notNull(),
+  /** true = los anuncios no se pudieron leer (lmtm-redes sin conectar o frenada): se reintenta al día siguiente. */
+  parcial: boolean("parcial").notNull().default(false),
+  /** Lo que lista el panel: marca y canales (ResumenRadiografia en radiografia.ts). */
+  resumen: jsonb("resumen").$type<Record<string, unknown>>(),
+  /** Las dos últimas corridas que salieron bien, como las entrega REM. */
+  actual: jsonb("actual").$type<Record<string, unknown>>(),
+  anterior: jsonb("anterior").$type<Record<string, unknown>>(),
+  /** El informe escrito, a pedido. */
+  informe: text("informe"),
+  informeAt: timestamp("informe_at", { withTimezone: true }),
   revisadoAt: timestamp("revisado_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
