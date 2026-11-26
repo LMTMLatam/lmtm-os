@@ -288,6 +288,16 @@ republican anuncios ni piezas de la competencia.
     ya filtrados. **No se midió cuántos competidores reales se pierde**, ni se probaron los 51 clientes.
   - Tercer despliegue de LMTM-OS (`19f10fb`, deploy `aaa061a0`). Explee propio en `7577f9b` (deploy `d52fa075`).
   - Los dominios públicos de prueba del Explee propio y de su buscador se borraron: quedan solo en la red privada.
+- 26/11 22:10 UTC: **modelos y primer informe escrito con un modelo real.**
+  - Decisión de Naza: `MiniMax-M3` es el modelo principal del servidor y `MiniMax-M3.1-Flash` el de los agentes. Se
+    cargaron `MINIMAX_MODEL` y `LMTM_RUNNER_MODELO` en Railway y el valor por defecto del código pasó a M3 (commit
+    `b2b6c71`, deploy `681e6a44`). Los agentes de MiniMax ya estaban en M3.1-Flash; Milo (Claude con login de Anthropic)
+    y los dos de video (`lmtm-video-sol`) no se tocaron.
+  - El informe escrito se pidió para un cliente: la primera vez el modelo lo escribió entero pero quedó a un paso sin
+    cita de pasar la revisión. Con un reintento que le dice qué falló (commit `44410c9`, deploy `64483d82`) pasó y se
+    guardó. Calidad: estructura, citas y «sin dato» bien; pero leyó «sin sitemap» como «SEO nulo» (el resumen de ese
+    sitio era de antes del arreglo) y escribió un par de inferencias sin «Probablemente». Es un informe sobre evidencia
+    parcial (sin anuncios).
 - **Sigue sin hacer:** C3 y C4, la búsqueda (`/v1/google/search`), LinkedIn, X y Reddit.
   - C2 (competidores reales de cada cliente) y C3 (personas y buscador) necesitan el Explee propio corriendo con su
     buscador: hoy no está desplegado y no hay con qué probarlos. C2 del lado de LMTM-OS es chico: pedir
