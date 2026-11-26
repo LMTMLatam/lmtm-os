@@ -466,6 +466,9 @@ export async function createApp(
         // La radiografía de marketing de cada sitio (cliente y competidores), uno por hora.
         const { initRadiografia } = await import("./services/radiografia.js");
         initRadiografia(db);
+        // Los competidores reales de cada cliente, que descubre el Explee propio: un cliente por vuelta, en su día.
+        const { initCompetidoresExplee } = await import("./services/competidores-explee.js");
+        initCompetidoresExplee(db);
         // El tipo de video de cada video de la competencia («Tipos de video»).
         const { initVideoTipos } = await import("./services/video-tipos.js");
         initVideoTipos(db);

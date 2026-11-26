@@ -187,7 +187,11 @@ export function senalDe(c: ChannelScore, b: Pick<EvidenceBundle, "evidence">): s
     case "organic_instagram": { const i = dato("instagram"); return `${miles(i.followers)} seguidores, ${i.postsPerWeek ?? "?"} publicaciones por semana, mediana de ${miles(i.medianLikes)} me gusta`; }
     case "organic_tiktok": { const t = dato("tiktok"); return `${t.postsPerWeek ?? "?"} videos por semana, mediana de ${miles(t.medianViewsRecent)} vistas`; }
     case "organic_youtube": { const y = dato("youtube"); return `${miles(y.subscribers)} suscriptores${y.videos != null ? `, ${miles(y.videos)} videos` : ""}`; }
-    case "seo": { const s = dato("seo", "Sitemap"); return `${miles(s.totalUrls ?? 0)} páginas en el sitemap, ${miles(s.blogPostsLast90d ?? 0)} actualizadas en 90 días`; }
+    case "seo": {
+      const s = dato("seo", "Sitemap");
+      // Sin sitemap REM lo da como «none»: es que no publica uno que se pueda leer, no que el sitio no tenga páginas.
+      return s.totalUrls ? `${miles(s.totalUrls)} páginas en el sitemap, ${miles(s.blogPostsLast90d ?? 0)} actualizadas en 90 días` : "No publica un sitemap que se pueda leer";
+    }
     case "lifecycle": return c.signal.replace("Email/lifecycle tools:", "Herramientas de email:");
     default: return c.signal;
   }

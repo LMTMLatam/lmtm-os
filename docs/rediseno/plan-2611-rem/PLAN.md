@@ -32,7 +32,7 @@ La clave común es el **dominio**. Conexiones, en el orden en que conviene hacer
 | # | Conexión | Qué potencia | Estado |
 |---|---|---|---|
 | C1 | El Explee propio le pregunta a `lmtm-redes` si cada empresa pauta en Google | El puntaje de cada lead se hace con evidencia («invierte en publicidad») y el CSV sale con píxeles y anuncios | **Hecha el 26/11, sin desplegar** |
-| C2 | El Explee propio descubre los competidores reales de cada cliente (mismo rubro y zona), con el sitio y las redes leídos del sitio, y los carga en `competitors` | La competencia del panel: hoy 145 de 171 usuarios de Instagram dan «no encontrada» porque se cargaron a ojo. Con competidores bien cargados rinden la radiografía, Instagram de la competencia y las ideas | Por hacer |
+| C2 | El Explee propio descubre los competidores reales de cada cliente (mismo rubro y zona), con el sitio y las redes leídos del sitio, y los carga en `competitors` | La competencia del panel: hoy 145 de 171 usuarios de Instagram dan «no encontrada» porque se cargaron a ojo. Con competidores bien cargados rinden la radiografía, Instagram de la competencia y las ideas | **Hecha el 26/11** (ver Estado) |
 | C3 | REM usa al Explee propio para no construir dos veces: personas y decisores (S3) en lugar de las rutas de LinkedIn, y un solo buscador (SearXNG) para `/v1/google/search` y para S2 y S3 | Cierra 3 de las rutas que faltan sin escribir lectores nuevos | Por hacer |
 | C4 | La radiografía de cada lead entra al mensaje y al CSV («tu competidor tiene 12 avisos activos, vos ninguno») | La prospección, sobre todo la de LMTM para vender sus servicios | Por hacer (necesita la fase 2) |
 | C5 | Anuncios de Meta en el Explee propio, solo para la lista corta de leads | Igual que C1, con Meta | **Hecha el 26/11, sin desplegar.** Solo las empresas que encajan fuerte, una cada 15 minutos, tope de 20 por día (`META_ADS_DAILY_LIMIT`) |
@@ -233,7 +233,28 @@ republican anuncios ni piezas de la competencia.
   `lmtmRadiografiaMarketing` quedó en los roles Estratega y Media buyer, con sus reglas (sin dato no es «no lo
   hace»; no se habla de inversión). Los competidores que también son clientes de LMTM salen marcados
   (`esClienteDeLaAgencia`). Tests: 21 de la radiografía.
-- **Sigue sin hacer:** C2, C3 y C4, la búsqueda (`/v1/google/search`), LinkedIn, X y Reddit.
+- 26/11 20:30 UTC: **LMTM-OS DESPLEGADO** (deploy `e86d44c2`, commits `0b7a233` y `4eb0f2c` en `main`, desde una
+  copia limpia). Salud OK, migración `0165_radiografias` aplicada. El anterior, por si hay que volver: `3b8639bc`.
+  - **En producción `lmtm-redes` NO está conectado:** el servicio `lmtm-os` de Railway no tiene `REDES_URL` ni
+    `REDES_TOKEN`. Hasta que estén, la radiografía sale solo con lo gratis (sitio, píxeles, SEO, historia) y queda
+    marcada como parcial: sin anuncios de Meta ni de Google, sin YouTube ni TikTok. Faltan los pasos de
+    `redes/LEEME.md` (instalarlo en el NAS con la versión 1.3 y cargar las dos variables), que hace una persona.
+  - `railway ssh` pide registrar una llave SSH en la cuenta de Railway: no se hizo (es un cambio en la cuenta).
+  - OpenStreetMap no sirve para descubrir competidores acá: devuelve 1 inmobiliaria con sitio en todo Rosario. C2
+    necesita un buscador de verdad.
+- 26/11 (noche): **el Explee propio quedó desplegado en Railway y C2 escrita.**
+  - Servicios nuevos en el proyecto de LMTM-OS: `outbound` (el Explee propio) y `searxng` (su buscador, solo por la red
+    privada). La base es el servicio `Postgres` que ya existía, vacío. Modelo: MiniMax-M3 con la clave de LMTM-OS.
+  - En el Explee propio: `POST /competitors/find {domain}` (`companies/competitors.py`). Ficha el sitio del cliente,
+    busca «rubro ciudad», lee y ficha hasta 20 candidatos, y deja pasar solo los de la misma ciudad que el modelo
+    puntúa 4 de 5 o más como competidor directo. Devuelve cada uno con el Instagram que enlaza su propio sitio.
+  - En LMTM-OS: `server/src/services/competidores-explee.ts`. Un cliente cada 30 minutos, en su día de la semana (el
+    mismo de su radiografía). Carga directo (D10) hasta 5 nuevos por semana; no suma si el cliente ya tiene 40. No
+    entran el propio cliente, los que ya están (por sitio, nombre o Instagram) ni los clientes de la agencia. Lo que
+    pasó queda en `clients.metadata.explee`. Se prende con `EXPLEE_URL` y `EXPLEE_KEY`.
+  - El buscador desde Railway contesta por Google CSE (DuckDuckGo pide captcha): «inmobiliaria rosario» devolvió 20
+    sitios reales de inmobiliarias de Rosario.
+- **Sigue sin hacer:** C3 y C4, la búsqueda (`/v1/google/search`), LinkedIn, X y Reddit.
   - C2 (competidores reales de cada cliente) y C3 (personas y buscador) necesitan el Explee propio corriendo con su
     buscador: hoy no está desplegado y no hay con qué probarlos. C2 del lado de LMTM-OS es chico: pedir
     `/companies/discover` y `/companies/search` con el rubro y la ciudad del cliente y cargar lo nuevo en
