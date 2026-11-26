@@ -57,6 +57,12 @@ describe("el informe escrito", () => {
     expect(revisarInforme(informe().replace("## Sin dato", "## Otros"), corrida).ok).toBe(false);
   });
 
+  it("los motivos van en castellano: se le muestran a quien pidió el informe y al modelo para que lo rehaga", () => {
+    const sinCitas = informe().replace("4. Medir con píxel [E4].", "4. Medir con píxel.").replace("5. Usar carruseles [E5].", "5. Usar carruseles.");
+    expect(revisarInforme(sinCitas, corrida).fallas).toEqual(["en «Qué aprender» tiene que haber al menos 5 pasos numerados y casi todos con su cita entre corchetes (tiene 3/5 con cita)"]);
+    expect(revisarInforme(informe("Lanzan seguido [E99]."), corrida).fallas).toEqual(["cita evidencias que no existen (E99)"]);
+  });
+
   it("al modelo le van los datos de cada evidencia recortados", () => {
     const b = { brand: "Pérez", generatedAt: "2026-11-26T10:00:00.000Z", discovered: { socials: { instagram: "perez" } }, unknowns: [], evidence: [{ id: "E1", source: "meta_ads", title: "Meta ads", url: "u", data: { texto: "x".repeat(9000) } }] } as never;
     const j = JSON.parse(evidenciaParaInforme("perez.com.ar", b, { marca: "Pérez", generado: "", canales: [] }));

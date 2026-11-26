@@ -503,10 +503,20 @@ export function evidenciaParaInforme(host: string, b: EvidenceBundle, resumen: R
   });
 }
 
+/** Lo que revisa el validador de REM, como se le dice a una persona (y al modelo, si hay que pedirle que lo rehaga). */
+const REVISIONES: Record<string, (detalle: string) => string> = {
+  "citations resolve": (d) => `cita evidencias que no existen (${d.replace("unknown ids: ", "")})`,
+  "required sections": (d) => `le faltan secciones (${d.replace("missing: ", "")})`,
+  "playbook grounded": (d) => `en «Qué aprender» tiene que haber al menos 5 pasos numerados y casi todos con su cita entre corchetes (tiene ${d.split(" ")[0]} con cita)`,
+  "tl;dr grounded": (d) => `en «Resumen» tiene que haber al menos 3 viñetas y todas con su cita entre corchetes (tiene ${d.split(" ")[0]} con cita)`,
+  "no invented spend": () => "habla de montos de inversión, que no son públicos",
+  "unknowns reported": () => "no tiene la sección «Sin dato» con lo que no se pudo ver",
+};
+
 /** Puro: ¿el informe se puede guardar? Las citas tienen que existir y no puede haber montos de inversión. */
 export function revisarInforme(informe: string, b: Pick<EvidenceBundle, "evidence" | "unknowns">): { ok: boolean; fallas: string[] } {
   const v = validateReport(informe, b, { required: SECCIONES, playbook: "Qué aprender", tldr: "Resumen", unknowns: "Sin dato" });
-  const fallas = v.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`);
+  const fallas = v.checks.filter((c) => !c.ok).map((c) => REVISIONES[c.name]?.(c.detail) ?? `${c.name}: ${c.detail}`);
   // El validador de REM busca montos en inglés («spend»): acá, en castellano.
   if (/(?:\$|usd|ars)\s?\d[\d.,]*[^.\n]{0,40}(?:inversi[oó]n|presupuesto|gasto en)/i.test(informe)) fallas.push("habla de montos de inversión, que no son públicos");
   return { ok: fallas.length === 0, fallas };
@@ -517,9 +527,15 @@ export async function escribirInforme(db: Db, host: string): Promise<{ ok: true;
   const r = await radiografiaDeSitio(db, host);
   if (!r?.actual || !r.resumen) return { ok: false, mensaje: "Ese sitio todavía no tiene una radiografía: primero «Analizar ahora»." };
   const { aiNarrative } = await import("./agency-ops.js");
-  const informe = await aiNarrative(REGLAS_INFORME, evidenciaParaInforme(host, r.actual, r.resumen));
+  const evidencia = evidenciaParaInforme(host, r.actual, r.resumen);
+  let informe = await aiNarrative(REGLAS_INFORME, evidencia);
   if (!informe) return { ok: false, mensaje: "El modelo no devolvió el informe. Probá de nuevo en un rato." };
-  const revision = revisarInforme(informe, r.actual);
+  let revision = revisarInforme(informe, r.actual);
+  if (!revision.ok) {
+    // Un solo reintento, diciéndole qué falló: la primera prueba real (26/11) se quedó a un paso sin cita de pasar.
+    const otro = await aiNarrative(REGLAS_INFORME, `${evidencia}\n\nTu informe anterior no pasó la revisión: ${revision.fallas.join("; ")}. Escribilo de nuevo entero, corrigiendo eso y sin inventar nada.`);
+    if (otro) { informe = otro; revision = revisarInforme(otro, r.actual); }
+  }
   // Un informe con citas que no existen o con montos inventados no se guarda: sería peor que no tenerlo.
   if (!revision.ok) return { ok: false, mensaje: `El informe no pasó la revisión y no se guardó (${revision.fallas.join("; ")}). Probá de nuevo.` };
   await db.update(radiografias).set({ informe, informeAt: new Date() }).where(eq(radiografias.host, host));

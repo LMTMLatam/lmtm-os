@@ -267,9 +267,10 @@ republican anuncios ni piezas de la competencia.
       los cuatro de Rosario: falta verlo en otras ciudades y en rubros donde la competencia no es local (turismo).
     - La primera corrida del segundo caso quedó colgada más de 15 minutos por un sitio candidato. Ahora cada sitio tiene
       75 s y la búsqueda entera 8 minutos; lo hecho se guarda candidato por candidato y se ve en `/jobs/{id}`.
-  - **`MiniMax-M2` ya no existe** en MiniMax («no longer available»). El Explee propio usa `MiniMax-M3`. LMTM-OS todavía
-    tiene `MiniMax-M2` como valor por defecto de su respaldo (`agency-ops.ts`, `client-tasks.ts`, `wa-group-bot.ts`) y
-    no tiene `MINIMAX_MODEL` cargada: ese respaldo hoy no contesta. No se tocó; se le avisó a Naza.
+  - **`MiniMax-M2` ya no existe** en MiniMax («no longer available»). El Explee propio usa `MiniMax-M3`. LMTM-OS tenía
+    `MiniMax-M2` como valor por defecto de su respaldo y no tenía `MINIMAX_MODEL` cargada: ese respaldo no contestaba.
+    Arreglado el 26/11 a pedido de Naza (commit `b2b6c71`): `MiniMax-M3` en el servidor, `MiniMax-M3.1-Flash` en los
+    agentes.
   - Segundo despliegue de LMTM-OS con esto: commit `6315502`, deploy `f81bf1ef`. Explee propio: commits `085f7ce` y
     `f2804bc`.
 - 26/11 (noche): el panel se vio andando en producción con Chrome (ficha de un cliente → Competencia): la tabla, el
