@@ -92,7 +92,7 @@ async function gemini(pregunta: string): Promise<Respuesta | { error: string }> 
 /** La primera vez: ChatGPT lee la web del cliente y escribe las preguntas de un cliente potencial, sin la marca. */
 async function escribirPreguntas(nombre: string, web: string, rubro: string | null, zona: string | null): Promise<string[]> {
   const r = await chatgpt(`Leé la web ${web} (empresa «${nombre}»${rubro ? `, rubro ${rubro}` : ""}${zona ? `, zona ${zona}` : ""}).
-Escribí ${PREGUNTAS_POR_CLIENTE} preguntas distintas que una persona que todavía NO conoce a esta empresa le haría a un asistente de IA cuando busca lo que esta empresa vende, en su zona: recomendaciones, dónde comprar o contratar, cuál es mejor, precios, opciones. En castellano rioplatense, como las escribe la gente. NO nombres a la empresa ni su marca. Devolvé SOLO un JSON: {"preguntas": ["...", "..."]}`);
+Escribí ${PREGUNTAS_POR_CLIENTE} preguntas distintas que una persona que todavía NO conoce a esta empresa le haría a un asistente de IA cuando busca lo que esta empresa vende, en su zona: recomendaciones, dónde comprar o contratar, cuál es mejor, precios, opciones. En castellano rioplatense, como las escribe la gente. Cada pregunta tiene que entenderse sola (con la ciudad o zona escrita, nunca «esa zona»). NO nombres a la empresa ni su marca. Devolvé SOLO un JSON: {"preguntas": ["...", "..."]}`);
   if ("error" in r) throw new Error(r.error);
   const m = r.texto.match(/\{[\s\S]*\}/);
   const j = m ? (JSON.parse(m[0]) as { preguntas?: unknown }) : {};
@@ -129,7 +129,7 @@ export async function medirCliente(db: Db, clientId: string, companyId: string, 
       const titulo = `«${pregunta}» en ${motorTxt}: ${d.nombrado ? `te nombra${d.posicion ? ` en el lugar ${d.posicion}` : ""}` : "no te nombra"}`;
       const porque = d.nombrado
         ? `${motorTxt} nombra a ${c.name.trim()}${d.citado ? " y cita su web" : ""}.${nombra.length ? ` También nombra a: ${nombra.join(", ")}.` : ""}`
-        : `${motorTxt} contesta esta pregunta sin nombrar a ${c.name.trim()}.${nombra.length ? ` Nombra a la competencia: ${nombra.join(", ")}.` : ""} Para aparecer: contenido en la web que responda esta pregunta, y presencia en las fuentes que cita (${r.fuentes.slice(0, 3).map(hostDe).filter(Boolean).join(", ") || "sin fuentes"}).`;
+        : `${motorTxt} contesta esta pregunta sin nombrar a ${c.name.trim()}.${nombra.length ? ` Nombra a la competencia: ${nombra.join(", ")}.` : ""} Para aparecer: contenido en la web que responda esta pregunta, y presencia en las fuentes que cita (${[...new Set(r.fuentes.map(hostDe).filter(Boolean))].slice(0, 3).join(", ") || "sin fuentes"}).`;
       const clave = `geo:${r.motor}:${slug(pregunta)}`;
       const [previa] = await db.select({ datos: seoRegistro.datos }).from(seoRegistro).where(and(eq(seoRegistro.clientId, clientId), eq(seoRegistro.clave, clave)));
       const inicial = (previa?.datos?.inicial as typeof foto | undefined) ?? foto;
