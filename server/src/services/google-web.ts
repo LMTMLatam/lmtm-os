@@ -659,6 +659,10 @@ export function initWebGoogle(db: Db): void {
     const an = await analisisSemanal(db).catch((e) => { console.warn("[seo-registro] análisis semanal falló:", e instanceof Error ? e.message : e); return 0; });
     const m = await medirSeo(db).catch((e) => { console.warn("[seo-registro] medición falló:", e instanceof Error ? e.message : e); return null; });
     console.log(`[seo-registro] ${an} webs analizadas; ${m?.medidas ?? 0} entradas medidas, ${m?.alPodio ?? 0} búsquedas llegaron al podio`);
+    // 27/11 (F4): GEO, si las respuestas de IA nombran a cada cliente; 10 clientes por día, cada uno cada 7 días.
+    const { geoSemanal } = await import("./geo.js");
+    const g = await geoSemanal(db).catch((e) => { console.warn("[geo] falló:", e instanceof Error ? e.message : e); return null; });
+    if (g) console.log(`[geo] ${g.clientes} clientes medidos, ${g.respuestas} respuestas${g.errores.length ? `; errores: ${g.errores.join(" | ")}` : ""}`);
   };
   const correr = () => void vuelta().catch((e) => console.warn("[web-google] falló:", e instanceof Error ? e.message : e));
   setTimeout(correr, 20 * 60_000);

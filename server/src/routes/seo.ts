@@ -2,8 +2,9 @@
 
 import { Router } from "express";
 import type { Db } from "@paperclipai/db";
-import { sql } from "drizzle-orm";
-import { assertMiembro } from "./authz.js";
+import { clients } from "@paperclipai/db";
+import { eq, sql } from "drizzle-orm";
+import { assertBoard, assertMiembro } from "./authz.js";
 import { clientesConRegistro, listar } from "../services/seo-registro.js";
 
 const filas = (r: unknown) => (Array.isArray(r) ? r : ((r as { rows?: unknown[] }).rows ?? [])) as Array<Record<string, unknown>>;
@@ -51,6 +52,32 @@ export function seoRoutes(db: Db): Router {
       select p.consulta, json_agg(json_build_object('semana', p.semana, 'posicion', p.posicion, 'clics', p.clics, 'impresiones', p.impresiones) order by p.semana) serie
       from por p join top t using (consulta) group by p.consulta`);
     res.json({ keywords: filas(r) });
+  });
+
+  // POST /api/seo/analizar { clientId } — análisis SEO ahora (sin esperar la semana). Solo el tablero.
+  router.post("/seo/analizar", async (req, res) => {
+    assertBoard(req);
+    const clientId = uuid(req.body?.clientId);
+    if (!clientId) return res.status(400).json({ error: "Falta clientId." });
+    const [c] = await db.select({ web: clients.websiteUrl }).from(clients).where(eq(clients.id, clientId));
+    if (!c?.web) return res.status(422).json({ error: "El cliente no tiene web cargada." });
+    const { analizarSeo } = await import("../services/seo.js");
+    const { rendimientoWeb } = await import("../services/google-web.js");
+    const { guardarAnalisis } = await import("../services/seo-registro.js");
+    const w = await rendimientoWeb(db, clientId).catch(() => null);
+    res.json(await guardarAnalisis(db, clientId, await analizarSeo(c.web), w?.searchConsole?.oportunidades ?? []));
+  });
+
+  // POST /api/seo/geo/medir { clientId } — GEO ahora para un cliente. Solo el tablero.
+  router.post("/seo/geo/medir", async (req, res) => {
+    assertBoard(req);
+    const clientId = uuid(req.body?.clientId);
+    if (!clientId) return res.status(400).json({ error: "Falta clientId." });
+    const { empresaDelCliente } = await import("../decisiones/empresa.js");
+    const companyId = await empresaDelCliente(db, clientId);
+    if (!companyId) return res.status(404).json({ error: "Cliente sin empresa." });
+    const { medirCliente } = await import("../services/geo.js");
+    res.json(await medirCliente(db, clientId, companyId));
   });
 
   return router;

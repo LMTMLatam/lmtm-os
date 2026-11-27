@@ -770,6 +770,21 @@ const CORE_TOOLS: ToolDef[] = [
   {
     type: "function",
     function: {
+      name: "get_aprendizaje",
+      description:
+        "LO QUE APRENDIÓ EL EQUIPO de los resultados medidos: por tipo de acción (presupuesto, negativas, sumar keywords, SEO…) y por rubro, cuántas veces mejoró, quedó igual o empeoró, con ejemplos; lo TUYO (cómo te viene saliendo a vos); y la competencia del cliente (REM: qué sitios cambiaron desde la última lectura). Consultalo ANTES de proponer o ejecutar en pauta, Google Ads o SEO: repetí lo que rinde en ese rubro y no repitas lo que viene saliendo mal.",
+      parameters: {
+        type: "object",
+        properties: {
+          clientId: { type: "string", description: "UUID del cliente (usa su rubro y su competencia)" },
+          area: { type: "string", enum: ["pauta", "google_ads", "seo"], description: "Filtrar por área (opcional)" },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "registrar_seo",
       description:
         "Anotá en la BITÁCORA DE SEO Y GOOGLE ADS del cliente (la sección «SEO y Google Ads» del panel) lo que encontraste o hiciste en SEO, Google Ads, GEO o la web, con el PORQUÉ y los números. Los análisis SEO y las acciones de Google Ads y web ya se anotan solos: usala para lo que encontrás vos (una keyword que la competencia gana, un contenido que falta, un cambio que hiciste a mano). Mismo título = se actualiza la misma entrada.",
@@ -1720,7 +1735,9 @@ export function agentToolsRoutes(
             const { guardarAnalisis } = await import("../services/seo-registro.js");
             await guardarAnalisis(db, params.clientId, a, w?.searchConsole?.oportunidades ?? [])
               .catch((e) => console.warn("[seo-registro] no se pudo guardar el análisis:", e instanceof Error ? e.message : e));
-            if (w?.searchConsole) return reply(true, JSON.stringify({ ...a, searchConsole: { ventana: w.searchConsole.ventana, clics: w.searchConsole.clics, impresiones: w.searchConsole.impresiones, posicionMedia: w.searchConsole.posicionMedia, oportunidades: w.searchConsole.oportunidades } }));
+            const { textoAprendizaje } = await import("../services/aprendizaje.js");
+            const aprendizaje = await textoAprendizaje(db, { clientId: params.clientId, agentId: ctx.agentId ?? null, tipos: (t) => t.startsWith("seo_"), max: 5 }).catch(() => null);
+            if (w?.searchConsole) return reply(true, JSON.stringify({ ...a, aprendizaje, searchConsole: { ventana: w.searchConsole.ventana, clics: w.searchConsole.clics, impresiones: w.searchConsole.impresiones, posicionMedia: w.searchConsole.posicionMedia, oportunidades: w.searchConsole.oportunidades } }));
           }
           return reply(true, JSON.stringify(a));
         } catch (e) {
@@ -2676,6 +2693,16 @@ export function agentToolsRoutes(
         return reply(true, `Versión ${r.version} guardada como «${r.estado}» (${r.evidencia.virales} virales medidos de ${r.evidencia.cuentas} cuentas). La aprueba una persona en Producción → Tipos de video.`);
       }
 
+      if (tool === "get_aprendizaje") {
+        const clientId = typeof params.clientId === "string" ? params.clientId : undefined;
+        const area = typeof params.area === "string" ? params.area : "";
+        const { textoAprendizaje, movimientosCompetencia, TIPOS_DE_AREA } = await import("../services/aprendizaje.js");
+        const tipos = TIPOS_DE_AREA[area];
+        const texto = await textoAprendizaje(db, { clientId, agentId: ctx.agentId ?? null, tipos: tipos ? (t) => tipos(t) : undefined });
+        const competencia = clientId ? await movimientosCompetencia(db, clientId).catch(() => []) : [];
+        return reply(true, JSON.stringify({ aprendizaje: texto, competencia, nota: competencia.length ? "El detalle de cada sitio de la competencia: get_radiografia_marketing con host." : undefined }));
+      }
+
       if (tool === "registrar_seo") {
         const { validarEntrada, registrar } = await import("../services/seo-registro.js");
         const v = validarEntrada(params);
@@ -3083,6 +3110,8 @@ export function agentToolsRoutes(
             pausar: a.pausar.map((k) => ({ texto: k.texto, costo: k.costo, clics: k.clics, campana: k.campana })),
             cruceSeo: a.cruceSeo,
             conversionesDudosas: conversionesDudosas("google", a.conversionesTotal, a.clicsTotal),
+            // 27/11 (F5): lo que salió bien y mal en Google Ads, antes de decidir.
+            aprendizaje: await (await import("../services/aprendizaje.js")).textoAprendizaje(db, { clientId, agentId: ctx.agentId ?? null, tipos: (t) => t === "add_keywords" || t === "add_negative_keywords" || t === "pause_keywords", max: 5 }).catch(() => null),
           }));
         } catch (e) {
           return reply(false, `get_auditoria_keywords_google: ${e instanceof Error ? e.message : String(e)}`);
@@ -3282,6 +3311,10 @@ export function agentToolsRoutes(
         const rows = await db.select({ area: learnings.scopeKey, lesson: learnings.pattern, occurrences: learnings.occurrences, lastSeenAt: learnings.lastSeenAt })
           .from(learnings).where(and(...conds)).orderBy(desc(learnings.lastSeenAt)).limit(30);
         const lines = rows.map((r) => `[${r.area}] ${r.lesson} (visto ${r.occurrences}x)`);
+        // 27/11 (F5): las reglas que salen de los resultados medidos, por rubro.
+        const resultados = await db.select({ rubro: learnings.scopeKey, lesson: learnings.pattern }).from(learnings)
+          .where(eq(learnings.scope, "resultado")).orderBy(desc(learnings.confidence)).limit(15);
+        if (resultados.length) lines.push("", "LO QUE DICEN LOS RESULTADOS MEDIDOS (qué rinde y qué no, por rubro):", ...resultados.map((r) => `- ${r.lesson}`));
         // Lecciones de la evaluación semanal del PROPIO agente (agent-eval):
         // se entregan acá para cerrar el loop coleccionar → evaluar → mejorar.
         if (ctx.agentId) {

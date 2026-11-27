@@ -263,7 +263,7 @@ export const DIAS_PARA_MEDIR_SEO = 14;
 export async function medirSeo(db: Db, ahora = new Date()): Promise<{ medidas: number; alPodio: number }> {
   const filas = await db.select({ id: seoRegistro.id, clientId: seoRegistro.clientId, keywords: seoRegistro.keywords, clave: seoRegistro.clave, estado: seoRegistro.estado, createdAt: seoRegistro.createdAt, medicion: seoRegistro.medicion })
     .from(seoRegistro)
-    .where(and(inArray(seoRegistro.area, ["seo", "web", "geo"]), sql`cardinality(${seoRegistro.keywords}) > 0`, notInArray(seoRegistro.estado, ["descartado"])))
+    .where(and(inArray(seoRegistro.area, ["seo", "web"]), sql`cardinality(${seoRegistro.keywords}) > 0`, notInArray(seoRegistro.estado, ["descartado"])))
     .limit(3000);
   let medidas = 0;
   let alPodio = 0;

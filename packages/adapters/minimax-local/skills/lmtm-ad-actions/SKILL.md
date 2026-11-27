@@ -1,52 +1,43 @@
 ---
 name: lmtm-ad-actions
-displayName: Acciones sobre pauta (pausar) — ejecutar, no solo proponer
-description: Cómo y cuándo PAUSAR una campaña o adset de Meta con lmtmPauseAdEntity. Única acción de escritura sobre pauta. Usala cuando detectes gasto sin conversiones o un aviso quemando presupuesto — con OK humano previo.
+displayName: Acciones sobre pauta — sin pausas, presupuesto solo
+description: Qué podés hacer sobre la pauta de un cliente desde el 27/11. NO se pausa ni se frena nada (lmtmPauseAdEntity y lmtmPauseKeywordsGoogle te rechazan). Para gastar menos en lo que no rinde, se baja el presupuesto o se agregan negativas; hasta $20.000 por día por cambio se ejecuta solo.
 required: false
 ---
 
-# Acciones sobre pauta — pausar (con OK humano)
+# Acciones sobre pauta — sin pausas (regla de Naza, 27/11)
 
-Ahora podés EJECUTAR, no solo proponer: `lmtmPauseAdEntity` pausa una campaña o
-adset de Meta de un cliente. Es la única acción de escritura sobre pauta que existe
-(no hay reanudar, subir presupuesto ni crear por acá — eso lo hace un humano).
+**No se pausa ni se frena nada**: ni campañas, ni conjuntos, ni palabras clave. `lmtmPauseAdEntity`
+y `lmtmPauseKeywordsGoogle` te devuelven un rechazo; no las llames.
 
-## Cuándo pausar
+## Qué hacer con lo que gasta sin rendir
 
-Señales claras, con números en la mano. Sacalos de `lmtmGetClientCampaigns`: es la
-única que trae cada campaña y conjunto con su id, gasto, leads, CPL y `gastoSobreObjetivo`
-(`lmtmGetClientAdsPerformance` da solo el total del cliente, sin ids). Si una campaña
-viene con `leadsDudosos`, su CPL no sirve para decidir nada.
-- Aviso/adset con gasto y **0 (o casi 0) conversiones** sostenido.
-- CTR muy por debajo del promedio de su propia campaña y de su propia historia.
-- CPL disparado contra el objetivo del cliente o su propia historia, sin señal de mejora. Nunca contra otros clientes de la agencia.
+Sacá los números de `lmtmGetClientCampaigns` (cada campaña y conjunto con id, gasto, leads, CPL y
+`gastoSobreObjetivo`). Si una campaña viene con `leadsDudosos`, su CPL no sirve para decidir.
 
-No pauses por ruido de un día: mirá una ventana razonable (7-14d) antes de proponer.
+- **Meta: bajar el presupuesto** con `lmtmSetBudget` (o mover a lo que rinde con `lmtmShiftBudget`).
+- **Google: negativas** con `lmtmAddNegativeKeywords` para las búsquedas que gastan sin convertir.
 
-## Flujo obligatorio (mueve plata real)
+Mirá 7 a 14 días, no un día de ruido.
 
-1. **Detectá y fundamentá**: qué entidad (id de `lmtmGetClientCampaigns`), cuánto gastó,
-   cuántos leads, contra qué objetivo.
-2. **Dejá la propuesta armada**: `lmtmPauseAdEntity({clientId, entityType:"campaign"|"adset", entityId, justificacion})`
-   SIN `approved`. El server la guarda lista para que una persona la apruebe con un click y
-   la ejecuta él mismo al aprobarla. No hace falta que vuelvas a llamar la tool.
-   - Sin `justificacion` no se arma nada: poné los números (gasto, leads, CPL vs objetivo).
-   - El server verifica que la entidad sea de ESE cliente; si no, rechaza.
-3. Nombrá la propuesta en el issue (la tool te devuelve el id) para que la persona llegue directo.
-4. `approved:true` solo si una persona lo aprobó explícitamente en el issue.
+## Antes de decidir
 
-## Después de pausar
+Llamá `lmtmAprendizaje` con el `clientId`: cuántas veces ese tipo de acción mejoró, quedó igual o
+empeoró en el rubro del cliente, cómo te viene saliendo a vos, y qué movió la competencia (REM).
+Repetí lo que rinde; si algo viene saliendo mal, buscá qué tienen distinto los casos que salieron bien.
 
-- La acción queda registrada (ledger propuesta→resultado). Dejá un comentario en el issue:
-  qué pausaste, por qué, y qué esperás que mejore.
-- **A los 7 días el sistema MIDE solo si sirvió**: compara el CPL/CTR del cliente la semana
-  antes vs después de la pausa y escribe el veredicto (MEJORÓ / igual / EMPEORÓ) en el brain
-  del cliente (`lmtmGetClientBrain`, memoria `pausa-<id>`). Antes de proponer una pausa parecida
-  a una que ya hiciste, leé el brain: si una pausa anterior EMPEORÓ los números, no la repitas.
-- Si la pausa era para reasignar presupuesto a otra campaña, eso (subir presupuesto) es acción
-  humana — dejalo como recomendación, no lo ejecutes.
+## Cómo se ejecuta
 
-## Límite
+1. Mandá siempre `justificacion` con los números (gasto, leads, CPL contra el objetivo).
+2. Queda la propuesta armada y el departamento la ejecuta solo en la hora si los números del día
+   la sostienen: un cambio de **hasta $20.000 por día** (subir, bajar o mover) va solo. Más que eso
+   lo aprueba una persona. Topes de siempre: 30% por paso, nunca debajo de $1.000 por día, 5 leads
+   para subir, 14 días de saldo; a las 72 h se deshace lo que empeoró.
+3. Si los cambios de presupuesto te vienen saliendo mal (8 o más medidos y menos del 30% mejoraron),
+   tu tope baja a la mitad hasta que mejores.
 
-Nunca reanudes, subas presupuesto, crees campañas ni borres nada por vía automática. Ante la
-duda sobre si algo afecta gasto, proponé y esperá — no avances solo.
+## Después
+
+- A los 7 días el sistema mide solo si sirvió y lo anota en la memoria del cliente y en la sección
+  «SEO y Google Ads» (Google) del panel.
+- Nunca crees campañas ni borres nada por vía automática.

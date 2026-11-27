@@ -43,3 +43,11 @@ Pedido de Naza (27/11):
 ## Orden
 
 F1 → F2 → F3 → F5 → F4. F1 y F2 son la base: sin registro y sin medición no hay de qué aprender.
+
+## Estado (27/11, noche)
+
+- **F1 hecha** (`5936848`): `seo_registro` (migración 0166), `services/seo-registro.ts`, `lmtmRegistrarSeo`, sincronización horaria de `agent_actions`, el análisis SEO se guarda.
+- **F2 hecha** (`0ab46ee`): `seo_posiciones` (0167), foto semanal en la sincronización diaria de Search Console, 12 semanas de historia la primera vez, `medirSeo` (veredicto a los 14 días; oportunidad que llega a posición ≤ 3 queda hecha), análisis SEO de cada cliente con web cada 7 días.
+- **F3 hecha** (`7a79622`): sección `/seo` «SEO y Google Ads» en el riel principal (`ui/src/app/SeoApp.tsx`).
+- **F4 hecha**: `services/geo.ts`. 6 preguntas por cliente escritas una vez leyendo su web y reusadas; ChatGPT (`gpt-5.4-mini` + web_search) y Gemini (`gemini-flash-latest` + Google Search); 10 clientes por día, cada uno cada 7 días. **La clave de Gemini da 429 (sin cuota)**: hasta que tenga facturación, GEO mide solo ChatGPT. Modelos por `LMTM_GEO_OPENAI_MODELO` / `LMTM_GEO_GEMINI_MODELO`.
+- **F5 hecha**: `services/aprendizaje.ts`. `lmtmAprendizaje` (por tipo de acción y rubro, lo del propio agente, y la competencia de REM); se inyecta en la auditoría de keywords y en el análisis SEO; lecciones de scope `resultado` reescritas cada día (mínimo 5 casos; las pausas no generan lección porque ya no se hacen) y servidas en `get_team_lessons`; el tope de presupuesto de un agente baja a la mitad con 8 o más medidas y menos del 30% de mejoras (nunca sube de $20.000).

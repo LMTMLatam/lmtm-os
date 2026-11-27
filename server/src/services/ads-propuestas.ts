@@ -344,6 +344,10 @@ export function initLimpiezaPropuestas(db: Db): void {
     const { correrPiloto } = await import("./piloto-automatico.js");
     const p = await correrPiloto(db);
     console.log(`[piloto] ${p.decisiones} acciones del motor hechas solas, ${p.tareas} tareas creadas en ClickUp, ${p.fallas} fallas`);
+    // 27/11 (F5): las reglas que salen de los resultados medidos, reescritas una vez por día.
+    const { escribirLecciones } = await import("./aprendizaje.js");
+    const n = await escribirLecciones(db).catch((e) => { console.warn("[aprendizaje] falló:", e instanceof Error ? e.message : e); return 0; });
+    console.log(`[aprendizaje] ${n} lecciones de resultados vigentes`);
   };
   const correr = () => void vuelta().catch((e) => console.warn("[propuestas-pauta] falló:", e instanceof Error ? e.message : e));
   setTimeout(correr, 10 * 60_000);

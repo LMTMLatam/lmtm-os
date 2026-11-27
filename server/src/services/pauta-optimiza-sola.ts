@@ -55,6 +55,8 @@ export interface DatosDecision {
   leads: number;
   /** Días de saldo que le quedan a la cuenta de Meta del cliente. undefined = no se pudo leer; null = sin tope. */
   diasSaldo: number | null | undefined;
+  /** 27/11 (F5): el tope del agente que propuso, si le viene saliendo mal (aprendizaje.confianzaPresupuesto). Nunca más que maxCambioDiario. */
+  maxCambio?: number;
 }
 
 /** Puro: ¿esta propuesta (que ya pasó el evaluador) la puede ejecutar el departamento solo? */
@@ -64,8 +66,10 @@ export function puedeIrSola(accion: AccionPauta, d: DatosDecision): { ok: true }
   if (accion.accion === "duplicate") return { ok: true };
   const cambio = accion.accion === "shift_budget" ? accion.monto
     : d.presupuestoActual != null ? Math.abs(accion.nuevoDiario - d.presupuestoActual) : null;
-  if (cambio != null && cambio > OPTIMIZA.maxCambioDiario) {
-    return { ok: false, motivo: `cambia $${Math.round(cambio)} por día: más de $${OPTIMIZA.maxCambioDiario} lo decide una persona` };
+  const tope = Math.min(OPTIMIZA.maxCambioDiario, d.maxCambio ?? OPTIMIZA.maxCambioDiario);
+  if (cambio != null && cambio > tope) {
+    const porque = tope < OPTIMIZA.maxCambioDiario ? " (tope bajado: a este agente los cambios de presupuesto le vienen saliendo mal)" : "";
+    return { ok: false, motivo: `cambia $${Math.round(cambio)} por día: más de $${tope} lo decide una persona${porque}` };
   }
   // Bajar: el evaluador ya vio que con los números de hoy se sostiene; los topes impiden apagarla.
   if (accion.accion === "set_budget" && d.presupuestoActual != null && accion.nuevoDiario < d.presupuestoActual) return { ok: true };
@@ -241,7 +245,9 @@ export async function optimizarSolo(db: Db, ahora = new Date()): Promise<Resulta
       const dias = meta.filter((s) => s.daysLeft != null).map((s) => s.daysLeft as number);
       diasSaldo = !saldos || meta.length < (mapeadas?.n ?? 0) ? undefined : dias.length ? Math.min(...dias) : null;
     }
-    const decision = puedeIrSola(a, { presupuestoActual: ent?.numeros.presupuestoDiario ?? null, leads: ent?.numeros.leads ?? 0, diasSaldo });
+    const { confianzaPresupuesto } = await import("./aprendizaje.js");
+    const factor = await confianzaPresupuesto(db, f.agente ?? null).catch(() => 1);
+    const decision = puedeIrSola(a, { presupuestoActual: ent?.numeros.presupuestoDiario ?? null, leads: ent?.numeros.leads ?? 0, diasSaldo, maxCambio: OPTIMIZA.maxCambioDiario * factor });
     if (!decision.ok) { r.quedanParaPersona += 1; continue; }
 
     // Se marca aprobada ANTES de ejecutar (como approve()): si dos vueltas se pisan, la segunda no la encuentra pendiente.
