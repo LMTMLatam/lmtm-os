@@ -243,6 +243,21 @@ export async function scriptProcesses(i: z.infer<typeof scriptProcessesSchema>) 
   return gFetch("https://script.googleapis.com/v1/processes:listScriptProcesses", { query });
 }
 
+/** Versiona y despliega el script como web app privada (el manifest ya trae
+ *  webapp MYSELF/USER_DEPLOYING). Devuelve la URL /exec: abrirla con
+ *  ?accion=trigger, desde la cuenta dueña, autoriza e instala el trigger. */
+export async function scriptDeployWebApp(i: { scriptId: string; description: string }) {
+  const v = (await gFetch(`${SCRIPT}/${i.scriptId}/versions`, {
+    method: "POST",
+    jsonBody: { description: i.description },
+  })) as { versionNumber: number };
+  const d = (await gFetch(`${SCRIPT}/${i.scriptId}/deployments`, {
+    method: "POST",
+    jsonBody: { versionNumber: v.versionNumber, manifestFileName: "appsscript", description: i.description },
+  })) as { entryPoints?: Array<{ entryPointType?: string; webApp?: { url?: string } }> };
+  return d.entryPoints?.find((e) => e.entryPointType === "WEB_APP")?.webApp?.url ?? null;
+}
+
 export const scriptUpdateContentSchema = z.object({
   scriptId: z.string(),
   files: z

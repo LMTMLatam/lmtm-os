@@ -18,6 +18,7 @@ import {
   driveCopy,
   driveMove,
   scriptCreate,
+  scriptDeployWebApp,
   scriptGetContent,
   scriptUpdateContent,
 } from "@paperclipai/mcp-google";
@@ -72,7 +73,29 @@ interface ScriptProvision {
   scriptId: string | null;
   scriptUrl: string | null;
   triggerInstalled: boolean;
+  /** Link de 1 clic: abierto por la cuenta dueña autoriza el script e instala el trigger. */
+  triggerUrl?: string;
   note: string;
+}
+
+/** Despliega el script como web app privada para que el trigger se instale
+ *  abriendo un link (la plantilla trae la rama ?accion=trigger en su doGet).
+ *  Best-effort: si falla queda el camino viejo, abrir el editor y correr la función. */
+async function conLinkDeTrigger(out: ScriptProvision): Promise<void> {
+  if (!out.scriptId) return;
+  try {
+    const url = await scriptDeployWebApp({ scriptId: out.scriptId, description: "lmtm trigger v1" });
+    if (url) out.triggerUrl = `${url}?accion=trigger`;
+  } catch {
+    /* sin link: queda el paso manual en el editor */
+  }
+}
+
+/** Línea de la tarea de onboarding para instalar el trigger de un script. */
+function pasoTrigger(s: ScriptProvision, funcion: string): string {
+  return s.triggerUrl
+    ? `  ⚠️ Falta 1 clic, con la cuenta dueña de los scripts: abrir ${s.triggerUrl} → Review permissions → Seleccionar todos → Continuar, y volver a abrir el link. Tiene que decir «ok trigger».\n`
+    : `  ⚠️ Falta 1 clic: abrir el script y correr la función *${funcion}* (instala el trigger diario).\n`;
 }
 
 /**
@@ -164,6 +187,7 @@ async function provisionScriptForClient(args: {
   } catch {
     /* move is cosmetic; the script works wherever it lives */
   }
+  await conLinkDeTrigger(out);
   out.note = "script creado y configurado; falta instalar el trigger (1 clic: abrir el script y correr crearTriggerDiario)";
   if (conf.avisos.length) out.note += ` · revisar: ${conf.avisos.join("; ")}`;
   return out;
@@ -209,6 +233,7 @@ async function provisionVideoScriptForClient(args: {
   } catch {
     /* move is cosmetic */
   }
+  await conLinkDeTrigger(out);
   out.note = "script de video creado y configurado; falta instalar el trigger (1 clic: correr crearTriggerDiarioMedianoche)";
   if (conf.avisos.length) out.note += ` · revisar: ${conf.avisos.join("; ")}`;
   return out;
@@ -355,7 +380,11 @@ export async function provisionClientFromClickUp(
       // it directly (instead of matching by name).
       if (out.script?.scriptId) {
         const [row] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1);
-        const meta = { ...((row?.metadata as Record<string, unknown>) ?? {}), redesScriptId: out.script.scriptId };
+        const meta = {
+          ...((row?.metadata as Record<string, unknown>) ?? {}),
+          redesScriptId: out.script.scriptId,
+          ...(out.script.triggerUrl ? { redesTriggerUrl: out.script.triggerUrl } : {}),
+        };
         await db.update(clients).set({ metadata: meta as never, updatedAt: new Date() }).where(eq(clients.id, clientId));
       }
     } catch (e) {
@@ -375,6 +404,7 @@ export async function provisionClientFromClickUp(
       const meta = {
         ...((row?.metadata as Record<string, unknown>) ?? {}),
         ...(out.videoScript?.scriptId ? { videoScriptId: out.videoScript.scriptId } : {}),
+        ...(out.videoScript?.triggerUrl ? { videoTriggerUrl: out.videoScript.triggerUrl } : {}),
         videoSheetId,
       };
       await db.update(clients).set({ metadata: meta as never, updatedAt: new Date() }).where(eq(clients.id, clientId));
@@ -402,12 +432,12 @@ export async function provisionClientFromClickUp(
   try {
     const fallbackCompanyId = (await defaultCompanyId(db)) ?? undefined;
     const scriptLine = out.script?.scriptUrl
-      ? `• Apps Script creado y configurado: ${out.script.scriptUrl}\n  ⚠️ Falta 1 clic: abrir el script y correr la función *crearTriggerDiario* (instala el trigger diario).\n`
+      ? `• Apps Script creado y configurado: ${out.script.scriptUrl}\n` + pasoTrigger(out.script, "crearTriggerDiario")
       : `• Apps Script: ⚠️ no se pudo crear (${out.errors.join("; ") || "revisar"}). Crear a mano desde la plantilla.\n`;
     const videoLine =
       (out.videoSheet?.url ? `• Sheet de Producción de video: ${out.videoSheet.url}\n` : `• Sheet de Producción de video: ⚠️ no se pudo crear, revisar\n`) +
       (out.videoScript?.scriptUrl
-        ? `• Apps Script de video creado: ${out.videoScript.scriptUrl}\n  ⚠️ Falta 1 clic: correr *crearTriggerDiarioMedianoche*.\n`
+        ? `• Apps Script de video creado: ${out.videoScript.scriptUrl}\n` + pasoTrigger(out.videoScript, "crearTriggerDiarioMedianoche")
         : `• Apps Script de video: ⚠️ no se pudo crear. Crear a mano desde la plantilla del folder Scripts.\n`);
     await createClientTask(db, {
       clientId,

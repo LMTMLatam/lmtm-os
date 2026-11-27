@@ -67,7 +67,7 @@ export {
   sheetsUpdate,
   sheetsUpdateSchema,
 };
-export { driveMove, driveMoveSchema } from "./tools.js";
+export { driveMove, driveMoveSchema, scriptDeployWebApp } from "./tools.js";
 export { scriptProcesses, scriptProcessesSchema } from "./tools.js";
 
 function asText(value: unknown) {

@@ -144,7 +144,7 @@ export async function runScriptHealthCheck(db: Db): Promise<{ checked: number; b
     }
     const hoy = new Date().toISOString().slice(0, 10);
     const enRutina = new Set((await db.select({ id: clients.id }).from(clients).where(enRutinas())).map((c) => c.id));
-    const sinEjecuciones: Array<{ id: string; name: string; scriptId: string; ultimoOk?: string; alta?: Date | null }> = [];
+    const sinEjecuciones: Array<{ id: string; name: string; scriptId: string; ultimoOk?: string; alta?: Date | null; triggerUrl?: string }> = [];
     let conEjecuciones = 0;
     for (const client of rows) {
       const full = (await db
@@ -176,7 +176,11 @@ export async function runScriptHealthCheck(db: Db): Promise<{ checked: number; b
         continue;
       }
       if (verdict.state === "sin_dato") {
-        sinEjecuciones.push({ id: client.id, name: client.name, scriptId, ultimoOk: vistos[pipeline.key], alta: client.createdAt });
+        const link = ((full.metadata ?? {}) as Record<string, unknown>)[`${pipeline.key}TriggerUrl`];
+        sinEjecuciones.push({
+          id: client.id, name: client.name, scriptId, ultimoOk: vistos[pipeline.key], alta: client.createdAt,
+          triggerUrl: typeof link === "string" ? link : undefined,
+        });
         continue;
       }
       broken += 1;
@@ -224,8 +228,11 @@ export async function runScriptHealthCheck(db: Db): Promise<{ checked: number; b
 ` +
           `• Script: https://script.google.com/d/${c.scriptId}/edit
 ` +
-          `• Lo reinstala una persona, desde la cuenta dueña del script: función ${pipeline.trigger}.
-` +
+          (c.triggerUrl
+            ? `• Lo instala una persona, con la cuenta dueña del script: abrir ${c.triggerUrl} → Review permissions → Seleccionar todos → Continuar, y volver a abrir el link (tiene que decir «ok trigger»).
+`
+            : `• Lo reinstala una persona, desde la cuenta dueña del script: función ${pipeline.trigger}.
+`) +
           `• No lo edita un agente: el código tiene credenciales.`,
         taskType: "internal",
         priority: "medium",
