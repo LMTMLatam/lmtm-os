@@ -696,8 +696,27 @@ async function findEnfoqueTecnicoDoc(workspaceId: string, folderId: string): Pro
   }
 }
 
+const DATOS_CLIENTE_RE = /datos\s+del\s+cliente/i;
+const compacto = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * La página "Datos del cliente (automático)" es de OTRA empresa? La plantilla
+ * de carpeta de ClickUp la copió de Cliente Natural a ULTRA FIBRA y Criser
+ * (27/11/26) y el sync la tomó como dato del cliente. Sin nombre legible no se
+ * descarta (no adivinamos). Pura.
+ */
+export function datosDeOtraEmpresa(pageName: string | undefined, content: string, clientName: string): string | null {
+  if (!DATOS_CLIENTE_RE.test(pageName ?? "")) return null;
+  const m = content.match(/Nombre de la empresa[*:\s]*([^\n*]+)/i);
+  const empresa = m?.[1]?.trim();
+  if (!empresa) return null;
+  const a = compacto(empresa), b = compacto(clientName);
+  if (!a || !b || a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)))) return null;
+  return empresa;
+}
+
 /** Fetch and concatenate the markdown content of every page in a doc. */
-async function fetchDocMarkdown(workspaceId: string, docId: string): Promise<{ markdown: string; pages: number }> {
+async function fetchDocMarkdown(workspaceId: string, docId: string, clientName: string): Promise<{ markdown: string; pages: number }> {
   // List pages, then fetch each page's content as markdown.
   const listing = await cuV3<Array<{ id: string; name?: string }> | { pages?: Array<{ id: string; name?: string }> }>(
     `/workspaces/${encodeURIComponent(workspaceId)}/docs/${encodeURIComponent(docId)}/pages`,
@@ -711,6 +730,11 @@ async function fetchDocMarkdown(workspaceId: string, docId: string): Promise<{ m
         { query: { content_format: "text/md" } },
       );
       const content = (page.content ?? "").trim();
+      const ajena = datosDeOtraEmpresa(page.name ?? p.name, content, clientName);
+      if (ajena) {
+        console.warn(`[clickup-sync] doc ${docId}: "${page.name ?? p.name}" es de «${ajena}», no de «${clientName}»: se ignora`);
+        continue;
+      }
       if (content) {
         const heading = page.name && page.name !== "Enfoque Técnico" ? `## ${page.name}\n` : "";
         parts.push(heading + content);
@@ -789,7 +813,7 @@ export async function refreshEnfoqueTecnicoContext(
   }
   const teamId = (client.metadata as { clickupTeamId?: string } | null)?.clickupTeamId
     ?? (await resolveWorkspace()).id;
-  const { markdown, pages } = await fetchDocMarkdown(teamId, docId);
+  const { markdown, pages } = await fetchDocMarkdown(teamId, docId, client.name);
 
   const payload = { docId, source: "enfoque-tecnico", markdown, pages };
   const existing = await db

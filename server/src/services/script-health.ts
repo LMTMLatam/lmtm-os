@@ -118,6 +118,18 @@ export function dejoDeCorrer(ultimoOk: string | undefined, hoy = new Date()): bo
   return dias >= 2 && dias <= 30;
 }
 
+/**
+ * ¿Un alta nueva cuyo script nunca arrancó? El alta crea el script pero el
+ * trigger lo instala una persona (1 clic); si nadie lo hace, dejoDeCorrer no
+ * avisa nunca porque no hay "última vez vista" (27/11/26: Grupo Madero, ULTRA
+ * FIBRA y Criser, 6 scripts con cero ejecuciones). Entre 2 y 30 días del alta. Puro.
+ */
+export function nuncaArranco(ultimoOk: string | undefined, alta: Date | null | undefined, hoy = new Date()): boolean {
+  if (ultimoOk || !alta) return false;
+  const dias = (hoy.getTime() - new Date(alta).getTime()) / 86_400_000;
+  return dias >= 2 && dias <= 30;
+}
+
 export async function runScriptHealthCheck(db: Db): Promise<{ checked: number; broken: number }> {
   const rows = await activeClients(db);
   let checked = 0;
@@ -132,7 +144,7 @@ export async function runScriptHealthCheck(db: Db): Promise<{ checked: number; b
     }
     const hoy = new Date().toISOString().slice(0, 10);
     const enRutina = new Set((await db.select({ id: clients.id }).from(clients).where(enRutinas())).map((c) => c.id));
-    const sinEjecuciones: Array<{ id: string; name: string; scriptId: string; ultimoOk?: string }> = [];
+    const sinEjecuciones: Array<{ id: string; name: string; scriptId: string; ultimoOk?: string; alta?: Date | null }> = [];
     let conEjecuciones = 0;
     for (const client of rows) {
       const full = (await db
@@ -164,7 +176,7 @@ export async function runScriptHealthCheck(db: Db): Promise<{ checked: number; b
         continue;
       }
       if (verdict.state === "sin_dato") {
-        sinEjecuciones.push({ id: client.id, name: client.name, scriptId, ultimoOk: vistos[pipeline.key] });
+        sinEjecuciones.push({ id: client.id, name: client.name, scriptId, ultimoOk: vistos[pipeline.key], alta: client.createdAt });
         continue;
       }
       broken += 1;
@@ -195,13 +207,18 @@ export async function runScriptHealthCheck(db: Db): Promise<{ checked: number; b
     // Si ningún script devolvió ejecuciones, lo roto es la consulta, no los scripts.
     if (conEjecuciones === 0) continue;
     for (const c of sinEjecuciones) {
-      if (!enRutina.has(c.id) || !dejoDeCorrer(c.ultimoOk)) continue;
+      const nunca = nuncaArranco(c.ultimoOk, c.alta);
+      if (!enRutina.has(c.id) || !(dejoDeCorrer(c.ultimoOk) || nunca)) continue;
       broken += 1;
       await createClientTask(db, {
         clientId: c.id,
-        title: `[HUMANO] Script de ${pipeline.label} dejó de correr: ${c.name}`,
+        title: nunca
+          ? `[HUMANO] Script de ${pipeline.label} sin trigger instalado: ${c.name}`
+          : `[HUMANO] Script de ${pipeline.label} dejó de correr: ${c.name}`,
         description:
-          `El Apps Script que sincroniza ${pipeline.desc} de ${c.name} corría (última vez vista: ${c.ultimoOk}) y ya no registra ejecuciones. ` +
+          (nunca
+            ? `El Apps Script que sincroniza ${pipeline.desc} de ${c.name} se creó en el alta pero nunca corrió: falta instalarle el trigger. `
+            : `El Apps Script que sincroniza ${pipeline.desc} de ${c.name} corría (última vez vista: ${c.ultimoOk}) y ya no registra ejecuciones. `) +
           `Lo que salga de la planilla no va a llegar a ClickUp.
 
 ` +

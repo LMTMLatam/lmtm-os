@@ -2,7 +2,7 @@
 // devuelve {}, también para scripts que nunca corrieron. Solo avisa
 // dejoDeCorrer, con el historial del propio script.
 import { describe, expect, it } from "vitest";
-import { dejoDeCorrer, judge } from "../script-health.js";
+import { dejoDeCorrer, judge, nuncaArranco } from "../script-health.js";
 
 describe("judge", () => {
   it("sin ejecuciones no afirma que el script esté roto", () => {
@@ -33,5 +33,18 @@ describe("dejoDeCorrer", () => {
   });
   it("hace más de un mes: ya se avisó o el cliente está quieto", () => {
     expect(dejoDeCorrer("2026-09-20", hoy)).toBe(false);
+  });
+});
+
+describe("nuncaArranco", () => {
+  const hoy = new Date("2026-11-27T12:00:00Z");
+  it("avisa un alta de hace días cuyo script nunca corrió", () => {
+    expect(nuncaArranco(undefined, new Date("2026-11-24T12:00:00Z"), hoy)).toBe(true);
+  });
+  it("no avisa si ya corrió alguna vez, si el alta es de hoy o es vieja", () => {
+    expect(nuncaArranco("2026-11-20", new Date("2026-11-10T12:00:00Z"), hoy)).toBe(false);
+    expect(nuncaArranco(undefined, new Date("2026-11-27T08:00:00Z"), hoy)).toBe(false);
+    expect(nuncaArranco(undefined, new Date("2026-06-04T12:00:00Z"), hoy)).toBe(false);
+    expect(nuncaArranco(undefined, null, hoy)).toBe(false);
   });
 });
