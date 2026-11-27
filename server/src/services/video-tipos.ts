@@ -28,7 +28,7 @@ import {
   agentDeliverables, clients, competenciaPosts, competitors, videoPlantillas, videoTipos, videoVirales,
   type ContenidoPlantilla, type FormaDeVideo, type PerfilVtool, type ReglaDeVideo,
 } from "@paperclipai/db";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { MADURA_DIAS, usuarioDeCompetidor, usuarioDeInstagram } from "./competencia-ig.js";
 import { mediana, MIN_NORMAL, MIN_POR_CUENTA } from "./contenido-analisis.js";
 import { analizarTexto, MODELO_TEXTO, MODELO_TEXTO_RESPALDO } from "./nvidia-modelos.js";
@@ -295,34 +295,58 @@ export function leerTipos(texto: string, indices: number[], slugs: Set<string>):
 
 let clasificando = false;
 
+/**
+ * 27/11: medido contra el video (redes/acierto.py, 89 reels de la competencia), el tipo acertaba 38 %: el copy de una
+ * propiedad dice el precio («Oportunidad USD 41.500») y el video la recorre; salía «promo» (10) o «producto» (5), y 13
+ * recorridos quedaban en «otro». Con el rubro de la cuenta y las reglas de sistemaTipos, lo clasificado antes de esta
+ * hora se vuelve a leer una vez.
+ * shortcut: corte fijo por fecha; si se vuelve a cambiar la regla, mover la fecha.
+ */
+const RECLASIFICAR_TIPO_ANTES_DE = new Date("2026-11-27T15:00:00Z");
+
+/** Puro: lo que se le pide al modelo para ponerle tipo a un video de la competencia leyendo su copy. */
+export function sistemaTipos(tipos: Array<{ slug: string; alcance: string; descripcion: string }>): string {
+  return [
+    "Clasificás videos de redes de pymes argentinas según su TIPO DE VIDEO: cómo está hecho, no el tema. Solo tenés el texto de la publicación y el rubro de la cuenta.",
+    "Tipos posibles (id: cómo se reconoce):",
+    ...tipos.map((t) => `- ${t.slug}${t.alcance === TODOS ? "" : ` (solo rubro ${t.alcance})`}: ${t.descripcion}`),
+    `- ${OTRO}: el texto no alcanza para saberlo, o no es ninguno de los anteriores.`,
+    "Reglas:",
+    "- Un precio, «oportunidad», la ubicación o los datos del lugar NO hacen promo. Si el texto presenta una propiedad, un departamento, una casa, un lote, un hotel, una cabaña, un local o una obra con sus datos (ambientes, metros, amenities, ubicación), el video casi siempre la RECORRE: es recorrido aunque diga el precio.",
+    "- promo es solo cuando el centro es una oferta con condición: descuento, cuotas, 2x1, fecha límite, liquidación o lanzamiento con fecha.",
+    "- producto es un objeto que se vende (un repuesto, un mueble, una prenda). Un inmueble o un lugar no es producto: es recorrido.",
+    "- Si el texto cuenta lo que dice una persona (opinión, consejo, «te cuento», «hablamos de») y no encaja en otro, habla-a-camara.",
+    `- Si de verdad no se puede saber, ${OTRO}. No adivines con datos que el texto no da.`,
+    'Respondé SOLO con un array JSON, sin texto alrededor: [{"i":<número>,"tipo":"<id>"}]. Un elemento por video, con el mismo "i".',
+  ].join("\n");
+}
+
 /** Le pone el tipo a los videos de la competencia que no lo tienen (los más nuevos primero). */
-export async function clasificarTiposDeVideo(db: Db, max = 200): Promise<{ clasificados: number; sinTexto: number; fallas: number }> {
+export async function clasificarTiposDeVideo(db: Db, max = 400): Promise<{ clasificados: number; sinTexto: number; fallas: number }> {
   if (clasificando) return { clasificados: 0, sinTexto: 0, fallas: 0 };
   clasificando = true;
   try {
     // Los tipos de un cliente son suyos: no sirven para clasificar a la competencia.
     const tipos = (await tiposActivos(db)).filter((t) => !t.alcance.startsWith(PREFIJO_CLIENTE));
     const pendientes = await db
-      .select({ id: competenciaPosts.id, texto: competenciaPosts.texto })
+      .select({ id: competenciaPosts.id, texto: competenciaPosts.texto, usuario: competenciaPosts.usuario })
       .from(competenciaPosts)
-      .where(and(isNull(competenciaPosts.tipoVideo), inArray(competenciaPosts.formato, FORMATOS_VIDEO), gte(competenciaPosts.publicadoAt, new Date(Date.now() - VENTANA_DIAS * 2 * 86_400_000))))
+      .where(and(
+        or(isNull(competenciaPosts.tipoVideo), and(lt(competenciaPosts.tipoVideoAt, RECLASIFICAR_TIPO_ANTES_DE), ne(competenciaPosts.tipoVideo, SIN_TEXTO))),
+        inArray(competenciaPosts.formato, FORMATOS_VIDEO), gte(competenciaPosts.publicadoAt, new Date(Date.now() - VENTANA_DIAS * 2 * 86_400_000)),
+      ))
       .orderBy(desc(competenciaPosts.publicadoAt))
       .limit(max);
     const vacias = pendientes.filter((p) => (p.texto ?? "").trim().length < 15);
     if (vacias.length) await db.update(competenciaPosts).set({ tipoVideo: SIN_TEXTO, tipoVideoAt: new Date() }).where(inArray(competenciaPosts.id, vacias.map((v) => v.id)));
     const conTexto = pendientes.filter((p) => (p.texto ?? "").trim().length >= 15);
-    const sistema = [
-      "Clasificás videos de redes de pymes argentinas según su TIPO DE VIDEO: cómo está hecho, no el tema. Solo tenés el texto de la publicación.",
-      "Tipos posibles (id: cómo se reconoce):",
-      ...tipos.map((t) => `- ${t.slug}${t.alcance === TODOS ? "" : ` (solo rubro ${t.alcance})`}: ${t.descripcion}`),
-      `- ${OTRO}: el texto no alcanza para saberlo, o no es ninguno de los anteriores. Ante la duda, ${OTRO}: no adivines.`,
-      'Respondé SOLO con un array JSON, sin texto alrededor: [{"i":<número>,"tipo":"<id>"}]. Un elemento por video, con el mismo "i".',
-    ].join("\n");
+    const sistema = sistemaTipos(tipos);
+    const nichoDe = await nichoPorCuenta(db);
     const slugs = new Set(tipos.map((t) => t.slug));
     let clasificados = 0, fallas = 0;
     for (let k = 0; k < conTexto.length; k += 20) {
       const lote = conTexto.slice(k, k + 20);
-      const usuario = lote.map((p, i) => `[${i}] ${Array.from((p.texto ?? "").replace(/\s+/g, " ")).slice(0, 400).join("")}`).join("\n");
+      const usuario = lote.map((p, i) => `[${i}] (rubro ${nichoDe.get(p.usuario) ?? "sin dato"}) ${Array.from((p.texto ?? "").replace(/\s+/g, " ")).slice(0, 400).join("")}`).join("\n");
       let r = await analizarTexto(sistema, usuario, { maxTokens: 12_000, temperature: 0, modelo: MODELO_TEXTO });
       if (!r.texto) r = await analizarTexto(sistema, usuario, { maxTokens: 4096, temperature: 0, modelo: MODELO_TEXTO_RESPALDO });
       const mapa = r.texto ? leerTipos(r.texto, lote.map((_, i) => i), slugs) : new Map<number, string>();
@@ -730,7 +754,7 @@ async function todosLosVirales(db: Db): Promise<Viral[]> {
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/** Cada 3 horas le pone el tipo a los videos nuevos de la competencia. */
+/** Cada hora le pone el tipo a los videos nuevos de la competencia (sin pendientes es solo una consulta). */
 export function initVideoTipos(db: Db): void {
   if (timer) return;
   const vuelta = () => {
@@ -739,5 +763,5 @@ export function initVideoTipos(db: Db): void {
       .catch((e) => console.warn("[video-tipos] falló:", e instanceof Error ? e.message : e));
   };
   setTimeout(vuelta, 20 * 60_000);
-  timer = setInterval(vuelta, 3 * 3600_000);
+  timer = setInterval(vuelta, 3600_000);
 }

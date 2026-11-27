@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { instagramEnHtml, usuarioDeCompetidor } from "../competencia-ig.js";
 import {
-  baseArchivo, codigoDeLink, estadoVisible, evidenciaDe, guiaDe, leerTipos, limpiarContenido, medirVideos, mezclarReglas, motivoDe, resolverCadena, slugDe, tiposPara, vigenteDe, type Viral,
+  baseArchivo, codigoDeLink, estadoVisible, evidenciaDe, guiaDe, leerTipos, limpiarContenido, sistemaTipos, medirVideos, mezclarReglas, motivoDe, resolverCadena, slugDe, tiposPara, vigenteDe, type Viral,
 } from "../video-tipos.js";
 
 const dia = 86_400_000;
@@ -58,6 +58,13 @@ describe("Tipos de video (09/11)", () => {
   it("el modelo solo puede contestar tipos del catálogo u «otro»", () => {
     const m = leerTipos('ok [{"i":0,"tipo":"recorrido"},{"i":1,"tipo":"inventado"},{"i":2,"tipo":"otro"},{"i":9,"tipo":"producto"}]', [0, 1, 2], new Set(["recorrido", "producto"]));
     expect([...m]).toEqual([[0, "recorrido"], [2, "otro"]]);
+  });
+
+  it("27/11: el precio de una propiedad no hace promo (medido contra el video: 10 promos eran recorridos)", () => {
+    const s = sistemaTipos([{ slug: "recorrido", alcance: "todos", descripcion: "Se recorre un lugar." }, { slug: "fachadas", alcance: "construccion", descripcion: "x" }]);
+    expect(s).toContain("es recorrido aunque diga el precio");
+    expect(s).toContain("promo es solo cuando el centro es una oferta con condición");
+    expect(s).toContain("- fachadas (solo rubro construccion): x");
   });
 
   it("la guía marca las reglas del equipo", () => {
