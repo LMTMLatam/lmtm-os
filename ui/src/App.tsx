@@ -72,6 +72,7 @@ const TiposDeVideoApp = perezosa(() => import("./app/ProduccionApp"), "TiposDeVi
 const NichosApp = perezosa(() => import("./app/NichosApp"), "NichosApp");
 const LicitacionesApp = perezosa(() => import("./app/LicitacionesApp"), "LicitacionesApp");
 const PautaApp = perezosa(() => import("./app/PautaApp"), "PautaApp");
+const SeoApp = perezosa(() => import("./app/SeoApp"), "SeoApp");
 const AvisosApp = perezosa(() => import("./app/AvisosApp"), "AvisosApp");
 const FinanzasApp = perezosa(() => import("./app/FinanzasApp"), "FinanzasApp");
 const TrabajoApp = perezosa(() => import("./app/Trabajo"), "TrabajoApp");
@@ -366,6 +367,7 @@ export function App() {
             <Route path="config" element={<ConfigApp />} />
             <Route path="semaforo" element={<Growth />} />
             <Route path="pauta" element={<PautaApp />} />
+            <Route path="seo" element={<SeoApp />} />
             <Route path="avisos" element={<AvisosApp />} />
             {/* 20/11 (Naza): Contenido es producción y edición; el calendario de todos los clientes quedó aparte. */}
             <Route path="contenido" element={<ContenidoGeneradoApp />} />

@@ -2,8 +2,12 @@
 
 import { Router } from "express";
 import type { Db } from "@paperclipai/db";
+import { sql } from "drizzle-orm";
 import { assertMiembro } from "./authz.js";
 import { clientesConRegistro, listar } from "../services/seo-registro.js";
+
+const filas = (r: unknown) => (Array.isArray(r) ? r : ((r as { rows?: unknown[] }).rows ?? [])) as Array<Record<string, unknown>>;
+const uuid = (v: unknown) => (typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
 
 export function seoRoutes(db: Db): Router {
   const router = Router();
@@ -13,11 +17,40 @@ export function seoRoutes(db: Db): Router {
   router.get("/seo/registro", async (req, res) => {
     const q = (k: string) => (typeof req.query[k] === "string" ? (req.query[k] as string) : undefined);
     const dias = Number(q("dias"));
-    const [filas, clientes] = await Promise.all([
-      listar(db, { clientId: q("clientId"), area: q("area"), estado: q("estado"), tipo: q("tipo"), dias: Number.isFinite(dias) && dias > 0 ? dias : undefined }),
+    const [lista, clientes] = await Promise.all([
+      listar(db, { clientId: uuid(q("clientId")), area: q("area"), estado: q("estado"), tipo: q("tipo"), dias: Number.isFinite(dias) && dias > 0 ? dias : undefined }),
       clientesConRegistro(db),
     ]);
-    res.json({ filas, clientes });
+    res.json({ filas: lista, clientes });
+  });
+
+  // GET /api/seo/resumen?clientId= — Google orgánico por semana (web_diario) y los conteos de la bitácora.
+  router.get("/seo/resumen", async (req, res) => {
+    const clientId = uuid(req.query.clientId);
+    const porCliente = clientId ? sql`and client_id = ${clientId}::uuid` : sql``;
+    const [semanas, conteos] = await Promise.all([
+      db.execute(sql`select date_trunc('week', fecha)::date semana, sum(gsc_clics)::int clics, sum(gsc_impresiones)::int impresiones,
+          round(sum(gsc_posicion * gsc_impresiones) / nullif(sum(gsc_impresiones) filter (where gsc_posicion is not null), 0), 1) posicion,
+          sum(ga_sesiones)::int sesiones, round(sum(ga_eventos_clave))::int eventos_clave
+        from web_diario where fecha > now() - interval '26 weeks' ${porCliente} group by 1 order by 1`),
+      db.execute(sql`select area, tipo, estado, coalesce(medicion->>'veredicto', medicion->>'verdict') veredicto, count(*)::int n
+        from seo_registro where true ${porCliente} group by 1, 2, 3, 4`),
+    ]);
+    res.json({ semanas: filas(semanas), conteos: filas(conteos) });
+  });
+
+  // GET /api/seo/keywords?clientId= — las búsquedas con más impresiones la última semana y su posición semana a semana.
+  router.get("/seo/keywords", async (req, res) => {
+    const clientId = uuid(req.query.clientId);
+    if (!clientId) return res.json({ keywords: [] });
+    const r = await db.execute(sql`with por as (
+        select consulta, semana, round(sum(posicion * impresiones) / nullif(sum(impresiones), 0), 1) posicion, sum(clics)::int clics, sum(impresiones)::int impresiones
+        from seo_posiciones where client_id = ${clientId}::uuid group by 1, 2),
+      ultima as (select max(semana) s from por),
+      top as (select consulta from por, ultima where semana = ultima.s order by impresiones desc limit 30)
+      select p.consulta, json_agg(json_build_object('semana', p.semana, 'posicion', p.posicion, 'clics', p.clics, 'impresiones', p.impresiones) order by p.semana) serie
+      from por p join top t using (consulta) group by p.consulta`);
+    res.json({ keywords: filas(r) });
   });
 
   return router;

@@ -2,7 +2,7 @@
 // comandos (Ctrl+K) y la ficha del cliente leen de acá. No se perdió ninguna sección:
 // se agruparon.
 
-import { Bot, Clapperboard, Inbox, LayoutDashboard, LineChart, Users, type LucideIcon } from "lucide-react";
+import { Bot, Clapperboard, Inbox, LayoutDashboard, LineChart, Search, Users, type LucideIcon } from "lucide-react";
 
 export interface Seccion { to: string; label: string; soloAdmin?: boolean }
 export interface SeccionPrincipal extends Seccion { Icono: LucideIcon; hijas?: Seccion[] }
@@ -25,6 +25,8 @@ export const PRINCIPALES: SeccionPrincipal[] = [
     ],
   },
   { to: "/pauta", label: "Pauta", Icono: LineChart },
+  // 27/11 (Naza): sección propia del panel principal, no de la ficha del cliente.
+  { to: "/seo", label: "SEO y Google Ads", Icono: Search },
   {
     to: "/agentes",
     label: "Agentes",
