@@ -2653,6 +2653,8 @@ export function agentToolsRoutes(
         const title = typeof params.title === "string" ? params.title.trim().slice(0, 300) : "";
         if (!title) return reply(false, "Falta title.");
         const summary = typeof params.summary === "string" ? params.summary.slice(0, 1000) : null;
+        const { NON_LATIN_RE } = await import("../services/entrega-checks.js");
+        if (NON_LATIN_RE.test(`${title}\n${summary ?? ""}`)) return reply(false, "NO se guardó: tiene caracteres de otro alfabeto. Reescribila en español y volvé a guardarla.");
         // Los tags de nicho DEBEN ser rubros reales de clientes: el panel de
         // cada cliente filtra por su industry, y un slug libre no matchea a
         // nadie (la tendencia queda invisible) mientras que [] aparece en

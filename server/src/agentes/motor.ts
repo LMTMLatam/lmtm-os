@@ -116,7 +116,8 @@ export async function pendientes(db: Db, agentesIds: string[]): Promise<Pendient
   const r = await db.execute(sql`
     with cand as (
       select i.id, i.identifier, i.title, i.status, i.priority, i.assignee_agent_id, i.created_at, i.origin_kind,
-        case when i.origin_kind = 'routine_execution' then 0 when i.origin_kind = 'manual' then 1
+        -- 27/11: 'manual' creada por un agente (Pablo, 18 en 8 días) no es pedido de una persona: no pasa adelante de lo de cliente.
+        case when i.origin_kind = 'routine_execution' then 0 when i.origin_kind = 'manual' and i.created_by_agent_id is null then 1
              when i.client_id is not null and i.priority in ('critical', 'urgent', 'high') then 2 else 3 end as valor,
         -- Comentarios de otro (persona u otro agente). Los avisos administrativos de las limpiezas no despiertan a nadie.
         (select max(c.created_at) from issue_comments c where c.issue_id = i.id and c.author_agent_id is distinct from i.assignee_agent_id
@@ -136,6 +137,8 @@ export async function pendientes(db: Db, agentesIds: string[]): Promise<Pendient
       from issues i
       where i.assignee_agent_id in (${sql.join(agentesIds.map((id) => sql`${id}::uuid`), sql`, `)})
         and i.status in ('todo', 'in_progress', 'blocked', 'in_review') and i.hidden_at is null
+        -- 27/11: las [HUMANO] las hace una persona; corridas por agentes, ninguna terminó bien y se iban ~28 M en verificar que alguien cargue una fila.
+        and i.title !~* '^\\s*\\[?humano'
         -- Vigencia, como el reloj de paperclip (DIAS_ISSUE_VIGENTE): una tarea que nadie toca hace más de
         -- DIAS_VIGENTE días no se revive sola (16/11: ~100 tareas de 7 a 30 días habrían corrido en fila).
         and i.updated_at > now() - make_interval(days => ${DIAS_VIGENTE})
