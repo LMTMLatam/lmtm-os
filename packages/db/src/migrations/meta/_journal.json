@@ -1037,6 +1037,13 @@
       "when": 1781800000166,
       "tag": "0166_seo_registro",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1781800000167,
+      "tag": "0167_seo_posiciones",
+      "breakpoints": true
     }
   ]
 }

@@ -25,7 +25,7 @@
 // terminan en hoy-3 (Search Console) y hoy-2 (Analytics). Ver lmtm-os-dia-parcial.
 
 import type { Db } from "@paperclipai/db";
-import { clients, googleWebConexiones, webDiario, webPropiedades, webRanking } from "@paperclipai/db";
+import { clients, googleWebConexiones, seoPosiciones, webDiario, webPropiedades, webRanking } from "@paperclipai/db";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { diaLocal } from "../avisos/politica.js";
 
@@ -307,6 +307,23 @@ async function sincronizarGsc(db: Db, clientId: string, sitio: string, token: st
     clave: f.keys[0].slice(0, 300), detalle: f.keys[1]?.slice(0, 500) ?? null, desde, hasta,
     clics: f.clicks, impresiones: f.impressions, posicion: Math.round(f.position * 10) / 10,
   })));
+  // 27/11: web_ranking se pisa; la foto de la semana queda en seo_posiciones para medir si mejoró.
+  const { guardarPosiciones } = await import("./seo-registro.js");
+  await guardarPosiciones(db, clientId, hasta, consultas.map((f) => ({
+    consulta: f.keys[0].slice(0, 300), pagina: f.keys[1]?.slice(0, 500) ?? null, posicion: Math.round(f.position * 10) / 10, clics: f.clicks, impresiones: f.impressions,
+  }))).catch((e) => console.warn("[seo-registro] no se pudo guardar la foto de posiciones:", e instanceof Error ? e.message : e));
+  // La primera vez, 12 semanas para atrás (Search Console guarda 16 meses): hay con qué comparar desde el día uno.
+  const [{ semanas } = { semanas: 0 }] = await db.select({ semanas: sql<number>`count(distinct semana)::int` }).from(seoPosiciones).where(eq(seoPosiciones.clientId, clientId));
+  if (semanas < 8) {
+    for (let k = 1; k <= 12; k++) {
+      const hastaK = sumarDias(hasta, -7 * k);
+      const filasK = (await gsc(token, sitio, { startDate: sumarDias(hastaK, -27), endDate: hastaK, dimensions: ["query", "page"], rowLimit: 2500 }).catch(() => []))
+        .sort((a, b) => b.impressions - a.impressions).slice(0, 400);
+      await guardarPosiciones(db, clientId, hastaK, filasK.map((f) => ({
+        consulta: f.keys[0].slice(0, 300), pagina: f.keys[1]?.slice(0, 500) ?? null, posicion: Math.round(f.position * 10) / 10, clics: f.clicks, impresiones: f.impressions,
+      }))).catch(() => {});
+    }
+  }
   const paginas = (await gsc(token, sitio, { startDate: desde, endDate: hasta, dimensions: ["page"], rowLimit: 500 })).slice(0, 100);
   await reemplazarRanking(db, clientId, "pagina", paginas.map((f) => ({
     clave: f.keys[0].slice(0, 500), desde, hasta, clics: f.clicks, impresiones: f.impressions, posicion: Math.round(f.position * 10) / 10,
@@ -637,6 +654,11 @@ export function initWebGoogle(db: Db): void {
     if (!(await tocaHoy(db, "web:sincronizar"))) return;
     const r = await sincronizarWeb(db);
     console.log(`[web-google] ${r.conexiones} cuentas, ${r.clientes} clientes: ${r.conGsc} con Search Console (${r.nuevosGsc} nuevos), ${r.conGa} con Analytics (${r.nuevosGa} nuevos), ${r.sincronizados} sincronizados, ${r.errores.length} con error`);
+    // 27/11: la bitácora de SEO se mide contra las posiciones nuevas, y cada cliente con web se analiza cada 7 días.
+    const { analisisSemanal, medirSeo } = await import("./seo-registro.js");
+    const an = await analisisSemanal(db).catch((e) => { console.warn("[seo-registro] análisis semanal falló:", e instanceof Error ? e.message : e); return 0; });
+    const m = await medirSeo(db).catch((e) => { console.warn("[seo-registro] medición falló:", e instanceof Error ? e.message : e); return null; });
+    console.log(`[seo-registro] ${an} webs analizadas; ${m?.medidas ?? 0} entradas medidas, ${m?.alPodio ?? 0} búsquedas llegaron al podio`);
   };
   const correr = () => void vuelta().catch((e) => console.warn("[web-google] falló:", e instanceof Error ? e.message : e));
   setTimeout(correr, 20 * 60_000);

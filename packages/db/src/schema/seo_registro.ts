@@ -1,6 +1,6 @@
 // LMTM-OS: bitácora de SEO y Google Ads por cliente (plan 27/11). Ver migración 0166_seo_registro.sql.
 
-import { pgTable, uuid, text, jsonb, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, jsonb, timestamp, index, uniqueIndex, date, numeric, integer, primaryKey } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { clients } from "./clients.js";
 import { agents } from "./agents.js";
@@ -37,5 +37,25 @@ export const seoRegistro = pgTable(
   (t) => ({
     clienteClaveUq: uniqueIndex("seo_registro_cliente_clave_uq").on(t.clientId, t.clave),
     areaIdx: index("seo_registro_area_idx").on(t.area, t.createdAt),
+  }),
+);
+
+/** Foto semanal de las búsquedas de Search Console de cada cliente (migración 0167). */
+export const seoPosiciones = pgTable(
+  "seo_posiciones",
+  {
+    clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+    /** Lunes de la semana (date ISO). */
+    semana: date("semana").notNull(),
+    consulta: text("consulta").notNull(),
+    pagina: text("pagina").notNull().default(""),
+    posicion: numeric("posicion"),
+    clics: integer("clics"),
+    impresiones: integer("impresiones"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.clientId, t.semana, t.consulta, t.pagina], name: "seo_posiciones_pkey" }),
+    consultaIdx: index("seo_posiciones_consulta_idx").on(t.clientId, t.consulta, t.semana),
   }),
 );

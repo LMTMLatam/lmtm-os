@@ -172,4 +172,4 @@ export {
   organicPostInsights as metaPostInsights,
   adsAlerts as metaAlerts,
 } from "./ads_data.js";
-export { seoRegistro } from "./seo_registro.js";
+export { seoRegistro, seoPosiciones } from "./seo_registro.js";

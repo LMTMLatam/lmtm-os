@@ -12,7 +12,7 @@
 //  - registrar: lo que anota un agente a mano (lmtmRegistrarSeo).
 
 import type { Db } from "@paperclipai/db";
-import { agentActions, clients, seoRegistro } from "@paperclipai/db";
+import { agentActions, clients, seoPosiciones, seoRegistro } from "@paperclipai/db";
 import { and, desc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import type { AnalisisSeo } from "./seo.js";
 import type { OportunidadSeo } from "./google-web.js";
@@ -210,4 +210,110 @@ export async function clientesConRegistro(db: Db) {
   const ids = await db.selectDistinct({ id: seoRegistro.clientId }).from(seoRegistro);
   if (!ids.length) return [];
   return db.select({ id: clients.id, nombre: clients.name }).from(clients).where(inArray(clients.id, ids.map((x) => x.id))).orderBy(clients.name);
+}
+
+// ── F2: historia de posiciones y medición ───────────────────────────────────
+
+/** Puro. El lunes de la semana de un día ISO (YYYY-MM-DD), en ISO. */
+export function semanaDe(dia: string): string {
+  const d = new Date(`${dia}T12:00:00Z`);
+  const desdeLunes = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - desdeLunes);
+  return d.toISOString().slice(0, 10);
+}
+
+/** La foto de esta semana de las búsquedas de un cliente (se pisa dentro de la semana, queda la última). */
+export async function guardarPosiciones(db: Db, clientId: string, hasta: string, filas: Array<{ consulta: string; pagina: string | null; posicion: number; clics: number; impresiones: number }>) {
+  const semana = semanaDe(hasta);
+  for (let i = 0; i < filas.length; i += 200) {
+    await db.insert(seoPosiciones)
+      .values(filas.slice(i, i + 200).map((f) => ({ clientId, semana, consulta: f.consulta, pagina: f.pagina ?? "", posicion: String(f.posicion), clics: f.clics, impresiones: f.impresiones })))
+      .onConflictDoUpdate({
+        target: [seoPosiciones.clientId, seoPosiciones.semana, seoPosiciones.consulta, seoPosiciones.pagina],
+        set: { posicion: sql`excluded.posicion`, clics: sql`excluded.clics`, impresiones: sql`excluded.impresiones`, updatedAt: new Date() },
+      });
+  }
+}
+
+export interface Foto { semana: string; posicion: number | null; clics: number; impresiones: number }
+export type Veredicto = "mejoro" | "igual" | "empeoro" | "sin_datos";
+
+/**
+ * Puro. ¿Mejoró el posicionamiento de esas búsquedas? Subir 2 lugares o más (o ganar 30% de clics, al menos 5) es
+ * mejorar; lo mismo para abajo es empeorar. La posición manda: si sube y pierde clics, es que bajó la demanda.
+ */
+export function veredictoSeo(antes: Foto | null, ahora: Foto | null): Veredicto {
+  if (!antes || !ahora || antes.semana === ahora.semana || antes.posicion == null || ahora.posicion == null) return "sin_datos";
+  const dPos = antes.posicion - ahora.posicion; // positivo = subió
+  if (dPos >= 2) return "mejoro";
+  if (dPos <= -2) return "empeoro";
+  const dClics = ahora.clics - antes.clics;
+  if (Math.abs(dClics) >= 5 && antes.clics > 0 && Math.abs(dClics) / antes.clics >= 0.3) return dClics > 0 ? "mejoro" : "empeoro";
+  return "igual";
+}
+
+/** Días que se le dan a un hallazgo o acción de SEO antes de juzgarlo: Google tarda en reordenar. */
+export const DIAS_PARA_MEDIR_SEO = 14;
+
+/**
+ * Mide cada entrada de SEO o web con palabras clave contra la semana en que se anotó: posición y clics de esas
+ * búsquedas (promedio pesado por impresiones entre páginas). Una oportunidad que llega al podio (posición ≤ 3) queda
+ * hecha. Corre una vez por día, después de la sincronización de Search Console.
+ */
+export async function medirSeo(db: Db, ahora = new Date()): Promise<{ medidas: number; alPodio: number }> {
+  const filas = await db.select({ id: seoRegistro.id, clientId: seoRegistro.clientId, keywords: seoRegistro.keywords, clave: seoRegistro.clave, estado: seoRegistro.estado, createdAt: seoRegistro.createdAt, medicion: seoRegistro.medicion })
+    .from(seoRegistro)
+    .where(and(inArray(seoRegistro.area, ["seo", "web", "geo"]), sql`cardinality(${seoRegistro.keywords}) > 0`, notInArray(seoRegistro.estado, ["descartado"])))
+    .limit(3000);
+  let medidas = 0;
+  let alPodio = 0;
+  for (const f of filas) {
+    const semanas = await db.select({
+      semana: seoPosiciones.semana,
+      posicion: sql<string | null>`sum(${seoPosiciones.posicion} * ${seoPosiciones.impresiones}) / nullif(sum(${seoPosiciones.impresiones}), 0)`,
+      clics: sql<number>`coalesce(sum(${seoPosiciones.clics}), 0)::int`,
+      impresiones: sql<number>`coalesce(sum(${seoPosiciones.impresiones}), 0)::int`,
+    }).from(seoPosiciones)
+      .where(and(eq(seoPosiciones.clientId, f.clientId), inArray(seoPosiciones.consulta, f.keywords)))
+      .groupBy(seoPosiciones.semana).orderBy(seoPosiciones.semana);
+    if (!semanas.length) continue;
+    const fotos: Foto[] = semanas.map((s) => ({ semana: String(s.semana), posicion: s.posicion == null ? null : Math.round(Number(s.posicion) * 10) / 10, clics: s.clics, impresiones: s.impresiones }));
+    const deCreacion = semanaDe(f.createdAt.toISOString().slice(0, 10));
+    const antes = [...fotos].reverse().find((x) => x.semana <= deCreacion) ?? fotos[0];
+    const ultima = fotos[fotos.length - 1];
+    const madura = ahora.getTime() - f.createdAt.getTime() >= DIAS_PARA_MEDIR_SEO * 86_400_000;
+    const medicion = { ...(f.medicion ?? {}), antes, ahora: ultima, veredicto: madura ? veredictoSeo(antes, ultima) : "sin_datos", serie: fotos.slice(-26), medidoAt: ahora.toISOString() };
+    const podio = f.clave.startsWith("seo:oportunidad:") && f.estado === "pendiente" && ultima.posicion != null && ultima.posicion <= 3;
+    await db.update(seoRegistro).set({
+      medicion, updatedAt: ahora,
+      ...(podio ? { estado: "hecho", resueltoAt: ahora } : {}),
+    }).where(eq(seoRegistro.id, f.id));
+    medidas += 1;
+    if (podio) alPodio += 1;
+  }
+  return { medidas, alPodio };
+}
+
+/** Análisis SEO automático de cada cliente con web, cada 7 días; hasta `porVuelta` clientes por corrida. */
+export async function analisisSemanal(db: Db, porVuelta = 12): Promise<number> {
+  const r = await db.execute(sql`select c.id, c.website_url web from clients c
+    where c.status = 'active' and coalesce(c.website_url, '') <> ''
+      and not exists (select 1 from seo_registro s where s.client_id = c.id and s.fuente = 'analisis_seo' and s.updated_at > now() - interval '7 days')
+    order by (select max(s.updated_at) from seo_registro s where s.client_id = c.id and s.fuente = 'analisis_seo') nulls first
+    limit ${porVuelta}`);
+  const filas = (Array.isArray(r) ? r : ((r as { rows?: unknown[] }).rows ?? [])) as Array<{ id: string; web: string }>;
+  const { analizarSeo } = await import("./seo.js");
+  const { rendimientoWeb } = await import("./google-web.js");
+  let n = 0;
+  for (const c of filas) {
+    try {
+      const a = await analizarSeo(c.web);
+      const w = await rendimientoWeb(db, c.id).catch(() => null);
+      await guardarAnalisis(db, c.id, a, w?.searchConsole?.oportunidades ?? []);
+      n += 1;
+    } catch (e) {
+      console.warn(`[seo-registro] análisis de ${c.web} falló:`, e instanceof Error ? e.message : e);
+    }
+  }
+  return n;
 }
