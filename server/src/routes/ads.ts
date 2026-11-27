@@ -65,6 +65,7 @@ import { generateContentPlan } from "../services/competitor-content.js";
 import { resolveCompanyId } from "../services/intel-common.js";
 import { diaLocal } from "../avisos/politica.js";
 import { pasarCuentasAntesDeBorrar, vincularCuentasSueltas } from "../services/ads/mappings-sueltos.js";
+import { paginasDelCliente } from "../services/paginas-cliente.js";
 
 // Per-platform OAuth configuration. The start route redirects the user
 // to the platform's auth URL with a base64url-encoded `state` payload
@@ -983,7 +984,8 @@ export function adsRoutes(db: Db): Router {
     const tocaPagina = "paginaMeta" in body;
     if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaPagina) return res.status(400).json({ error: "nothing to update" });
     if (tocaCotizado || tocaAbono || tocaAprobacion || tocaPagina) assertAdminEmpresa(req);
-    if (tocaPagina && body.paginaMeta !== null && !/^\d{5,25}$/.test(String(body.paginaMeta ?? ""))) return res.status(400).json({ error: "paginaMeta tiene que ser el id numérico de la página o null" });
+    // Como texto: un id de 18 dígitos mandado como número JSON llega redondeado y pasaría la validación.
+    if (tocaPagina && body.paginaMeta !== null && !(typeof body.paginaMeta === "string" && /^\d{5,25}$/.test(body.paginaMeta))) return res.status(400).json({ error: "paginaMeta tiene que ser el id de la página como texto (\"123…\") o null" });
 
     const cambios: Record<string, unknown> = { updatedAt: new Date() };
 
@@ -1405,8 +1407,7 @@ export function adsRoutes(db: Db): Router {
     const scheduled = (await getRedesScheduledContent(db, client.id, now - 7 * 86_400_000, now + 14 * 86_400_000).catch(() => null)) ?? [];
 
     // 3) Real posting status: organic posts actually published in the last 7d.
-    const maps = await db.select({ pageId: adsAccountMappings.pageId }).from(adsAccountMappings).where(eq(adsAccountMappings.clientId, client.id));
-    const pageIds = [...new Set(maps.map((m) => m.pageId).filter((p): p is string => !!p))];
+    const pageIds = await paginasDelCliente(db, client.id);
     const since7 = new Date(now - 7 * 86_400_000);
     const match = pageIds.length
       ? or(eq(organicPosts.clientId, client.id), inArray(organicPosts.pageId, pageIds))

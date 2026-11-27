@@ -9,11 +9,12 @@
 // alert (so the team gets one report, not three) and upcoming key dates.
 
 import type { Db } from "@paperclipai/db";
-import { organicPosts, organicPostInsights, adsAccountMappings } from "@paperclipai/db";
+import { organicPosts, organicPostInsights } from "@paperclipai/db";
 import { and, eq, or, inArray, gte, lte, sql } from "drizzle-orm";
 import { getRedesPostStats } from "./clickup-sync.js";
 import { avisarAlEquipo } from "./wa-embudo.js";
 import { activeClients } from "./intel-common.js";
+import { paginasDelCliente } from "./paginas-cliente.js";
 import { fetchAccountBalances, type BalanceInfo, mereceAvisoDeSaldo } from "./balance-monitor.js";
 
 export interface AuditFinding {
@@ -42,11 +43,7 @@ export async function networkActivity(
   sinceMs: number,
   untilMs: number,
 ): Promise<NetworkActivity> {
-  const maps = await db
-    .select({ pageId: adsAccountMappings.pageId })
-    .from(adsAccountMappings)
-    .where(eq(adsAccountMappings.clientId, clientId));
-  const pageIds = [...new Set(maps.map((m) => m.pageId).filter((p): p is string => !!p))];
+  const pageIds = await paginasDelCliente(db, clientId);
   const hasPage = pageIds.length > 0;
 
   const since = new Date(sinceMs);

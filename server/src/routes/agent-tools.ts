@@ -2058,11 +2058,8 @@ export function agentToolsRoutes(
         if (!clientId) return reply(false, "Falta clientId.");
         const hours = typeof params.sinceHours === "number" && params.sinceHours > 0 ? Math.min(24 * 180, params.sinceHours) : 24 * 90;
         const since = new Date(Date.now() - hours * 3_600_000);
-        const maps = await db
-          .select({ pageId: adsAccountMappings.pageId })
-          .from(adsAccountMappings)
-          .where(eq(adsAccountMappings.clientId, clientId));
-        const pageIds = [...new Set(maps.map((m) => m.pageId).filter((p): p is string => !!p))];
+        const { paginasDelCliente } = await import("../services/paginas-cliente.js");
+        const pageIds = await paginasDelCliente(db, clientId);
         const match = pageIds.length
           ? or(eq(organicPosts.clientId, clientId), inArray(organicPosts.pageId, pageIds))
           : eq(organicPosts.clientId, clientId);

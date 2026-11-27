@@ -143,17 +143,32 @@ export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number }): Prom
 
   // 27/11: clientes sin cuenta de anuncios con su página en metadata.paginaMeta (el mapeo exige cuenta). Solo orgánico,
   // por la conexión de Meta activa; si la página ya está en un mapeo, la trae ese.
-  const [meta] = await db.select({ id: adsConnections.id }).from(adsConnections)
-    .where(sql`${adsConnections.platform} = 'meta' and ${adsConnections.status} = 'active'`).limit(1);
+  // La más vieja: con una sola conexión da igual, con dos no cambia de un día a otro.
+  const [meta] = await db.select({ id: adsConnections.id, companyId: adsConnections.companyId }).from(adsConnections)
+    .where(sql`${adsConnections.platform} = 'meta' and ${adsConnections.status} = 'active'`).orderBy(adsConnections.createdAt).limit(1);
   if (meta) {
     const mapeadas = new Set(mappings.map((m) => m.pageId).filter(Boolean));
     const sueltas = await db.select({ id: clients.id, pagina: sql<string>`${clients.metadata}->>'paginaMeta'` }).from(clients)
       .where(sql`${clients.status} = 'active' and ${clients.metadata}->>'paginaMeta' is not null`);
     for (const c of sueltas.filter((s) => !mapeadas.has(s.pagina))) {
+      let n = 0;
+      let err: string | null = null;
       try {
-        records += await adsAggregator.syncOrganicDePagina(db, { connectionId: meta.id, clientId: c.id, pageId: c.pagina, since, until });
+        n = await adsAggregator.syncOrganicDePagina(db, { connectionId: meta.id, clientId: c.id, pageId: c.pagina, since, until });
+        records += n;
       } catch (e) {
-        console.warn(`[ads-autosync] orgánico de la página ${c.pagina} falló: ${e instanceof Error ? e.message : String(e)}`);
+        err = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+        console.warn(`[ads-autosync] orgánico de la página ${c.pagina} falló: ${err}`);
+      }
+      // Como los mapeos: la falla queda donde la lee la salud de fuentes (cuenta «pagina:<id>», parte «organico»).
+      try {
+        await db.insert(syncLogs).values({
+          companyId: meta.companyId, clientId: c.id, connectionId: meta.id, platform: "meta", jobName: "ads-autosync",
+          status: "completed", completedAt: new Date(), recordsSynced: n, error: null,
+          metadata: { adAccountId: `pagina:${c.pagina}`, ...(err ? { partesFallidas: { organico: err } } : {}) },
+        });
+      } catch (e) {
+        console.warn(`[ads-autosync] sync-log de la página ${c.pagina} falló: ${e instanceof Error ? e.message : String(e)}`);
       }
       await new Promise((r) => setTimeout(r, 1500));
     }

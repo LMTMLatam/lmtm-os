@@ -11,9 +11,10 @@
 import { microCache } from "../services/micro-cache.js";
 import { Router, type Request, type Response } from "express";
 import type { Db } from "@paperclipai/db";
-import { adsAccountMappings, adsCampaigns, adsCreatives, adsInsights, clients, organicPosts, organicPostInsights, publicDashboards } from "@paperclipai/db";
+import { adsCampaigns, adsCreatives, adsInsights, clients, organicPosts, organicPostInsights, publicDashboards } from "@paperclipai/db";
 import { and, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { fechaLocal, restarDias } from "../decisiones/motor-datos.js";
+import { paginasDelCliente } from "../services/paginas-cliente.js";
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const valida = (s: string) => FECHA.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
@@ -494,9 +495,7 @@ export function publicDashboardRoutes(db: Db): Router {
       if (!r) return res.status(404).json({ error: "dashboard not found or disabled" });
       let posts = await db.select().from(organicPosts).where(eq(organicPosts.clientId, r.client.id));
       if (posts.length === 0) {
-        const mappedPages = await db.select({ pageId: adsAccountMappings.pageId })
-          .from(adsAccountMappings).where(eq(adsAccountMappings.clientId, r.client.id));
-        const pageIds = Array.from(new Set(mappedPages.map((m) => m.pageId).filter(Boolean) as string[]));
+        const pageIds = await paginasDelCliente(db, r.client.id);
         if (pageIds.length > 0) {
           const orCond = or(...pageIds.map((p) => eq(organicPosts.pageId, p)));
           if (orCond) posts = await db.select().from(organicPosts).where(orCond);

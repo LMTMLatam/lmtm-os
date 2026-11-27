@@ -197,7 +197,7 @@ export async function saludFuentes(db: Db, opts: { clientId?: string } = {}): Pr
   const ahora = new Date();
 
   const [clientes, mappings, logs, pauta, organico] = await Promise.all([
-    db.execute(sql`select c.id, trim(c.name) as nombre from clients c where c.status = 'active' ${soloCliente} order by 2`),
+    db.execute(sql`select c.id, trim(c.name) as nombre, c.metadata->>'paginaMeta' as pagina_meta from clients c where c.status = 'active' ${soloCliente} order by 2`),
     db.execute(sql`
       select m.client_id, m.platform, m.ad_account_id, m.page_id
       from ads_account_mappings m join clients c on c.id = m.client_id
@@ -252,6 +252,11 @@ export async function saludFuentes(db: Db, opts: { clientId?: string } = {}): Pr
       const plataforma = fuente === "google_ads" ? "google" : "meta";
       const cuentasM = map.filter((m) => m.client_id === clientId && m.platform === plataforma
         && (fuente !== "organico" || m.page_id != null));
+      // 27/11: la página suelta de un cliente sin cuenta de anuncios (metadata.paginaMeta); el sync la anota como «pagina:<id>».
+      const suelta = c.pagina_meta as string | null;
+      if (fuente === "organico" && suelta && !cuentasM.some((m) => m.page_id === suelta)) {
+        cuentasM.push({ client_id: clientId, platform: "meta", ad_account_id: `pagina:${suelta}`, page_id: suelta });
+      }
       const cuentas = cuentasM.map((m) => {
         const cs = corridas.get(`${clientId}|${plataforma}|${m.ad_account_id}`) ?? [];
         return {
