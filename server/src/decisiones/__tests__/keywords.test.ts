@@ -23,12 +23,10 @@ describe("keywords de Google → decisiones de Hoy", () => {
     expect(p.creadaPor).toMatch(/^regla:/);
   });
 
-  it("palabras clave a pausar: una sola decisión por cliente", () => {
-    const [p] = propuestasDeKeywords({ clientId: "c1", cliente: "BOERO" }, {
+  it("palabras clave que gastan sin convertir: ya no se propone pausarlas (27/11)", () => {
+    expect(propuestasDeKeywords({ clientId: "c1", cliente: "BOERO" }, {
       ...base, pausar: [{ texto: "pintura", concordancia: "BROAD", campana: "Camp 11", clics: 30, costo: 12000, conversiones: 0, qualityScore: 5 }],
-    });
-    expect(p.que).toBe("Pausar 1 palabra clave en Google: $12.000 en 30 días sin una conversión");
-    expect(p.accion).toEqual({ tipo: "pausar_keywords", textos: ["pintura"] });
+    })).toEqual([]);
   });
 
   it("sin evidencia no se propone: 8 clics a una tasa del 2% esperaban 0,16 conversiones (caso COSA, 13/10)", () => {

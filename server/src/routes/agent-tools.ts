@@ -2821,6 +2821,8 @@ export function agentToolsRoutes(
         const entityType = params.entityType === "adset" ? "adset" : "campaign";
         const entityId = typeof params.entityId === "string" ? params.entityId : "";
         if (!clientId || !entityId) return reply(false, "Faltan clientId o entityId.");
+        // 27/11 (Naza): los agentes no pausan ni proponen pausas. Una persona sí puede (firma humana).
+        if (!firmaHumana) { const { SIN_PAUSAS } = await import("../decisiones/store.js"); return reply(false, SIN_PAUSAS); }
         const { pauseAdEntity } = await import("../services/ads-actions.js");
         const r = await pauseAdEntity(db, { clientId, entityType, entityId, agentId: ctx.agentId, approved: firmaHumana });
         if (r.approvalRequired) {
@@ -3083,6 +3085,7 @@ export function agentToolsRoutes(
         const textos = Array.isArray(params.textos) ? params.textos.filter((t): t is string => typeof t === "string") : [];
         if (!clientId) return reply(false, "Falta clientId.");
         if (textos.length === 0) return reply(false, "Falta la lista de keywords.");
+        if (!firmaHumana) { const { SIN_PAUSAS } = await import("../decisiones/store.js"); return reply(false, SIN_PAUSAS); }
         const { pausarKeywords } = await import("../services/ads-actions.js");
         const r = await pausarKeywords(db, {
           clientId, textos, agentId: ctx.agentId,

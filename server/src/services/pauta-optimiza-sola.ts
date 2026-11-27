@@ -38,6 +38,8 @@ export const OPTIMIZA = {
   diasSaldoMinimo: 14,
   porClientePorDia: 2,
   porVuelta: 10,
+  /** 27/11 (Naza): un cambio de más de esto por día (subir, bajar o mover) lo mira una persona. ARS. */
+  maxCambioDiario: 20_000,
 } as const;
 
 /** Prefijo de la nota: la pantalla Trabajo marca como automático lo que empieza con "Ejecutada sola". */
@@ -60,6 +62,11 @@ export function puedeIrSola(accion: AccionPauta, d: DatosDecision): { ok: true }
   if (accion.accion === "pause") return { ok: false, motivo: "pausar frena anuncios: lo decide una persona" };
   // La copia nace pausada y duplicateWinner verifica que sea un ganador (5 leads y CPL mejor que el resto).
   if (accion.accion === "duplicate") return { ok: true };
+  const cambio = accion.accion === "shift_budget" ? accion.monto
+    : d.presupuestoActual != null ? Math.abs(accion.nuevoDiario - d.presupuestoActual) : null;
+  if (cambio != null && cambio > OPTIMIZA.maxCambioDiario) {
+    return { ok: false, motivo: `cambia $${Math.round(cambio)} por día: más de $${OPTIMIZA.maxCambioDiario} lo decide una persona` };
+  }
   // Bajar: el evaluador ya vio que con los números de hoy se sostiene; los topes impiden apagarla.
   if (accion.accion === "set_budget" && d.presupuestoActual != null && accion.nuevoDiario < d.presupuestoActual) return { ok: true };
   if (d.leads < OPTIMIZA.minLeads) {

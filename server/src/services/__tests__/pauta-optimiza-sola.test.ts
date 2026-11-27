@@ -56,6 +56,14 @@ describe("puedeIrSola", () => {
     expect(puedeIrSola({ ...sube, nuevoDiario: 10_000 }, sano).ok).toBe(false);
   });
 
+  it("un cambio de más de $20.000 por día (subir, bajar o mover) lo mira una persona (27/11)", () => {
+    const grande = { ...sano, presupuestoActual: 100_000 };
+    expect(puedeIrSola({ ...sube, nuevoDiario: 120_000 }, grande).ok).toBe(true);
+    expect(puedeIrSola({ ...sube, nuevoDiario: 120_001 }, grande).ok).toBe(false);
+    expect(puedeIrSola({ ...sube, nuevoDiario: 70_000 }, grande).ok).toBe(false);
+    expect(puedeIrSola({ ...mueve, monto: 25_000 }, sano).ok).toBe(false);
+  });
+
   it("sube y mueve sola lo que rinde con volumen", () => {
     expect(puedeIrSola(sube, sano).ok).toBe(true);
     expect(puedeIrSola(mueve, sano).ok).toBe(true);

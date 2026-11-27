@@ -960,7 +960,7 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
     ),
     makeTool(
       "lmtmPauseAdEntity",
-      "PAUSAR una campaña o adset de un cliente. Para gasto sin conversiones, CTR muy bajo o aviso quemando presupuesto. MUEVE plata: mandá siempre 'justificacion' con los números; el server deja la propuesta armada y una persona la aprueba con un click (no hace falta que vuelvas a llamar la tool). Verifica que la entidad sea de ESE cliente. Para MOVER presupuesto usá lmtmSetBudget o lmtmShiftBudget.",
+      "SOLO PERSONAS: pausar una campaña o adset (con approved=true desde el tablero). Los agentes NO pausan ni proponen pausas (Naza, 27/11): para gastar menos, bajá el presupuesto con lmtmSetBudget o agregá negativas.",
       z.object({
         clientId: z.string().min(1),
         entityType: z.enum(["campaign", "adset"]),
@@ -1041,7 +1041,7 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
     ),
     makeTool(
       "lmtmPauseKeywordsGoogle",
-      "PAUSAR keywords de Google que gastan sin convertir, por TEXTO (el servidor las busca en la cuenta del cliente). Sacalas de la auditoría. Mandá 'justificacion' y queda la decisión en Hoy para que la apruebe una persona; al aprobarla se ejecuta y le aparece al cliente. Las de la marca no se tocan.",
+      "SOLO PERSONAS: pausar keywords de Google (con approved=true desde el tablero). Los agentes NO pausan ni proponen pausas (Naza, 27/11): lo que gasta sin convertir se ataca con lmtmAddNegativeKeywords.",
       z.object({
         clientId: z.string().min(1),
         textos: z.array(z.string().min(1)).min(1).max(50),

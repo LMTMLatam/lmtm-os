@@ -28,6 +28,9 @@ import {
   type ResultadoEjecucion,
 } from "./tipos.js";
 
+/** 27/11 (Naza): nadie del sistema propone pausar. Lo que gasta sin rendir se baja de presupuesto o se negativiza. */
+export const SIN_PAUSAS = "No se pausa ni se frena nada (Naza, 27/11). Para gastar menos: bajá el presupuesto (set_budget) o agregá negativas.";
+
 export interface Actor {
   actorType: "user" | "agent" | "system";
   actorId: string;
@@ -215,9 +218,10 @@ export function validarAccion(v: unknown): Accion | { motivo: string } | null {
     case "duplicar":
       if (!id(a.adsetId)) return { motivo: "accion duplicar necesita adsetId." };
       return { tipo: "duplicar", adsetId: a.adsetId as string, ...(typeof a.nombre === "string" ? { nombre: a.nombre.slice(0, 200) } : {}) };
+    // 27/11 (Naza): «que no haya más de pausar ni de frenar campañas». Para gastar menos: presupuesto o negativas.
     case "pausar":
-      if (!ent(a.entityType) || !id(a.entityId)) return { motivo: "accion pausar necesita entityType (campaign|adset) y entityId." };
-      return { tipo: "pausar", entityType: a.entityType as "campaign" | "adset", entityId: a.entityId as string, ...(typeof a.nombre === "string" ? { nombre: a.nombre.slice(0, 200) } : {}) };
+    case "pausar_keywords":
+      return { motivo: SIN_PAUSAS };
     case "tarea": {
       const titulo = texto(a.titulo, 200);
       if (titulo.length < 5) return { motivo: "accion tarea necesita un titulo." };
@@ -229,11 +233,6 @@ export function validarAccion(v: unknown): Accion | { motivo: string } | null {
       const terminos = textos(a.terminos);
       if (!id(a.campaignId) || terminos.length === 0) return { motivo: "accion negativas necesita campaignId y terminos (de 1 a 50)." };
       return { tipo: "negativas", campaignId: a.campaignId as string, terminos, ...(typeof a.campana === "string" ? { campana: a.campana.slice(0, 200) } : {}) };
-    }
-    case "pausar_keywords": {
-      const ts = textos(a.textos);
-      if (ts.length === 0) return { motivo: "accion pausar_keywords necesita textos (de 1 a 50)." };
-      return { tipo: "pausar_keywords", textos: ts };
     }
     case "sumar_keywords": {
       const items = (Array.isArray(a.items) ? a.items : [])

@@ -432,6 +432,9 @@ function valoresDePropuesta(p: Propuesta, ahora: Date) {
 async function aplicar(db: Db, op: Operacion, vivas: Map<string, DecisionFila>, ahora: Date): Promise<void> {
   if (op.op === "insertar") {
     const p = op.propuesta;
+    // 27/11: ninguna regla propone pausar (SIN_PAUSAS); por si una vieja lo arma, no entra a Hoy.
+    const tipoAccion = (p.accion as { tipo?: string } | null)?.tipo;
+    if (tipoAccion === "pausar" || tipoAccion === "pausar_keywords") return;
     await db
       .insert(decisiones)
       .values({ ...valoresDePropuesta(p, ahora), clave: p.clave, accion: p.accion as Record<string, unknown> | null, estado: "abierta" })

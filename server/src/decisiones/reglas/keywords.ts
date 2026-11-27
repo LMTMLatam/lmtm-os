@@ -7,14 +7,14 @@
 //
 //   · términos de búsqueda que gastaron sin una conversión → negativas, por
 //     campaña (la negativa se agrega en la campaña donde gastó);
-//   · palabras clave que gastan sin convertir → pausarlas;
+//   · (las palabras clave que gastan sin convertir ya no se pausan: 27/11, sin pausas);
 //   · búsquedas que convirtieron y no son keyword → sumarlas (10/11).
 //
 // Los umbrales (gasto y clics mínimos) y la protección de la marca son los de
 // la auditoría: acá no se decide nada nuevo, se lo hace aprobable.
 // No se pasa a plata por día: la cuenta puede no estar en pesos (GALA).
 
-import type { AuditoriaKeywords, KeywordActiva, TerminoBusqueda } from "../../services/ads-keywords.js";
+import type { AuditoriaKeywords, TerminoBusqueda } from "../../services/ads-keywords.js";
 import type { Dato, Propuesta } from "../tipos.js";
 import { conversionesDudosas } from "../../metricas/index.js";
 
@@ -66,29 +66,7 @@ export function propuestasDeKeywords(c: { clientId: string; cliente: string }, a
     });
   }
 
-  // Palabras clave que gastan sin convertir: una decisión por cliente.
-  const pausar: KeywordActiva[] = a.pausar.filter((k) => conEvidencia(k.clics));
-  if (pausar.length > 0) {
-    const gasto = pausar.reduce((s, k) => s + k.costo, 0);
-    out.push({
-      clientId: c.clientId,
-      tipo: "pauta:pausar_keywords",
-      clave: `pauta:pausar_keywords:${c.clientId}`,
-      que: `Pausar ${pausar.length} ${pausar.length === 1 ? "palabra clave" : "palabras clave"} en Google: ${plata(gasto)} en ${a.dias} días sin una conversión`,
-      porque: {
-        resumen: `${lista(pausar.map((k) => k.texto))} ${pausar.length === 1 ? "gastó" : "gastaron"} con clics suficientes para juzgar y ninguna conversión. Las de la marca no se tocan.`,
-        datos: [
-          { etiqueta: `Gasto en esas palabras clave (${a.dias} días)`, valor: Math.round(gasto), unidad: "ars" },
-          ...pausar.slice(0, 5).map((k): Dato => ({ etiqueta: `«${k.texto}» (${k.campana}) · ${k.clics} clics`, valor: Math.round(k.costo), unidad: "ars" })),
-        ],
-      },
-      arsPorDia: null,
-      responsable: "equipo",
-      creadaPor: "regla:keywords_google",
-      accion: { tipo: "pausar_keywords", textos: pausar.map((k) => k.texto) },
-      venceEnDias: 7,
-    });
-  }
+  // 27/11 (Naza): ya no se proponen pausas de palabras clave (SIN_PAUSAS). Lo que gasta sin convertir se ataca con negativas.
   // Búsquedas que convirtieron y no son keyword propia: sumarlas en frase, en
   // el grupo donde convirtieron. Con conversiones dudosas (MA PROPIEDADES:
   // acciones de conversión que no son consultas) no se afirma que conviertan.
