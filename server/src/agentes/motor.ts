@@ -138,7 +138,11 @@ export async function pendientes(db: Db, agentesIds: string[]): Promise<Pendient
       where i.assignee_agent_id in (${sql.join(agentesIds.map((id) => sql`${id}::uuid`), sql`, `)})
         and i.status in ('todo', 'in_progress', 'blocked', 'in_review') and i.hidden_at is null
         -- 27/11: las [HUMANO] las hace una persona; corridas por agentes, ninguna terminó bien y se iban ~28 M en verificar que alguien cargue una fila.
-        and i.title !~* '^\\s*\\[?humano'
+        -- Salvo que una PERSONA haya comentado después de la última corrida: ahí le devuelve la tarea al agente.
+        and (i.title !~* '^\\s*\\[?humano' or exists (select 1 from issue_comments c where c.issue_id = i.id and c.author_user_id is not null
+               and c.body !~ ${AVISOS_QUE_NO_DESPIERTAN}
+               and c.created_at > coalesce((select max(r.created_at) from heartbeat_runs r where r.company_id = i.company_id
+                 and r.context_snapshot->>'issueId' = i.id::text and r.invocation_source = ${FUENTE}), '-infinity'::timestamptz)))
         -- Vigencia, como el reloj de paperclip (DIAS_ISSUE_VIGENTE): una tarea que nadie toca hace más de
         -- DIAS_VIGENTE días no se revive sola (16/11: ~100 tareas de 7 a 30 días habrían corrido en fila).
         and i.updated_at > now() - make_interval(days => ${DIAS_VIGENTE})
