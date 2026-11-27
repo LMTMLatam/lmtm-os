@@ -7,7 +7,7 @@
 // 512MB box. Mirrors the defensive scheduler pattern in agency-ops.
 
 import type { Db } from "@paperclipai/db";
-import { adsAccountMappings, adsConnections, syncLogs } from "@paperclipai/db";
+import { adsAccountMappings, adsConnections, clients, syncLogs } from "@paperclipai/db";
 import { eq, sql } from "drizzle-orm";
 import { adsAggregator } from "./ads/aggregator.js";
 
@@ -140,6 +140,24 @@ export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number }): Prom
   // insight calls burned Meta's app rate-limit budget for nothing. Organic now
   // syncs per mapping above via adsAggregator.syncOrganic (organic_posts +
   // organic_post_insights, the tables the dashboard actually reads).
+
+  // 27/11: clientes sin cuenta de anuncios con su página en metadata.paginaMeta (el mapeo exige cuenta). Solo orgánico,
+  // por la conexión de Meta activa; si la página ya está en un mapeo, la trae ese.
+  const [meta] = await db.select({ id: adsConnections.id }).from(adsConnections)
+    .where(sql`${adsConnections.platform} = 'meta' and ${adsConnections.status} = 'active'`).limit(1);
+  if (meta) {
+    const mapeadas = new Set(mappings.map((m) => m.pageId).filter(Boolean));
+    const sueltas = await db.select({ id: clients.id, pagina: sql<string>`${clients.metadata}->>'paginaMeta'` }).from(clients)
+      .where(sql`${clients.status} = 'active' and ${clients.metadata}->>'paginaMeta' is not null`);
+    for (const c of sueltas.filter((s) => !mapeadas.has(s.pagina))) {
+      try {
+        records += await adsAggregator.syncOrganicDePagina(db, { connectionId: meta.id, clientId: c.id, pageId: c.pagina, since, until });
+      } catch (e) {
+        console.warn(`[ads-autosync] orgánico de la página ${c.pagina} falló: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
 
   console.log(`[ads-autosync] done: ${ok} ok, ${failed} failed, ${records} records across ${mappings.length} mappings`);
   return { mappings: mappings.length, ok, failed, records, errors };

@@ -292,9 +292,27 @@ async function syncInsights(db: Db, opts: SyncOptions): Promise<number> {
 
 async function syncOrganic(db: Db, opts: SyncOptions): Promise<number> {
   const [connection, mapping] = await loadConnectionAndMapping(db, opts.connectionId, opts.mappingId);
-  const provider = getAdsProvider(resolvePlatform(connection));
   if (!mapping.pageId) return 0;
-  const posts = await provider.syncOrganicPosts(connection, mapping, opts.since, opts.until);
+  return guardarOrganico(db, connection, mapping, opts.since, opts.until);
+}
+
+/**
+ * 27/11: el orgánico de un cliente sin cuenta de anuncios. El mapeo exige una cuenta, así que 20 páginas de clientes
+ * activos que la agencia administra quedaban sin leer; la página va en clients.metadata.paginaMeta. El proveedor
+ * de Meta solo usa pageId del mapeo.
+ */
+async function syncOrganicDePagina(db: Db, opts: { connectionId: string; clientId: string; pageId: string; since: Date; until: Date }): Promise<number> {
+  const connection = await db.query.adsConnections.findFirst({ where: eq(adsConnections.id, opts.connectionId) });
+  if (!connection) throw new Error(`ads connection ${opts.connectionId} not found`);
+  const mapping = { pageId: opts.pageId, clientId: opts.clientId } as typeof adsAccountMappings.$inferSelect;
+  return guardarOrganico(db, await withFreshAccessToken(db, connection), mapping, opts.since, opts.until);
+}
+
+async function guardarOrganico(
+  db: Db, connection: typeof adsConnections.$inferSelect, mapping: typeof adsAccountMappings.$inferSelect, since: Date, until: Date,
+): Promise<number> {
+  const provider = getAdsProvider(resolvePlatform(connection));
+  const posts = await provider.syncOrganicPosts(connection, mapping, since, until);
   if (posts.length === 0) return 0;
   await db.insert(organicPosts)
     .values(posts.map((p) => ({
@@ -440,5 +458,6 @@ export const adsAggregator = {
   syncCreatives,
   syncInsights,
   syncOrganic,
+  syncOrganicDePagina,
   syncAudience,
 };

@@ -979,8 +979,11 @@ export function adsRoutes(db: Db): Router {
     const tocaAbono = "abonoMes" in body;
     // El cliente aprueba piezas desde su link: toca a clientes, lo prende un admin.
     const tocaAprobacion = "aprobacionPorLink" in body;
-    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion) return res.status(400).json({ error: "nothing to update" });
-    if (tocaCotizado || tocaAbono || tocaAprobacion) assertAdminEmpresa(req);
+    // 27/11: la página de Meta de un cliente SIN cuenta de anuncios (el mapeo exige una): con esto el sync diario trae su orgánico.
+    const tocaPagina = "paginaMeta" in body;
+    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaPagina) return res.status(400).json({ error: "nothing to update" });
+    if (tocaCotizado || tocaAbono || tocaAprobacion || tocaPagina) assertAdminEmpresa(req);
+    if (tocaPagina && body.paginaMeta !== null && !/^\d{5,25}$/.test(String(body.paginaMeta ?? ""))) return res.status(400).json({ error: "paginaMeta tiene que ser el id numérico de la página o null" });
 
     const cambios: Record<string, unknown> = { updatedAt: new Date() };
 
@@ -997,11 +1000,12 @@ export function adsRoutes(db: Db): Router {
       if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: "abonoMes tiene que ser un número" });
       cambios.monthlyRetainerCents = Math.round(n * 100);
     }
-    if (tocaCotizado || tocaAprobacion) {
+    if (tocaCotizado || tocaAprobacion || tocaPagina) {
       const [actual] = await db.select({ metadata: clients.metadata }).from(clients).where(condition).limit(1);
       if (!actual) return res.status(404).json({ error: "client not found" });
       const meta = { ...((actual.metadata as Record<string, unknown> | null) ?? {}) };
       if (tocaAprobacion) { if (body.aprobacionPorLink === true) meta.aprobacionPorLink = true; else delete meta.aprobacionPorLink; }
+      if (tocaPagina) { if (body.paginaMeta) meta.paginaMeta = String(body.paginaMeta); else delete meta.paginaMeta; }
       cambios.metadata = meta;
     }
     if (tocaCotizado) {
