@@ -23,6 +23,7 @@ import { videoRoutes } from "./routes/video.js";
 import { cerebroRoutes } from "./routes/cerebro.js";
 import { pautaGoogleRoutes } from "./routes/pauta-google.js";
 import { webGoogleRoutes } from "./routes/web-google.js";
+import { seoRoutes } from "./routes/seo.js";
 import { trabajoRoutes } from "./routes/trabajo.js";
 import { equipoRoutes, guardaRegistro } from "./routes/equipo.js";
 import { clientProductRoutes } from "./routes/client-products.js";
@@ -281,6 +282,7 @@ export async function createApp(
   api.use(cerebroRoutes(db));
   api.use(pautaGoogleRoutes(db));
   api.use(webGoogleRoutes(db));
+  api.use(seoRoutes(db));
   api.use(trabajoRoutes(db));
   api.use(equipoRoutes(db));
   api.use(clientProductRoutes(db));

@@ -30,9 +30,9 @@ Pedido de Naza (27/11):
 
 **F2 — Historia de posiciones y medición.** Foto semanal de las consultas de Search Console de cada cliente (`seo_posiciones`: consulta, página, posición, clics, impresiones, semana). Con eso, cada acción SEO o de Google Ads se mide a los 14 y 28 días: posición y clics de sus palabras clave antes y después, y conversiones y CPC para Google Ads. El resultado (mejoró, igual, empeoró) se guarda en la acción y en la bitácora.
 
-**F3 — La sección en el panel.** Pestaña «SEO y Google Ads» en la ficha del cliente (`ui/src/app/cliente/Seo.tsx`) y una vista de todos los clientes con filtro: qué se encontró, qué se hizo, por qué, con qué palabras clave, y si mejoró. Gráfico de posición y clics por palabra clave en el tiempo.
+**F3 — La sección en el panel.** Sección propia «SEO y Google Ads» en el panel PRINCIPAL (riel, al lado de Pauta; corrección de Naza 27/11: no en la ficha del cliente), con filtro por cliente, área y estado: qué se encontró, qué se hizo, por qué, con qué palabras clave, y si mejoró. Posición y clics por palabra clave en el tiempo.
 
-**F4 — GEO.** Una vez por semana, por cliente, 5 a 10 preguntas del rubro y la zona («mejor inmobiliaria en Rosario») a un modelo con búsqueda, y se anota si nombra al cliente o a sus competidores. Cuesta llamadas a un modelo: decidir proveedor y tope antes de prenderlo.
+**F4 — GEO.** Una vez por semana, por cliente, 5 a 10 preguntas del rubro y la zona («mejor inmobiliaria en Rosario») a un modelo con búsqueda, y se anota si nombra al cliente o a sus competidores. Sin tope de gasto (Naza, 27/11).
 
 **F5 — Agentes que aprenden y se especializan.** Con las acciones ya medidas (F2):
 - historial por agente, por tipo de acción y por rubro: cuántas hizo, cuántas mejoraron, qué tenían en común las que salieron bien y las que salieron mal;

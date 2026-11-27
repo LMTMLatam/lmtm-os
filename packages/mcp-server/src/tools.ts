@@ -877,6 +877,23 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
         client.requestJson("POST", "/agent-tools/execute", { body: { tool: "save_trend", parameters: p } }),
     ),
     makeTool(
+      "lmtmRegistrarSeo",
+      "Anotá en la BITÁCORA DE SEO Y GOOGLE ADS del cliente (sección «SEO y Google Ads» del panel) lo que encontraste (hallazgo) o hiciste (accion) en SEO, Google Ads, GEO o la web, con el PORQUÉ y los números, y las palabras clave. Los análisis SEO y las acciones de Google Ads y web ya se anotan solos: esto es para lo tuyo (una búsqueda que gana la competencia, un contenido que falta, algo que cambiaste a mano). Mismo título = se actualiza.",
+      z.object({
+        clientId: z.string().min(1),
+        area: z.enum(["seo", "google_ads", "geo", "web"]),
+        tipo: z.enum(["hallazgo", "accion"]),
+        titulo: z.string().min(5),
+        porque: z.string().min(20),
+        keywords: z.array(z.string()).optional(),
+        url: z.string().optional(),
+        gravedad: z.enum(["alta", "media", "baja"]).optional(),
+        estado: z.enum(["pendiente", "hecho", "descartado"]).optional(),
+      }),
+      async (p) =>
+        client.requestJson("POST", "/agent-tools/execute", { body: { tool: "registrar_seo", parameters: p } }),
+    ),
+    makeTool(
       "lmtmSaveDeliverable",
       "Guardá un ENTREGABLE terminado (copy final, spec de campaña, reporte, investigación, plan) como artefacto reutilizable ligado al issue/cliente — no un comentario. Usalo cuando termines algo concreto.",
       z.object({

@@ -362,6 +362,10 @@ export function initLimpiezaPropuestas(db: Db): void {
     const { websSolas } = await import("./hostinger.js");
     const w = await websSolas(db);
     if (w.ejecutadas || w.fallas) console.log(`[web-sola] ${w.ejecutadas} cambios de web hechos solos, ${w.fallas} fallas`);
+    // 27/11: lo que se hizo en Google Ads y en las webs queda en la bitácora de SEO y Google Ads.
+    const { sincronizarAcciones } = await import("./seo-registro.js");
+    const n = await sincronizarAcciones(db);
+    if (n) console.log(`[seo-registro] ${n} acciones nuevas en la bitácora`);
   };
   const correrOptimizar = () => void optimizar().catch((e) => console.warn("[pauta-optimiza] falló:", e instanceof Error ? e.message : e));
   setTimeout(correrOptimizar, 15 * 60_000);

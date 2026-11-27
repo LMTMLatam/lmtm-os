@@ -770,6 +770,29 @@ const CORE_TOOLS: ToolDef[] = [
   {
     type: "function",
     function: {
+      name: "registrar_seo",
+      description:
+        "Anotá en la BITÁCORA DE SEO Y GOOGLE ADS del cliente (la sección «SEO y Google Ads» del panel) lo que encontraste o hiciste en SEO, Google Ads, GEO o la web, con el PORQUÉ y los números. Los análisis SEO y las acciones de Google Ads y web ya se anotan solos: usala para lo que encontrás vos (una keyword que la competencia gana, un contenido que falta, un cambio que hiciste a mano). Mismo título = se actualiza la misma entrada.",
+      parameters: {
+        type: "object",
+        properties: {
+          clientId: { type: "string" },
+          area: { type: "string", enum: ["seo", "google_ads", "geo", "web"] },
+          tipo: { type: "string", enum: ["hallazgo", "accion"], description: "hallazgo = lo que encontraste; accion = lo que hiciste" },
+          titulo: { type: "string", description: "Qué se encontró o qué se hizo, en una línea" },
+          porque: { type: "string", description: "El motivo con los números que lo sostienen (mínimo una frase)" },
+          keywords: { type: "array", items: { type: "string" }, description: "Las palabras clave o búsquedas involucradas" },
+          url: { type: "string" },
+          gravedad: { type: "string", enum: ["alta", "media", "baja"] },
+          estado: { type: "string", enum: ["pendiente", "hecho", "descartado"] },
+        },
+        required: ["clientId", "area", "tipo", "titulo", "porque"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "save_deliverable",
       description:
         "Guardá un ENTREGABLE terminado como artefacto reutilizable (no un comentario): un copy final, un spec de campaña listo para lanzar, un reporte, una investigación o un plan. Queda ligado al issue y al cliente, buscable y reutilizable. Usalo cuando termines algo concreto, en vez de dejarlo enterrado en un comentario.",
@@ -1693,6 +1716,10 @@ export function agentToolsRoutes(
           if (typeof params.clientId === "string" && !params.url) {
             const { rendimientoWeb } = await import("../services/google-web.js");
             const w = await rendimientoWeb(db, params.clientId).catch(() => null);
+            // 27/11: el análisis queda en la bitácora de SEO del cliente (antes se perdía).
+            const { guardarAnalisis } = await import("../services/seo-registro.js");
+            await guardarAnalisis(db, params.clientId, a, w?.searchConsole?.oportunidades ?? [])
+              .catch((e) => console.warn("[seo-registro] no se pudo guardar el análisis:", e instanceof Error ? e.message : e));
             if (w?.searchConsole) return reply(true, JSON.stringify({ ...a, searchConsole: { ventana: w.searchConsole.ventana, clics: w.searchConsole.clics, impresiones: w.searchConsole.impresiones, posicionMedia: w.searchConsole.posicionMedia, oportunidades: w.searchConsole.oportunidades } }));
           }
           return reply(true, JSON.stringify(a));
@@ -2647,6 +2674,14 @@ export function agentToolsRoutes(
         });
         if (!r.ok) return reply(false, r.mensaje);
         return reply(true, `Versión ${r.version} guardada como «${r.estado}» (${r.evidencia.virales} virales medidos de ${r.evidencia.cuentas} cuentas). La aprueba una persona en Producción → Tipos de video.`);
+      }
+
+      if (tool === "registrar_seo") {
+        const { validarEntrada, registrar } = await import("../services/seo-registro.js");
+        const v = validarEntrada(params);
+        if (!v.ok) return reply(false, v.motivo);
+        const id = await registrar(db, v.e, ctx.agentId ?? null);
+        return id ? reply(true, `Anotado en la bitácora de SEO y Google Ads (${id}).`) : reply(false, "Cliente no encontrado.");
       }
 
       if (tool === "save_trend") {
