@@ -302,7 +302,7 @@ let clasificando = false;
  * hora se vuelve a leer una vez.
  * shortcut: corte fijo por fecha; si se vuelve a cambiar la regla, mover la fecha.
  */
-const RECLASIFICAR_TIPO_ANTES_DE = new Date("2026-11-27T15:00:00Z");
+const RECLASIFICAR_TIPO_ANTES_DE = new Date("2026-11-27T03:30:00Z");
 
 /** Puro: lo que se le pide al modelo para ponerle tipo a un video de la competencia leyendo su copy. */
 export function sistemaTipos(tipos: Array<{ slug: string; alcance: string; descripcion: string }>): string {
