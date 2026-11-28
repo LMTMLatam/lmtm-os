@@ -137,6 +137,8 @@ async function tituloYDescripcion(c: Cliente, ses: SesionWp, html: string): Prom
     `Escribí el título SEO y la meta descripción de la página de inicio de la web «${marcaWeb}»${c.rubro ? ` (${c.rubro})` : ""}, para Google, en español de Argentina.`,
     `Reglas: título de 50 a 60 caracteres con lo que hace, dónde (si la página lo dice) y al final la marca «${marcaWeb}» (escrita como la escribe la web). Descripción de 140 a 155 caracteres: qué ofrece, el diferencial y una invitación a consultar.`,
     "Usá solo lo que dicen la página, la marca o las búsquedas. Nada inventado: ni precios, ni años, ni premios, ni zonas que no aparezcan.",
+    // Lescano 28/11: la página dice «con vista al mar» y el modelo escribió «frente al mar».
+    "Los datos concretos (ubicación, servicios, distancias) van con las mismas palabras de la página: no los reformules con algo que diga más (si dice «vista al mar», no pongas «frente al mar»).",
     `Título actual: ${tituloHoy || "(ninguno)"}.`,
     c.busquedas.length ? `Lo que la gente busca en Google para llegar a la web: ${c.busquedas.join(", ")}.` : "",
     c.marca ? `Marca: ${JSON.stringify(c.marca)}.` : "",
