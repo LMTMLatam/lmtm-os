@@ -165,12 +165,22 @@ function sistema(ahora = new Date()): string {
   ].join("\n");
 }
 
+/**
+ * El pedido a OpenAI. Pura. Probado el 27/11 con la clave de producción: gpt-5 en
+ * adelante rechaza `max_tokens` (pide `max_completion_tokens`, que gpt-4o-mini
+ * también acepta) y, con herramientas en chat/completions, exige
+ * `reasoning_effort: "none"`; gpt-4o-mini rechaza ese campo. gpt-6.1-sol no acepta
+ * "none": ese pide pasar a /v1/responses.
+ */
+export function cuerpo(model: string, messages: Mensaje[]) {
+  return { model, messages, tools: HERRAMIENTAS, max_completion_tokens: 1500, ...(/^gpt-([5-9]|\d{2})/.test(model) ? { reasoning_effort: "none" } : {}) };
+}
+
 async function modelo(mensajes: Mensaje[]): Promise<Mensaje> {
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}` },
-    // El modelo se lee de env en cada llamada, como ANTHROPIC_CHAT_MODEL: cambiarlo no pide deploy.
-    body: JSON.stringify({ model: process.env.WA_CHAT_MODEL || "gpt-4o-mini", messages: mensajes, tools: HERRAMIENTAS, max_tokens: 1500 }),
+    body: JSON.stringify(cuerpo(process.env.WA_CHAT_MODEL || "gpt-4o-mini", mensajes)),
     signal: AbortSignal.timeout(60_000),
   });
   if (!r.ok) throw new Error(`OpenAI ${r.status}: ${(await r.text()).slice(0, 300)}`);

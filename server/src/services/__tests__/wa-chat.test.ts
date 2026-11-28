@@ -2,7 +2,7 @@
 // la lista, y la vuelta pregunta → herramienta → respuesta cierra bien.
 import { describe, expect, it } from "vitest";
 import type { Db } from "@paperclipai/db";
-import { claveDelGateway, estaPermitido, responder, type Mensaje } from "../wa-chat.js";
+import { claveDelGateway, cuerpo, estaPermitido, responder, type Mensaje } from "../wa-chat.js";
 
 describe("claveDelGateway", () => {
   it("solo vale la clave exacta; sin clave configurada no vale ninguna", () => {
@@ -66,5 +66,15 @@ describe("responder", () => {
     });
     expect(llamadas).toBe(6);
     expect(texto).toContain("No llegué a una respuesta");
+  });
+});
+
+describe("cuerpo", () => {
+  // Rechazos reales de OpenAI (27/11): gpt-6 con max_tokens o sin reasoning_effort "none" da 400; gpt-4o-mini con reasoning_effort también.
+  it("gpt-4o-mini va sin reasoning_effort; los modelos nuevos con \"none\"; todos con max_completion_tokens", () => {
+    expect(cuerpo("gpt-4o-mini", [])).not.toHaveProperty("reasoning_effort");
+    expect(cuerpo("gpt-6-luna", [])).toMatchObject({ reasoning_effort: "none", max_completion_tokens: 1500 });
+    expect(cuerpo("gpt-6.1-terra", [])).toMatchObject({ reasoning_effort: "none" });
+    expect(cuerpo("gpt-4o-mini", [])).not.toHaveProperty("max_tokens");
   });
 });
