@@ -47,6 +47,24 @@ export async function sendWhatsAppToNumber(numberOrJid: string, text: string): P
   }
 }
 
+/** Manda un archivo (PDF) a un chat de WhatsApp por el gateway. */
+export async function sendWhatsAppDocument(chatId: string, archivo: Buffer, fileName: string, caption?: string): Promise<{ ok: boolean; error?: string }> {
+  const base = gatewayBase();
+  if (!base) return { ok: false, error: "OPENWA_URL not configured" };
+  try {
+    const res = await fetch(`${base}/api/sessions/${SESSION}/messages/send-document`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(process.env.OPENWA_API_KEY ? { "X-API-Key": process.env.OPENWA_API_KEY } : {}) },
+      body: JSON.stringify({ chatId, base64: archivo.toString("base64"), fileName, mimetype: "application/pdf", ...(caption ? { caption } : {}) }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) return { ok: false, error: `gateway ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}` };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** Read a client's configured alert number from metadata and send. */
 export async function notifyClientWhatsApp(db: Db, clientId: string, text: string): Promise<{ ok: boolean; error?: string }> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));

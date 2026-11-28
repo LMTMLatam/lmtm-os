@@ -349,7 +349,7 @@ async function stopSocket({ logout = false } = {}) {
 
 // ── HTTP API ──────────────────────────────────────────────────────────────────
 const app = express();
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "8mb" })); // 8mb: entra un PDF en base64
 
 app.use((req, res, next) => {
   if (req.path === "/health") return next();
@@ -429,6 +429,19 @@ app.post("/api/sessions/:id/messages/send-text", async (req, res) => {
   if (!session.sock || session.status !== "CONNECTED") return res.status(409).json({ error: "not connected" });
   try {
     await session.sock.sendMessage(chatId, { text });
+    res.json({ data: { ok: true } });
+  } catch (e) {
+    res.status(500).json({ error: String(e?.message || e) });
+  }
+});
+
+// Manda un archivo (el informe en PDF del chat privado, 27/11). Va en base64 dentro del JSON.
+app.post("/api/sessions/:id/messages/send-document", async (req, res) => {
+  const { chatId, base64, fileName, mimetype, caption } = req.body || {};
+  if (!chatId || !base64 || !fileName) return res.status(400).json({ error: "chatId, base64 and fileName required" });
+  if (!session.sock || session.status !== "CONNECTED") return res.status(409).json({ error: "not connected" });
+  try {
+    await session.sock.sendMessage(chatId, { document: Buffer.from(base64, "base64"), mimetype: mimetype || "application/pdf", fileName, ...(caption ? { caption } : {}) });
     res.json({ data: { ok: true } });
   } catch (e) {
     res.status(500).json({ error: String(e?.message || e) });

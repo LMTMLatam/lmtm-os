@@ -3,8 +3,9 @@
 //
 // Quien está en WA_CHAT_PERMITIDOS le escribe por privado al número del bot y le
 // contesta un modelo que SOLO LEE el cerebro (services/cerebro.ts): la agencia,
-// los clientes, la ficha de uno y lo que se hizo. No ejecuta nada. A cualquier
-// otro número no se le contesta.
+// los clientes, la ficha de uno, lo que se hizo y la pauta de un período. Lo único
+// que hace es mandarle a esa misma persona el informe de pauta en PDF (27/11,
+// services/informe-pdf.ts). A cualquier otro número no se le contesta.
 //
 // WA_CHAT_PERMITIDOS: ids separados por coma. WhatsApp ya no entrega el teléfono
 // de quien escribe sino su LID (el `sender_jid` de wa_group_messages), así que
@@ -13,8 +14,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { sendWhatsAppToNumber } from "./agency-ops.js";
+import { sendWhatsAppDocument, sendWhatsAppToNumber } from "./agency-ops.js";
 import { actividad, cliente, empresa, resolverCliente } from "./cerebro.js";
+import { datosInforme, htmlInforme, pdfDeHtml, ventanaInforme } from "./informe-pdf.js";
+import { rendimientoWeb } from "./google-web.js";
+import { fechaLocal } from "../decisiones/motor-datos.js";
 
 interface Llamada { id: string; type: "function"; function: { name: string; arguments: string } }
 export interface Mensaje { role: "system" | "user" | "assistant" | "tool"; content?: string | null; tool_calls?: Llamada[]; tool_call_id?: string }
@@ -44,6 +48,13 @@ export function claveDelGateway(dada: string | undefined, esperada = process.env
 }
 
 const sinParametros = { type: "object", properties: {} };
+const periodo = {
+  cliente: { type: "string", description: "Nombre (aunque sea parcial) o slug." },
+  desde: { type: "string", description: "YYYY-MM-DD. Con desde y hasta se ignora dias." },
+  hasta: { type: "string", description: "YYYY-MM-DD; como mucho ayer." },
+  dias: { type: "integer", description: "Días hacia atrás hasta ayer, de 1 a 366 (por defecto 30)." },
+};
+const textos = { type: "array", items: { type: "string" } };
 const HERRAMIENTAS = [
   { type: "function", function: { name: "empresa", description: "Cómo trabaja la agencia: procesos, reglas, equipo, agentes, rutinas y lecciones.", parameters: sinParametros } },
   { type: "function", function: { name: "clientes", description: "Lista de clientes activos con su rubro.", parameters: sinParametros } },
@@ -70,9 +81,45 @@ const HERRAMIENTAS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "pauta",
+      description: "Los números de pauta (Meta y Google) de un cliente en un período: inversión, clics, consultas y costo por consulta, en total, por plataforma y contra el período anterior del mismo largo; la serie por día (o por semana si el período es largo) y campaña por campaña. Para cualquier pregunta de campañas o resultados.",
+      parameters: { type: "object", properties: periodo, required: ["cliente"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "web",
+      description: "La web del cliente según Google Search Console y Google Analytics 4: clics e impresiones en Google, posición media, lo más buscado, sesiones, usuarios, eventos clave, canales y landings, contra el período anterior. null = no vinculado (nunca 0); 'falta' dice qué hacer.",
+      parameters: { type: "object", properties: { cliente: periodo.cliente, dias: { type: "integer", description: "De 7 a 90 (por defecto 28)." } }, required: ["cliente"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "informe_pdf",
+      description: "Arma el informe de pauta en PDF, con gráficos y tablas de los números de `pauta` (y la web, de Search Console y Analytics, si el cliente la tiene vinculada), y se lo manda a esta persona por WhatsApp. Antes leé `pauta` del MISMO período: acá escribís tu lectura de esos números.",
+      parameters: {
+        type: "object",
+        properties: {
+          ...periodo,
+          resumen: { type: "string", description: "Tres a cinco frases: cómo viene la pauta y por qué, para alguien que no vio el panel." },
+          hallazgos: { ...textos, description: "Lo que muestran los números: qué campaña rinde, cuál no, qué cambió contra el período anterior. Una frase cada uno." },
+          recomendaciones: { ...textos, description: "Qué conviene hacer, concreto. Una frase cada uno." },
+        },
+        required: ["cliente", "resumen", "hallazgos", "recomendaciones"],
+      },
+    },
+  },
 ];
 
-async function ejecutar(db: Db, nombre: string, args: Record<string, unknown>): Promise<unknown> {
+const frases = (x: unknown) => (Array.isArray(x) ? x : []).filter((t): t is string => typeof t === "string" && !!t.trim()).map((t) => t.trim().slice(0, 400)).slice(0, 8);
+
+/** `chat`: adónde va el PDF; es siempre quien preguntó. */
+async function ejecutar(db: Db, nombre: string, args: Record<string, unknown>, chat = ""): Promise<unknown> {
   if (!HERRAMIENTAS.some((h) => h.function.name === nombre)) return { error: `No existe la herramienta «${nombre}».` };
   if (nombre === "empresa") return empresa(db);
   if (nombre === "clientes") return db.execute(sql`select name, industry from clients where status = 'active' order by name`);
@@ -80,6 +127,24 @@ async function ejecutar(db: Db, nombre: string, args: Record<string, unknown>): 
   const r = q ? await resolverCliente(db, q) : null;
   if (r && "error" in r) return r;
   if (nombre === "cliente") return r ? cliente(db, r.id) : { error: "Falta el cliente." };
+  if (nombre === "web") return r ? rendimientoWeb(db, r.id, Math.min(90, Math.max(7, Number(args.dias) || 28))) : { error: "Falta el cliente." };
+  if (nombre === "pauta" || nombre === "informe_pdf") {
+    if (!r) return { error: "Falta el cliente." };
+    const v = ventanaInforme(args, fechaLocal(new Date()));
+    if (!v) return { error: "El período está al revés o pasa de un año." };
+    const d = await datosInforme(db, r.id, v);
+    if (nombre === "pauta") return d;
+    if (!chat) return { error: "No sé a qué chat mandar el PDF." };
+    if (d.total.inversion == null) return { error: "Este cliente no tiene pauta conectada: no hay informe de pauta para armar." };
+    const generado = new Date().toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", dateStyle: "long", timeStyle: "short" });
+    // La web con la misma cantidad de días; Search Console llega con 2-3 días de atraso y cada sección dice su ventana.
+    const largo = Math.round((Date.parse(v.hasta) - Date.parse(v.desde)) / 86_400_000) + 1;
+    const web = await rendimientoWeb(db, r.id, Math.min(90, Math.max(7, largo))).catch(() => null);
+    const pdf = await pdfDeHtml(htmlInforme(d, { resumen: String(args.resumen ?? "").trim().slice(0, 1500), hallazgos: frases(args.hallazgos), recomendaciones: frases(args.recomendaciones) }, generado, web));
+    const archivo = `Informe de pauta ${d.cliente} ${d.desde} a ${d.hasta}.pdf`.replace(/[\\/:*?"<>|]/g, "");
+    const env = await sendWhatsAppDocument(chat, pdf, archivo);
+    return env.ok ? { ok: true, enviado: archivo, nota: "El PDF ya le llegó: contestá corto, sin repetir el informe." } : { error: `No salió el PDF: ${env.error}` };
+  }
   return actividad(db, {
     clientId: r?.id ?? null,
     dias: Math.min(90, Math.max(1, Number(args.dias) || 7)),
@@ -94,7 +159,8 @@ function sistema(ahora = new Date()): string {
     "Sos el asistente de LMTM, una agencia de marketing, y contestás por WhatsApp a una persona del equipo.",
     `Hoy es ${hoy} (Buenos Aires).`,
     "- Antes de afirmar algo de un cliente o de lo que se hizo, consultá las herramientas. Nunca inventes números, fechas ni nombres: si el dato no está, decí que no lo tenés.",
-    "- Solo leés. No podés publicar, pausar, crear tareas ni cambiar nada: si te lo piden, decí que eso se hace desde el panel.",
+    "- Para la web (visitas, búsquedas en Google, posiciones, eventos clave) usá `web`. Para preguntas de campañas o resultados usá `pauta`. Si piden un informe, reporte o PDF: primero `pauta` del período, `web` y `cliente` (la memoria dice qué mediciones no son confiables, qué se decidió y qué se hizo), y después `informe_pdf` con tu lectura (sin números que no estén en `pauta`; si la memoria marca una conversión como dudosa, decilo). Sin período dicho: los últimos 30 días.",
+    "- Solo leés. No podés publicar, pausar, crear tareas ni cambiar nada: si te lo piden, decí que eso se hace desde el panel. Lo único que mandás es el informe en PDF a esta misma persona.",
     "- Respondé corto y en español rioplatense, como un mensaje de WhatsApp: sin títulos ni tablas; *negrita* con un solo asterisco y guiones para las listas.",
   ].join("\n");
 }
@@ -104,7 +170,7 @@ async function modelo(mensajes: Mensaje[]): Promise<Mensaje> {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}` },
     // El modelo se lee de env en cada llamada, como ANTHROPIC_CHAT_MODEL: cambiarlo no pide deploy.
-    body: JSON.stringify({ model: process.env.WA_CHAT_MODEL || "gpt-4o-mini", messages: mensajes, tools: HERRAMIENTAS, max_tokens: 900 }),
+    body: JSON.stringify({ model: process.env.WA_CHAT_MODEL || "gpt-4o-mini", messages: mensajes, tools: HERRAMIENTAS, max_tokens: 1500 }),
     signal: AbortSignal.timeout(60_000),
   });
   if (!r.ok) throw new Error(`OpenAI ${r.status}: ${(await r.text()).slice(0, 300)}`);
@@ -118,7 +184,7 @@ async function modelo(mensajes: Mensaje[]): Promise<Mensaje> {
  * solo van la pregunta y la respuesta (lo que devuelven las herramientas es
  * grande y se vuelve a pedir si hace falta).
  */
-export async function responder(db: Db, historial: Mensaje[], pregunta: string, llamar: typeof modelo = modelo): Promise<string> {
+export async function responder(db: Db, historial: Mensaje[], pregunta: string, llamar: typeof modelo = modelo, chat = ""): Promise<string> {
   const conv: Mensaje[] = [{ role: "system", content: sistema() }, ...historial, { role: "user", content: pregunta }];
   for (let i = 0; i < VUELTAS; i++) {
     const m = await llamar(conv);
@@ -132,7 +198,7 @@ export async function responder(db: Db, historial: Mensaje[], pregunta: string, 
     for (const c of m.tool_calls) {
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(c.function.arguments || "{}") as Record<string, unknown>; } catch { /* sin argumentos */ }
-      const res = await ejecutar(db, c.function.name, args).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+      const res = await ejecutar(db, c.function.name, args, chat).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
       conv.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(res).slice(0, TOPE_HERRAMIENTA) });
     }
   }
@@ -166,7 +232,7 @@ export function atenderPrivado(db: Db, d: Record<string, unknown>): void {
       const historial = historiales.get(de) ?? [];
       historiales.set(de, historial);
       try {
-        texto = await responder(db, historial, pregunta);
+        texto = await responder(db, historial, pregunta, modelo, de);
       } catch (e) {
         console.warn("[wa-chat] no pude responder:", e instanceof Error ? e.message : e);
         texto = "No pude responder ahora. Probá de nuevo en un rato.";
