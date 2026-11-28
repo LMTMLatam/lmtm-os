@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 import type { Db } from "@paperclipai/db";
-import { adsAccountMappings, adsConnections, clientBrand, clientContextCache, clients } from "@paperclipai/db";
+import { adsAccountMappings, adsConnections, clientBrand, clientContextCache, clients, webPropiedades } from "@paperclipai/db";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { AUTOR_APRENDIZAJE } from "./marca-aprendida.js";
 
@@ -185,6 +185,13 @@ export function websDelEnfoque(md: string, nombre: string): string[] {
 }
 
 /** ¿La web responde? Devuelve la URL final (después de redirecciones) o null. */
+/** La web que dice el sitio de Search Console vinculado («sc-domain:x» o una URL con carpeta). Pura. */
+export function webDeSearchConsole(sitio: string | null | undefined): string | null {
+  const s = (sitio ?? "").trim();
+  if (s.startsWith("sc-domain:")) return s.slice(10) ? `https://${s.slice(10)}/` : null;
+  try { const u = new URL(s); return `${u.protocol}//${u.hostname}/`; } catch { return null; }
+}
+
 export async function webQueResponde(url: string): Promise<string | null> {
   try {
     const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(12_000), headers: { "User-Agent": "Mozilla/5.0 (compatible; LMTM-OS marca)" } });
@@ -277,7 +284,7 @@ function leer(raw: string): Omit<MarcaDelEnfoque, "colores"> | null {
 
 export interface ResultadoMarca {
   cliente: string;
-  web: { valor: string | null; fuente: "ya_estaba" | "enfoque" | "facebook" | null };
+  web: { valor: string | null; fuente: "ya_estaba" | "enfoque" | "facebook" | "search_console" | null };
   colores: { valor: string[]; fuente: "enfoque" | "web" | "ya_estaba" | null };
   camposDelEnfoque: string[];
   respetados: string[];
@@ -310,6 +317,13 @@ export async function completarMarca(db: Db, clientId: string, opts: { forzar?: 
       const fb = await webDeFacebook(db, clientId);
       const ok = fb ? await webQueResponde(fb) : null;
       if (ok) { web = ok; res.web = { valor: ok, fuente: "facebook" }; }
+    }
+    if (!web) {
+      // 28/11 (Criser): Search Console y Analytics vinculados pero la ficha sin web, así que quedaba afuera del análisis SEO y del GEO.
+      const [p] = await db.select({ sitio: webPropiedades.gscSitio }).from(webPropiedades).where(eq(webPropiedades.clientId, clientId));
+      const cand = webDeSearchConsole(p?.sitio);
+      const ok = cand ? await webQueResponde(cand) : null;
+      if (ok) { web = ok; res.web = { valor: ok, fuente: "search_console" }; }
     }
     if (web) await db.update(clients).set({ websiteUrl: web, updatedAt: new Date() }).where(eq(clients.id, clientId));
   }

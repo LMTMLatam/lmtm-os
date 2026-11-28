@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  coloresDeLaWeb, esAutomatico, fusionarEnfoque, normalizarHex, paletaDelEnfoque, seccionesDeMarca, websCandidatas, websDelEnfoque,
-  type MarcaDelEnfoque,
-} from "../marca-completa.js";
+import { coloresDeLaWeb, esAutomatico, fusionarEnfoque, normalizarHex, paletaDelEnfoque, seccionesDeMarca, websCandidatas, websDelEnfoque, type MarcaDelEnfoque, webDeSearchConsole } from "../marca-completa.js";
 import { analizarHtml, problemasSeo } from "../seo.js";
 
 const vacia: MarcaDelEnfoque = { colores: [], tipografias: [], tono: null, palabrasSi: [], palabrasNo: [], mensaje: null, publico: null, diferencial: null };
@@ -99,5 +96,15 @@ describe("SEO", () => {
     // robots.txt sin poder leerlo (null) no se informa como faltante.
     expect(ps.map((p) => p.que)).not.toContain("Sin robots.txt");
     expect(ps.some((p) => /Lenta/.test(p.que))).toBe(false);
+  });
+});
+
+describe("webDeSearchConsole", () => {
+  it("saca el dominio del sitio vinculado, con o sin carpeta", () => {
+    expect(webDeSearchConsole("sc-domain:ferrolaparthotel.com.ar")).toBe("https://ferrolaparthotel.com.ar/");
+    expect(webDeSearchConsole("http://criserrepuestos.com.ar/nuevo/")).toBe("http://criserrepuestos.com.ar/");
+    expect(webDeSearchConsole(null)).toBeNull();
+    expect(webDeSearchConsole("sc-domain:")).toBeNull();
+    expect(webDeSearchConsole("cualquier cosa")).toBeNull();
   });
 });
