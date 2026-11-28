@@ -8,7 +8,7 @@
 
 import type { Db } from "@paperclipai/db";
 import { adsAccountMappings, adsConnections, clients, syncLogs } from "@paperclipai/db";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import { adsAggregator } from "./ads/aggregator.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -23,8 +23,14 @@ export interface AutoSyncResult {
   errors: Array<{ mappingId: string; error: string }>;
 }
 
-/** Sync campaigns + insights for every mapping over the last `sinceDays`. */
-export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number }): Promise<AutoSyncResult> {
+/** Cuenta (o «pagina:<id>») de un cliente en el registro del sync: lo que ya se trajo hoy no se vuelve a pedir. */
+export const claveSync = (clientId: string | null, cuenta: string | null) => `${clientId}|${cuenta}`;
+
+/**
+ * Sync campaigns + insights for every mapping over the last `sinceDays`.
+ * `saltear`: claves (claveSync) que ya están hechas hoy; el ciclo diario retoma sin repetirlas.
+ */
+export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number; saltear?: Set<string> }): Promise<AutoSyncResult> {
   const sinceDays = opts?.sinceDays ?? 90;
   const until = new Date();
   const since = new Date(Date.now() - sinceDays * DAY);
@@ -38,6 +44,7 @@ export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number }): Prom
   for (const m of mappings) {
     // Skip orphaned mappings (connection deleted/replaced → connection_id NULL).
     if (!m.connectionId) continue;
+    if (opts?.saltear?.has(claveSync(m.clientId, m.adAccountId))) continue;
     const base = { connectionId: m.connectionId, mappingId: m.id, since, until };
     let mRecords = 0;
     let mErr: string | null = null;
@@ -150,7 +157,7 @@ export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number }): Prom
     const mapeadas = new Set(mappings.map((m) => m.pageId).filter(Boolean));
     const sueltas = await db.select({ id: clients.id, pagina: sql<string>`${clients.metadata}->>'paginaMeta'` }).from(clients)
       .where(sql`${clients.status} = 'active' and ${clients.metadata}->>'paginaMeta' is not null`);
-    for (const c of sueltas.filter((s) => !mapeadas.has(s.pagina))) {
+    for (const c of sueltas.filter((s) => !mapeadas.has(s.pagina) && !opts?.saltear?.has(claveSync(s.id, `pagina:${s.pagina}`)))) {
       let n = 0;
       let err: string | null = null;
       try {
@@ -181,20 +188,32 @@ export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number }): Prom
 let syncTimer: ReturnType<typeof setInterval> | null = null;
 let lastSyncDay = "";
 
+/** Se anota solo cuando el ciclo del día terminó entero. */
+const FIN = "ads-autosync:fin";
+
 /**
- * El día de la última corrida, leído del registro y no de la memoria: con la
+ * El día del último ciclo COMPLETO, leído del registro y no de la memoria: con la
  * memoria, cada deploy volvía a correr el sync completo (el 06/10 fueron ~12
  * syncs de todas las cuentas en un día, contra los límites de Meta y Google).
- * ponytail: si un deploy corta la corrida a la mitad, las cuentas que faltaban
- * esperan a mañana; si eso pesa, guardar el día solo al terminar todas.
+ * Antes valía la primera cuenta anotada: el 28/11 un deploy cortó el ciclo en la
+ * 9ª de 59, el día quedó «hecho» y 30 cuentas de Meta y las páginas sueltas no se leyeron.
  */
 async function ultimoDiaDeSync(db: Db): Promise<string> {
   const [r] = await db
     .select({ at: sql<string | null>`max(${syncLogs.completedAt})` })
     .from(syncLogs)
-    .where(eq(syncLogs.jobName, "ads-autosync"))
+    .where(eq(syncLogs.jobName, FIN))
     .catch(() => [{ at: null }]);
   return r?.at ? new Date(r.at).toISOString().slice(0, 10) : "";
+}
+
+/** Lo que el sync ya anotó desde las 00:00 UTC de `day`: al retomar un ciclo cortado, no se repite. */
+async function hechasDelDia(db: Db, day: string): Promise<Set<string>> {
+  const filas = await db
+    .select({ cliente: syncLogs.clientId, cuenta: sql<string | null>`${syncLogs.metadata}->>'adAccountId'` })
+    .from(syncLogs)
+    .where(and(eq(syncLogs.jobName, "ads-autosync"), gte(syncLogs.completedAt, new Date(`${day}T00:00:00Z`))));
+  return new Set(filas.map((f) => claveSync(f.cliente, f.cuenta)));
 }
 
 export function initAdsAutoSync(db: Db): void {
@@ -204,7 +223,17 @@ export function initAdsAutoSync(db: Db): void {
     if (!lastSyncDay) lastSyncDay = await ultimoDiaDeSync(db);
     if (day === lastSyncDay) return; // once per day
     lastSyncDay = day;
-    await runAllAdsSync(db).catch((e) => console.warn("[ads-autosync] run failed:", e));
+    try {
+      const saltear = await hechasDelDia(db, day);
+      if (saltear.size > 0) console.log(`[ads-autosync] retomando el ciclo de hoy: ${saltear.size} ya hechas`);
+      const r = await runAllAdsSync(db, { saltear });
+      await db.insert(syncLogs).values({
+        platform: "lmtm", jobName: FIN, status: "completed", completedAt: new Date(), recordsSynced: r.records,
+        metadata: { cuentas: r.mappings, ok: r.ok, fallidas: r.failed, yaHechas: saltear.size },
+      });
+    } catch (e) {
+      console.warn("[ads-autosync] run failed:", e);
+    }
   };
   // First run 6 min after boot (let the server settle), then check every 3h
   // and fire at most once per calendar day.

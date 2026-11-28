@@ -26,7 +26,7 @@ vi.mock("../services/ads/aggregator.js", () => {
   };
 });
 
-const { runAllAdsSync } = await import("../services/ads-autosync.js");
+const { runAllAdsSync, claveSync } = await import("../services/ads-autosync.js");
 const { adsConnections, clients } = await import("@paperclipai/db");
 
 /** select().from(tabla)[.where()[.limit()]] → las filas de esa tabla. */
@@ -64,5 +64,25 @@ describe("sync diario de pauta", () => {
     const log = anotados.find((v) => (v.metadata as { adAccountId?: string })?.adAccountId === "pagina:777");
     expect(log).toMatchObject({ clientId: "w", status: "completed", metadata: { partesFallidas: { organico: "(#10) sin permiso" } } });
     expect(anotados.find((v) => (v.metadata as { adAccountId?: string })?.adAccountId === "pagina:999")?.metadata).not.toHaveProperty("partesFallidas");
+  });
+
+  it("28/11: al retomar un ciclo cortado por un deploy, no repite lo ya hecho y sigue con el resto", async () => {
+    llamadas.length = 0;
+    vi.useFakeTimers();
+    const db = dbCon((tabla) =>
+      tabla === adsConnections ? [{ id: "c1", companyId: "e" }]
+        : tabla === clients ? [{ id: "y", pagina: "999" }, { id: "w", pagina: "888" }]
+          : [
+            { id: "m1", connectionId: "c1", companyId: "e", clientId: "x", platform: "meta", adAccountId: "act_1", pageId: null },
+            { id: "m2", connectionId: "c1", companyId: "e", clientId: "v", platform: "meta", adAccountId: "act_2", pageId: null },
+          ]);
+    const corrida = runAllAdsSync(db as never, { saltear: new Set([claveSync("x", "act_1"), claveSync("y", "pagina:999")]) });
+    await vi.runAllTimersAsync();
+    const r = await corrida;
+    vi.useRealTimers();
+    expect(r.ok).toBe(1);
+    expect(llamadas.filter((l) => l === "campaigns")).toHaveLength(1);
+    expect(llamadas).not.toContain("pagina:999");
+    expect(llamadas).toContain("pagina:888");
   });
 });
