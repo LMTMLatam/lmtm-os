@@ -130,9 +130,12 @@ async function tituloYDescripcion(c: Cliente, ses: SesionWp, html: string): Prom
   const pag = (await ses.get(`/wp-json/wp/v2/pages/${id}?context=edit&_fields=id,aioseo_meta_data`)).json as { aioseo_meta_data?: { title?: string | null; description?: string | null } } | null;
   const antes = { title: pag?.aioseo_meta_data?.title ?? null, description: pag?.aioseo_meta_data?.description ?? null };
   const tituloHoy = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "";
+  // La marca del título es el nombre de la web en WordPress, no el del cliente en el sistema: GRUPO ROIBAS tiene
+  // cargada la web de Alun Nehuen y el 28/11 su home quedó «… | GRUPO ROIBAS».
+  const marcaWeb = s(((await ses.get("/wp-json/")).json as { name?: string } | null)?.name).trim() || c.nombre;
   const pedido = [
-    `Escribí el título SEO y la meta descripción de la página de inicio de ${c.nombre}${c.rubro ? ` (${c.rubro})` : ""}, para Google, en español de Argentina.`,
-    "Reglas: título de 50 a 60 caracteres con lo que hace, dónde (si la página lo dice) y la marca al final. Descripción de 140 a 155 caracteres: qué ofrece, el diferencial y una invitación a consultar.",
+    `Escribí el título SEO y la meta descripción de la página de inicio de la web «${marcaWeb}»${c.rubro ? ` (${c.rubro})` : ""}, para Google, en español de Argentina.`,
+    `Reglas: título de 50 a 60 caracteres con lo que hace, dónde (si la página lo dice) y al final la marca «${marcaWeb}» (escrita como la escribe la web). Descripción de 140 a 155 caracteres: qué ofrece, el diferencial y una invitación a consultar.`,
     "Usá solo lo que dicen la página, la marca o las búsquedas. Nada inventado: ni precios, ni años, ni premios, ni zonas que no aparezcan.",
     `Título actual: ${tituloHoy || "(ninguno)"}.`,
     c.busquedas.length ? `Lo que la gente busca en Google para llegar a la web: ${c.busquedas.join(", ")}.` : "",
@@ -186,8 +189,9 @@ async function registrar(db: Db, clientId: string, dominio: string, kind: string
 }
 
 /** Arregla lo que se pueda de una web y la vuelve a analizar. */
-export async function seoSoloCliente(db: Db, c: Cliente): Promise<{ lineas: string[]; cambios: number; fallas: number; error?: string }> {
+export async function seoSoloCliente(db: Db, c: Cliente, forzar = false): Promise<{ lineas: string[]; cambios: number; fallas: number; error?: string }> {
   const arreglos = new Set(c.hallazgos.map(arregloDe).filter((x): x is Arreglo => !!x));
+  if (forzar) arreglos.add("titulo"); // rehacer título y descripción aunque el análisis no los marque
   const out = { lineas: [] as string[], cambios: 0, fallas: 0 };
   if (!arreglos.size) return { ...out, error: "No tiene hallazgos con arreglo automático." };
   const { sesionWordpress, ejecutarCambioWeb } = await import("./hostinger.js");
@@ -240,10 +244,10 @@ async function datosDe(db: Db, clientId: string): Promise<Cliente | null> {
 }
 
 /** Un cliente, a pedido (POST /api/seo/solo). */
-export async function seoSoloAhora(db: Db, clientId: string) {
+export async function seoSoloAhora(db: Db, clientId: string, forzar = false) {
   const c = await datosDe(db, clientId);
   if (!c) return { lineas: [], cambios: 0, fallas: 0, error: "El cliente no tiene web cargada." };
-  return seoSoloCliente(db, c);
+  return seoSoloCliente(db, c, forzar);
 }
 
 /**
@@ -258,11 +262,15 @@ export async function seoSolo(db: Db): Promise<{ webs: number; cambios: number; 
     group by c.id order by max(s.updated_at) desc limit 60`));
   const total = { webs: 0, cambios: 0, fallas: 0 };
   const lineas: string[] = [];
+  const hechas = new Set<string>(); // dos clientes con la misma web (GRUPO ROIBAS y Alun Nehuen): una sola pasada
   for (const f of candidatos) {
     if (total.webs >= SEO_SOLO.websPorDia) break;
     if (!((f.hallazgos as string[]) ?? []).some((h) => arregloDe(h))) continue;
     const c = await datosDe(db, s(f.id));
     if (!c) continue;
+    const host = new URL(c.web).hostname.replace(/^www\./, "");
+    if (hechas.has(host)) continue;
+    hechas.add(host);
     const r = await seoSoloCliente(db, c).catch((e) => ({ lineas: [], cambios: 0, fallas: 1, error: e instanceof Error ? e.message : String(e) }));
     await db.insert(agentActions).values({ clientId: c.id, agentId: null, kind: "seo_solo", entityType: "web", entityId: c.web, detail: { cambios: r.cambios, fallas: r.fallas, error: r.error ?? null } }).catch(() => {});
     if (r.error && !r.cambios && !r.fallas) continue; // sin acceso (otro hosting): no cuenta para el tope del día

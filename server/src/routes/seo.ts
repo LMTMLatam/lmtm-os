@@ -68,7 +68,8 @@ export function seoRoutes(db: Db): Router {
     res.json(await guardarAnalisis(db, clientId, await analizarSeo(c.web), w?.searchConsole?.oportunidades ?? []));
   });
 
-  // POST /api/seo/solo { clientId } — analiza la home y arregla ahora lo que tiene arreglo automático. Solo el tablero.
+  // POST /api/seo/solo { clientId, forzar? } — analiza la home y arregla ahora lo que tiene arreglo automático (forzar:
+  // rehace título y descripción aunque no estén marcados). Solo el tablero.
   router.post("/seo/solo", async (req, res) => {
     assertBoard(req);
     const clientId = uuid(req.body?.clientId);
@@ -81,7 +82,7 @@ export function seoRoutes(db: Db): Router {
     const { seoSoloAhora } = await import("../services/seo-solo.js");
     const w = await rendimientoWeb(db, clientId).catch(() => null);
     await guardarAnalisis(db, clientId, await analizarSeo(c.web), w?.searchConsole?.oportunidades ?? []);
-    res.json(await seoSoloAhora(db, clientId));
+    res.json(await seoSoloAhora(db, clientId, req.body?.forzar === true));
   });
 
   // POST /api/seo/geo/medir { clientId } — GEO ahora para un cliente. Solo el tablero.
