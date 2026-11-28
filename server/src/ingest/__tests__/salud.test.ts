@@ -8,6 +8,9 @@ describe("errorCorto", () => {
       .toBe("400: Service temporarily unavailable");
     expect(errorCorto('Google Ads /customers/1/googleAds:searchStream → 403: [{ "error": { "code": 403, "message": "The caller does not have permission" } }]'))
       .toBe("403: The caller does not have permission");
+    // 28/11: el código de Google dice el motivo real (cuenta cancelada), que el «sin permiso» de arriba esconde.
+    expect(errorCorto('→ 403: [{ "error": { "code": 403, "message": "The caller does not have permission", "details": [{ "errors": [{ "errorCode": { "authorizationError": "CUSTOMER_NOT_ENABLED" }, "message": "The customer account can\'t be accessed" }] }] } }]'))
+      .toBe("403: CUSTOMER_NOT_ENABLED: The caller does not have permission");
     expect(errorCorto("DB: algo raro")).toBe("DB: algo raro");
     expect(errorCorto(null)).toBeNull();
   });

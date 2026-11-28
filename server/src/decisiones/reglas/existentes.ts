@@ -374,8 +374,11 @@ const fechaCorta = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.sli
  * tarea para el equipo, no en Hoy. Lo que no se reconoce devuelve null y la
  * frase se queda en "falla cada noche", sin inventar una causa.
  */
+const CUENTA_CANCELADA = "la cuenta está cancelada o sin activar en Google Ads";
+
 export function errorEnCastellano(error: string | null): string | null {
   if (!error) return null;
+  if (/CUSTOMER_NOT_ENABLED/.test(error)) return CUENTA_CANCELADA;
   if (/\b403\b|permission|permiso|forbidden/i.test(error)) return "la cuenta no nos da permiso";
   if (/\b401\b|token|expired|venci|oauth|session|unauthori[sz]ed/i.test(error)) return "venció el acceso y hay que volver a conectar la cuenta";
   if (/reduce the amount of data/i.test(error)) return "la plataforma pide traer menos datos por vez";
@@ -439,11 +442,17 @@ export function propuestasDeCobertura(salud: SaludFuente[], ahora = new Date()):
       // se leen) y lo que se perdió es el permiso sobre ESTA cuenta. Pasó con 4
       // cuentas de Google desde el 23/09 y Hoy decía "Reconectar" (13/10).
       const sinPermiso = causa === "la cuenta no nos da permiso";
+      // 28/11: HANSHI, Prone, Serrat y SkyGarden daban 403 «sin permiso» y figuraban CANCELED en el MCC: pedir acceso no sirve.
+      const cancelada = causa === CUENTA_CANCELADA;
       const cuenta = numeroDeCuenta(s.fuente, s.cuentaFallando ?? null);
-      const que = sinPermiso
+      const que = cancelada
+        ? `Reactivar o desvincular la cuenta de ${fuente}${cuenta ? ` ${cuenta}` : ""}: está cancelada`
+        : sinPermiso
         ? `Pedir de nuevo el acceso a la cuenta de ${fuente}${cuenta ? ` ${cuenta}` : ""}: no nos da permiso${desde ? ` desde el ${desde}` : ""}`
         : `Reconectar ${fuente}: no se pueden traer los datos${desde ? ` desde el ${desde}` : ""}`;
-      const comoSeArregla = !sinPermiso
+      const comoSeArregla = cancelada
+        ? "\n\nNi reconectar ni pedir acceso lo arregla: la cuenta figura cancelada en Google Ads. Si el cliente va a pautar en Google: entrar a la cuenta desde el MCC de LMTM → Administrador → Configuración de la cuenta → Estado de la cuenta → Reactivar, y revisar la facturación. Si no va a pautar: desvincularla del cliente en el panel para que el sync deje de fallar."
+        : !sinPermiso
         ? ""
         : s.fuente === "google_ads"
           ? "\n\nReconectar no lo arregla: el acceso a Google anda y los demás clientes se leen bien. Esta cuenta dejó de estar vinculada al MCC (administrador) de LMTM. Que alguien con acceso de administrador a la cuenta acepte la vinculación (Google Ads → Administrador → Acceso y seguridad → Administradores) o que desde el MCC se mande de nuevo la solicitud de vinculación."

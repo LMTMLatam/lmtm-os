@@ -83,7 +83,9 @@ export function errorCorto(e: string | null): string | null {
   // si hay, el código HTTP del principio ("→ 403"), que es lo que se busca.
   const msg = plano.match(/"message"\s*:\s*"([^"]+)"/)?.[1];
   const http = plano.match(/→\s*(\d{3})/)?.[1];
-  if (msg) return (http ? `${http}: ${msg}` : msg).slice(0, 160);
+  // Google pone el motivo real en un código aparte: «403 sin permiso» con CUSTOMER_NOT_ENABLED es una cuenta cancelada, no un permiso (28/11).
+  const codigo = plano.match(/"(?:authorizationError|authenticationError)"\s*:\s*"([A-Z_]+)"/)?.[1];
+  if (msg) return [http, codigo, msg].filter(Boolean).join(": ").slice(0, 160);
   return plano.slice(0, 160);
 }
 

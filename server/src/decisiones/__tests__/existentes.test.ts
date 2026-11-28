@@ -227,6 +227,10 @@ describe("cobertura", () => {
     // El equipo sí lo necesita tal cual, para buscarlo: va en la tarea.
     expect(p.accion && p.accion.tipo === "tarea" && p.accion.descripcion).toContain(crudo);
 
+    // 28/11: cuenta cancelada en Google → ni reconectar ni pedir acceso; reactivar o desvincular.
+    const [c] = propuestasDeCobertura([s({ estado: "fallando", fallasSeguidas: 30, fallandoDesde: "2026-09-14T03:00:00Z", ultimoError: "403: CUSTOMER_NOT_ENABLED: The caller does not have permission" })]);
+    expect(c.que).toContain("Reactivar o desvincular");
+    expect(c.accion && c.accion.tipo === "tarea" && c.accion.descripcion).toContain("Estado de la cuenta → Reactivar");
     expect(errorEnCastellano("400: Service temporarily unavailable")).toBe("la plataforma no responde");
     expect(errorEnCastellano("Please reduce the amount of data you're asking for")).toBe("la plataforma pide traer menos datos por vez");
     expect(errorEnCastellano("Error validating access token: Session has expired")).toBe("venció el acceso y hay que volver a conectar la cuenta");

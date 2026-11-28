@@ -198,7 +198,9 @@ async function syncAdsets(db: Db, opts: SyncOptions): Promise<number> {
 async function syncCreatives(db: Db, opts: SyncOptions): Promise<number> {
   const [connection, mapping] = await loadConnectionAndMapping(db, opts.connectionId, opts.mappingId);
   const provider = getAdsProvider(resolvePlatform(connection));
-  const ads = await provider.syncAds(connection, mapping, opts.since, opts.until);
+  // Un id repetido en la tanda (en Google, el mismo anuncio en dos grupos) tumba el insert entero: RENO no
+  // tuvo nunca un creativo (falla diaria desde el 21/11). Queda uno por id.
+  const ads = [...new Map((await provider.syncAds(connection, mapping, opts.since, opts.until)).map((a) => [a.id, a])).values()];
   if (ads.length === 0) return 0;
   await replaceRows(
     db,

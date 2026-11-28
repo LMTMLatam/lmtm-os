@@ -1802,7 +1802,8 @@ export function adsRoutes(db: Db): Router {
         const msg = e instanceof Error ? e.message : String(e);
         const cause = e instanceof Error ? (e as any).cause : null;
         const causeMsg = cause ? (cause instanceof Error ? cause.message : String(cause)) : null;
-        const full = causeMsg ? `${msg} | cause: ${causeMsg}` : msg;
+        // La causa adelante: el mensaje de drizzle trae el SQL entero y el recorte se comía la causa.
+        const full = causeMsg ? `cause: ${causeMsg} | ${msg}` : msg;
         return { job: name, status: "failed" as const, error: full.slice(0, 1500), startedAt, completedAt: new Date() };
       }
     };

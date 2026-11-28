@@ -23,6 +23,16 @@ export interface AutoSyncResult {
   errors: Array<{ mappingId: string; error: string }>;
 }
 
+/**
+ * La causa primero: drizzle envuelve el error de Postgres en «Failed query: <SQL de 13.000 caracteres>», y con el
+ * recorte a 300 la causa no llegaba nunca al registro (RENO, creativos, 21/11 → 28/11).
+ */
+export function mensajeDe(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const causa = (e as { cause?: unknown } | null)?.cause;
+  return causa instanceof Error ? `${causa.message} | ${msg}` : msg;
+}
+
 /** Cuenta (o «pagina:<id>») de un cliente en el registro del sync: lo que ya se trajo hoy no se vuelve a pedir. */
 export const claveSync = (clientId: string | null, cuenta: string | null) => `${clientId}|${cuenta}`;
 
@@ -53,7 +63,7 @@ export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number; saltear
     // lee. Ahora quedan en la metadata del log; la salud de fuentes las lee.
     const partesFallidas: Record<string, string> = {};
     const anotar = (parte: string, e: unknown) => {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = mensajeDe(e);
       partesFallidas[parte] = msg.slice(0, 300);
       console.warn(`[ads-autosync] ${parte} ${m.id} failed: ${msg}`);
     };
@@ -98,7 +108,7 @@ export async function runAllAdsSync(db: Db, opts?: { sinceDays?: number; saltear
       ok++;
     } catch (e) {
       failed++;
-      mErr = e instanceof Error ? e.message : String(e);
+      mErr = mensajeDe(e);
       errors.push({ mappingId: m.id, error: mErr.slice(0, 300) });
       console.warn(`[ads-autosync] mapping ${m.id} failed: ${mErr}`);
     }

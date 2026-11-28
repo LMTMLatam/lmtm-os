@@ -26,7 +26,7 @@ vi.mock("../services/ads/aggregator.js", () => {
   };
 });
 
-const { runAllAdsSync, claveSync } = await import("../services/ads-autosync.js");
+const { runAllAdsSync, claveSync, mensajeDe } = await import("../services/ads-autosync.js");
 const { adsConnections, clients } = await import("@paperclipai/db");
 
 /** select().from(tabla)[.where()[.limit()]] → las filas de esa tabla. */
@@ -64,6 +64,12 @@ describe("sync diario de pauta", () => {
     const log = anotados.find((v) => (v.metadata as { adAccountId?: string })?.adAccountId === "pagina:777");
     expect(log).toMatchObject({ clientId: "w", status: "completed", metadata: { partesFallidas: { organico: "(#10) sin permiso" } } });
     expect(anotados.find((v) => (v.metadata as { adAccountId?: string })?.adAccountId === "pagina:999")?.metadata).not.toHaveProperty("partesFallidas");
+  });
+
+  it("28/11: el registro lleva la causa de Postgres adelante, no el SQL de drizzle", () => {
+    const e = new Error(`Failed query: insert into "ads_creatives" ${"($1),".repeat(2000)}`, { cause: new Error("duplicate key value violates unique constraint") });
+    expect(mensajeDe(e).slice(0, 300)).toContain("duplicate key");
+    expect(mensajeDe("texto")).toBe("texto");
   });
 
   it("28/11: al retomar un ciclo cortado por un deploy, no repite lo ya hecho y sigue con el resto", async () => {
