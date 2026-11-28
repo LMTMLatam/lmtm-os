@@ -149,9 +149,10 @@ async function tituloYDescripcion(c: Cliente, ses: SesionWp, html: string): Prom
   return { ok: true, detalle: `Home: título «${t.titulo}» y descripción «${t.descripcion}».`, respaldo: { postId: id, antes } };
 }
 
-async function textosAlternativos(c: Cliente, ses: SesionWp, html: string): Promise<{ ok: boolean; detalle: string; respaldo?: unknown }> {
+async function textosAlternativos(c: Cliente, ses: SesionWp, html: string): Promise<{ ok: boolean; nada?: boolean; detalle: string; respaldo?: unknown }> {
   const srcs = imagenesSinAlt(html, ses.sitio).slice(0, SEO_SOLO.imagenesPorWeb);
-  if (!srcs.length) return { ok: false, detalle: "No encontré imágenes de la biblioteca sin texto alternativo (pueden ser fondos o del tema)." };
+  // No es una falla: las que faltan son fondos o imágenes del tema, que no tienen alt en la biblioteca.
+  if (!srcs.length) return { ok: false, nada: true, detalle: "las imágenes sin alt son fondos o del tema (no de la biblioteca): quedan como tarea." };
   const hechos: Array<{ id: number; antes: string; alt: string }> = [];
   const vistos = new Set<number>();
   for (const src of srcs) {
@@ -206,7 +207,11 @@ export async function seoSoloCliente(db: Db, c: Cliente): Promise<{ lineas: stri
     if (p.plugin === PLUGIN.slug) await anotar("web_seo_titulo", "titulo_y_descripcion", await tituloYDescripcion(c, sesion, html).catch((e) => ({ ok: false, detalle: `Título y descripción: ${e instanceof Error ? e.message : e}` })));
     else if (p.plugin) out.lineas.push(`· ${c.nombre}: título y descripción quedan como tarea (la web usa ${PLUGINS_SEO[p.plugin]}).`);
   }
-  if (arreglos.has("alt") && html) await anotar("web_seo_alt", "texto_alternativo", await textosAlternativos(c, sesion, html).catch((e) => ({ ok: false, detalle: `Textos alternativos: ${e instanceof Error ? e.message : e}` })));
+  if (arreglos.has("alt") && html) {
+    const ra = await textosAlternativos(c, sesion, html).catch((e) => ({ ok: false, nada: false, detalle: `Textos alternativos: ${e instanceof Error ? e.message : e}` }));
+    if (ra.nada) out.lineas.push(`· ${c.nombre}: ${ra.detalle}`);
+    else await anotar("web_seo_alt", "texto_alternativo", ra);
+  }
 
   if (out.cambios) {
     await ejecutarCambioWeb(db, { clientId: c.id, dominio, justificacion: "SEO automático: para que la home muestre los cambios.", resumen: `${dominio}: purgar la cache`, accion: { accion: "purgar_cache" } }, null).catch(() => undefined);
