@@ -293,6 +293,19 @@ async function linkDeAcceso(w: WebHostinger, i: InstalacionWp): Promise<string> 
   return j.login;
 }
 
+/** Sesión de administrador en el WordPress del cliente, para el SEO que se arregla solo (seo-solo.ts, 28/11). */
+export async function sesionWordpress(db: Db, clientId: string): Promise<{ dominio: string; sesion: import("./wordpress.js").SesionWp } | { error: string }> {
+  try {
+    const r = await webDelCliente(db, clientId);
+    if ("error" in r) return r;
+    if (!r.wp) return { error: `${r.web.domain} no figura como WordPress en Hostinger.` };
+    const { abrirSesion } = await import("./wordpress.js");
+    return { dominio: r.web.domain, sesion: await abrirSesion(await linkDeAcceso(r.web, r.wp)) };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** Lectura por sesión de WordPress: dónde aparece un texto, o los administradores. */
 export async function contenidoWeb(db: Db, clientId: string, p: { dominio?: string; buscar?: string; administradores?: boolean }): Promise<{ ok: boolean; contenido: unknown }> {
   const r = await webDelCliente(db, clientId, p.dominio);

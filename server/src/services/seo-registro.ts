@@ -99,6 +99,7 @@ export function entradaDeAccion(kind: string, detail: Record<string, unknown>): 
   else if (kind === "add_negative_keywords") titulo = `Negativas${nombre ? ` en «${nombre}»` : ""}: ${lista(keywords)}`;
   else if (kind === "pause_keywords") titulo = `Pausar palabras clave: ${lista(keywords)}`;
   else if (kind === "set_budget") titulo = `Presupuesto${nombre ? ` de «${nombre}»` : ""}: $${Math.round(Number(detail.anterior) || 0)} → $${Math.round(Number(detail.nuevo) || 0)} por día`;
+  else if (kind.startsWith("web_seo_") && porque) titulo = porque.replace(/^SEO automático: /, "SEO solo: ");
   else {
     const accion = (detail.accion ?? {}) as Record<string, unknown>;
     const plugins = strs(accion.plugins);

@@ -68,6 +68,22 @@ export function seoRoutes(db: Db): Router {
     res.json(await guardarAnalisis(db, clientId, await analizarSeo(c.web), w?.searchConsole?.oportunidades ?? []));
   });
 
+  // POST /api/seo/solo { clientId } — analiza la home y arregla ahora lo que tiene arreglo automático. Solo el tablero.
+  router.post("/seo/solo", async (req, res) => {
+    assertBoard(req);
+    const clientId = uuid(req.body?.clientId);
+    if (!clientId) return res.status(400).json({ error: "Falta clientId." });
+    const [c] = await db.select({ web: clients.websiteUrl }).from(clients).where(eq(clients.id, clientId));
+    if (!c?.web) return res.status(422).json({ error: "El cliente no tiene web cargada." });
+    const { analizarSeo } = await import("../services/seo.js");
+    const { rendimientoWeb } = await import("../services/google-web.js");
+    const { guardarAnalisis } = await import("../services/seo-registro.js");
+    const { seoSoloAhora } = await import("../services/seo-solo.js");
+    const w = await rendimientoWeb(db, clientId).catch(() => null);
+    await guardarAnalisis(db, clientId, await analizarSeo(c.web), w?.searchConsole?.oportunidades ?? []);
+    res.json(await seoSoloAhora(db, clientId));
+  });
+
   // POST /api/seo/geo/medir { clientId } — GEO ahora para un cliente. Solo el tablero.
   router.post("/seo/geo/medir", async (req, res) => {
     assertBoard(req);

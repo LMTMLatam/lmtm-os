@@ -659,6 +659,10 @@ export function initWebGoogle(db: Db): void {
     const an = await analisisSemanal(db).catch((e) => { console.warn("[seo-registro] análisis semanal falló:", e instanceof Error ? e.message : e); return 0; });
     const m = await medirSeo(db).catch((e) => { console.warn("[seo-registro] medición falló:", e instanceof Error ? e.message : e); return null; });
     console.log(`[seo-registro] ${an} webs analizadas; ${m?.medidas ?? 0} entradas medidas, ${m?.alPodio ?? 0} búsquedas llegaron al podio`);
+    // 28/11: lo que el análisis encontró y tiene arreglo (plugin, título, descripción, alt) se arregla solo.
+    const { seoSolo } = await import("./seo-solo.js");
+    const ss = await seoSolo(db).catch((e) => { console.warn("[seo-solo] falló:", e instanceof Error ? e.message : e); return null; });
+    if (ss) console.log(`[seo-solo] ${ss.webs} webs, ${ss.cambios} cambios, ${ss.fallas} fallas`);
     // 27/11 (F4): GEO, si las respuestas de IA nombran a cada cliente; 10 clientes por día, cada uno cada 7 días.
     const { geoSemanal } = await import("./geo.js");
     const g = await geoSemanal(db).catch((e) => { console.warn("[geo] falló:", e instanceof Error ? e.message : e); return null; });
