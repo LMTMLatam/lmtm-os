@@ -187,14 +187,20 @@ if command -v pg_dump >/dev/null 2>&1 && [ -n "${DATABASE_URL:-}" ] && [ -d /dat
   (
     sleep 300  # let the boot settle before the first dump
     while true; do
-      TS=$(date -u +%Y%m%d-%H%M)
-      if pg_dump "$DATABASE_URL" -Fc -Z 6 -f "/data/backups/db-$TS.dump" 2>>/tmp/pg-backup.log; then
-        echo "[pg-backup] OK db-$TS.dump ($(du -h "/data/backups/db-$TS.dump" | cut -f1))"
-        ls -1t /data/backups/db-*.dump 2>/dev/null | tail -n +8 | xargs -r rm -f
-      else
-        echo "[pg-backup] FAILED at $TS (see /tmp/pg-backup.log)"
+      # Uno por día, no uno por arranque (30/11): cada deploy hacía un dump a los 5 minutos y, con 4 o 5 deploys
+      # en un día, las 7 copias cubrían 2 días en vez de 7. Se mira cada hora si el último ya tiene 23 h.
+      if [ -z "$(find /data/backups -name 'db-*.dump' -mmin -1380 2>/dev/null | head -1)" ]; then
+        TS=$(date -u +%Y%m%d-%H%M)
+        if pg_dump "$DATABASE_URL" -Fc -Z 6 -f "/data/backups/db-$TS.dump" 2>>/tmp/pg-backup.log; then
+          echo "[pg-backup] OK db-$TS.dump ($(du -h "/data/backups/db-$TS.dump" | cut -f1))"
+          ls -1t /data/backups/db-*.dump 2>/dev/null | tail -n +8 | xargs -r rm -f
+        else
+          # Un dump cortado no cuenta como respaldo del día ni ocupa lugar.
+          rm -f "/data/backups/db-$TS.dump"
+          echo "[pg-backup] FAILED at $TS (see /tmp/pg-backup.log)"
+        fi
       fi
-      sleep 86400
+      sleep 3600
     done
   ) &
   echo "[wrapper] pg-backup daily loop started (retención 7, /data/backups)"
