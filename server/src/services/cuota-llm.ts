@@ -97,13 +97,36 @@ export function leerEstado(j: unknown): EstadoCuota | null {
 /** Por proveedor: todos los agentes de MiniMax usan el mismo plan (misma clave, verificado el 18/11). */
 const estados = new Map<string, { at: number; e: EstadoCuota | null }>();
 
+/**
+ * La clave del plan resuelta del secreto, por proveedor y en memoria del proceso. 30/11: todos los agentes de MiniMax
+ * pasaron a `secret_ref` y sin esto nadie sondeaba la cuota (el motor caía al tope por día, sin freno de ritmo).
+ * shortcut: si se rota el secreto, el sondeo da 401 hasta el próximo deploy; entonces mirar el día con corridasDeHoy.
+ */
+const clavesDelPlan = new Map<string, string>();
+
+/** Resuelve UNA vez por proceso la clave del plan desde el secreto del agente (un solo acceso anotado al secreto). */
+export async function asegurarClaveDelPlan(db: Db, companyId: string, adapterConfig: unknown): Promise<void> {
+  const proveedor = proveedorDe(adapterConfig);
+  if (!/minimax\.io/.test(proveedor) || claveDe(adapterConfig) || clavesDelPlan.has(proveedor)) return;
+  const { secretService } = await import("./secrets.js");
+  const r = await secretService(db).resolveAdapterConfigForRuntime(companyId, (adapterConfig ?? {}) as Record<string, unknown>)
+    .catch((e) => { console.warn("[cuota] no se pudo resolver la clave del plan:", e instanceof Error ? e.message : e); return null; });
+  const clave = r ? claveDe(r.config) : null;
+  if (clave) clavesDelPlan.set(proveedor, clave);
+}
+
+/** Para los tests. */
+export function olvidarClavesDelPlan(): void {
+  clavesDelPlan.clear();
+}
+
 /** Cuota del plan de MiniMax (5 min de caché). null si no es MiniMax o no contesta. */
 export async function estadoCuota(adapterConfig: unknown, fresco = false, ahora = Date.now()): Promise<EstadoCuota | null> {
   const proveedor = proveedorDe(adapterConfig);
   if (!/minimax\.io/.test(proveedor)) return null;
   const c = estados.get(proveedor);
-  const clave = claveDe(adapterConfig);
-  // Con la clave en secret_ref no se sondea: vale lo último que sondeó otro agente del mismo plan.
+  const clave = claveDe(adapterConfig) ?? clavesDelPlan.get(proveedor) ?? null;
+  // Sin clave en texto ni resuelta del secreto (asegurarClaveDelPlan): vale lo último que sondeó otro agente del plan.
   if (!clave) return c?.e ?? null;
   if (c && !fresco && ahora - c.at < 5 * 60_000) return c.e;
   let e: EstadoCuota | null = null;

@@ -38,6 +38,9 @@ Google de la agencia. Mientras tanto se trabaja con el análisis de la home.
 
 ## El circuito que más rinde
 
+Antes de elegir qué atacar, `lmtmAprendizaje` (clientId, área `seo`): qué cambios de SEO
+mejoraron en ese rubro, cómo te vienen saliendo a vos y qué cambió la competencia del cliente.
+
 1. **Búsquedas para subir.** `lmtmRendimientoWeb` → `oportunidades` (posición 4-20
    con impresiones). Para cada una: ¿qué página aparece?, ¿responde lo que la gente
    busca? Brief con `seo-content-brief` y tarea en ClickUp. Las mismas preguntas

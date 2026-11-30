@@ -255,9 +255,10 @@ export async function correrTarea(db: Db, p: Pendiente, opts: { manual?: boolean
   if (!agent) return { runId: null, estado: "omitida", motivo: "agente inexistente" };
   if (agent.status === "paused" || agent.status === "terminated") return { runId: null, estado: "omitida", motivo: `agente ${agent.status}` };
 
-  const { corteParaDespertar, registrarCuotaAgotada, estadoCuota, proveedorDe, puntosAdelantado } = await import("../services/cuota-llm.js");
+  const { asegurarClaveDelPlan, corteParaDespertar, registrarCuotaAgotada, estadoCuota, proveedorDe, puntosAdelantado } = await import("../services/cuota-llm.js");
   // El tope de turnos y la cuota ajustada son del plan de MiniMax (el Productor va a OpenAI).
   const conTope = /minimax\.io/.test(proveedorDe(agent.adapterConfig));
+  if (conTope) await asegurarClaveDelPlan(db, agent.companyId, agent.adapterConfig);
   if (conTope && !opts.manual && (p.valor ?? 0) >= 3) {
     const e = await estadoCuota(agent.adapterConfig);
     if (e && puntosAdelantado(e) >= CUOTA_AJUSTADA) return { runId: null, estado: "omitida", motivo: "cuota ajustada: solo corre lo de valor" };
@@ -541,14 +542,15 @@ export async function estadoMotor(db: Db) {
  * automático). null si ningún agente del motor usa MiniMax o MiniMax no contesta.
  */
 export async function cuotaMotor(db: Db) {
-  const { estadoCuota, proveedorDe, puntosAdelantado } = await import("../services/cuota-llm.js");
+  const { asegurarClaveDelPlan, estadoCuota, proveedorDe, puntosAdelantado } = await import("../services/cuota-llm.js");
   const { agentes } = await configMotor(db);
   if (!agentes.length) return null;
-  const filas = await db.select({ adapterConfig: agents.adapterConfig }).from(agents).where(inArray(agents.id, agentes));
+  const filas = await db.select({ companyId: agents.companyId, adapterConfig: agents.adapterConfig }).from(agents).where(inArray(agents.id, agentes));
   for (const a of filas) {
     if (!/minimax\.io/.test(proveedorDe(a.adapterConfig))) continue;
+    await asegurarClaveDelPlan(db, a.companyId, a.adapterConfig);
     const e = await estadoCuota(a.adapterConfig);
-    if (!e) continue; // clave en secret_ref: prueba con el siguiente agente del mismo plan
+    if (!e) continue; // MiniMax no contestó: prueba con el siguiente agente del mismo plan
     const r2 = (x: number) => Math.round(x * 100) / 100;
     return {
       semanaRestante: r2(e.semana.restante), ventanaRestante: r2(e.ventana.restante), adelantado: r2(puntosAdelantado(e)),

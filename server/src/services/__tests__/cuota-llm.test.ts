@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+const resolver = vi.fn(async (_companyId: string, cfg: Record<string, unknown>) => ({
+  config: { ...cfg, env: { ...(cfg.env as Record<string, unknown>), ANTHROPIC_API_KEY: "clave-del-secreto" } }, secretKeys: new Set<string>(), manifest: [],
+}));
+vi.mock("../secrets.js", () => ({ secretService: () => ({ resolveAdapterConfigForRuntime: resolver }) }));
+
 import {
-  anotarArranque, arrancadasUltimaHora, corteParaDespertar, cuotaPausadaHasta, estadoCuota, leerEstado, motivoDeCorte, olvidarArranques, olvidarPausas, pausarPorCuota,
+  anotarArranque, arrancadasUltimaHora, asegurarClaveDelPlan, olvidarClavesDelPlan, corteParaDespertar, cuotaPausadaHasta, estadoCuota, leerEstado, motivoDeCorte, olvidarArranques, olvidarPausas, pausarPorCuota,
   proveedorDe, resetDe, SONDEO_MS, vaAdelantado,
   type EstadoCuota,
 } from "../cuota-llm.js";
@@ -96,7 +101,7 @@ describe("cuota del proveedor de los agentes (22/10)", () => {
 });
 
 describe("env del agente en el modo estricto de secretos (18/11)", () => {
-  afterEach(() => { olvidarPausas(); vi.unstubAllGlobals(); });
+  afterEach(() => { olvidarPausas(); olvidarClavesDelPlan(); resolver.mockClear(); vi.unstubAllGlobals(); });
 
   it("lee la URL guardada como {type: plain} (si no, Carlos dejaba de contar como MiniMax)", () => {
     expect(proveedorDe({ env: { ANTHROPIC_BASE_URL: { type: "plain", value: `${MINIMAX}/` } } })).toBe(MINIMAX);
@@ -111,5 +116,20 @@ describe("env del agente en el modo estricto de secretos (18/11)", () => {
     const sondeado = await estadoCuota(conClave, true);
     expect(await estadoCuota(conRef)).toEqual(sondeado);
     expect(llamadas.length).toBe(1);
+  });
+
+  it("con todos en secret_ref resuelve la clave del secreto UNA vez y sondea con ella (30/11)", async () => {
+    const respuesta = { model_remains: [{ model_name: "MiniMax-M3.1-Flash", weekly_start_time: INICIO, weekly_end_time: FIN, current_weekly_remaining_percent: 70, end_time: INICIO + 5 * 3600_000, current_interval_remaining_percent: 90 }] };
+    const auth: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => { auth.push(String((init?.headers as Record<string, string>)?.authorization)); return new Response(JSON.stringify(respuesta), { status: 200 }); });
+    const conRef = { env: { ANTHROPIC_BASE_URL: MINIMAX, ANTHROPIC_API_KEY: { type: "secret_ref", secretId: "x", version: "latest" } } };
+    expect(await estadoCuota(conRef, true)).toBeNull();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = {} as any;
+    await asegurarClaveDelPlan(db, "empresa", conRef);
+    await asegurarClaveDelPlan(db, "empresa", conRef);
+    expect(resolver).toHaveBeenCalledTimes(1);
+    expect((await estadoCuota(conRef, true))?.semana.restante).toBeCloseTo(0.7);
+    expect(auth).toEqual(["Bearer clave-del-secreto"]);
   });
 });

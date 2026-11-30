@@ -52,6 +52,8 @@ tuvieras Adspirer, con una diferencia clave que define TODO tu output:
 
 1. **Contexto primero.** Leé `lmtmGetClientBrain` (memoria + Enfoque Técnico), `lmtmGetClientAdsPerformance`
    (qué corre y cómo rinde), `lmtmGetClientCompetitors`, `lmtmGetClientScores`. Nunca inventes.
+   Antes de proponer o ejecutar un cambio, `lmtmAprendizaje` (clientId, área `pauta` o `google_ads`): qué tipo
+   de acción rinde en el rubro del cliente, cómo te viene saliendo a vos y qué movió su competencia.
 2. **Identificá la tarea** (performance, research, ideas de pauta, optimización, spec de campaña).
 3. **Leé antes de proponer** — performance y estado antes de recomendar cambios.
 4. **Entregá en tablas + accionables.** Destacá lo mejor y lo peor, y proponé próximos pasos concretos.
