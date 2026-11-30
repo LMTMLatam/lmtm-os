@@ -28,6 +28,7 @@ import type { Db } from "@paperclipai/db";
 import { clients, googleWebConexiones, seoPosiciones, webDiario, webPropiedades, webRanking } from "@paperclipai/db";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { diaLocal } from "../avisos/politica.js";
+import { dominiosDelCliente } from "./hostinger.js";
 
 export const SCOPES_WEB = [
   "openid",
@@ -279,18 +280,88 @@ export function diasGsc(filas: FilaGsc[], desde: string): Array<{ fecha: string;
   return out;
 }
 
-async function reemplazarRanking(db: Db, clientId: string, tipo: string, filas: Array<Omit<typeof webRanking.$inferInsert, "clientId" | "tipo">>) {
+// ── Varias webs por cliente (30/11): el diario y el ranking son la suma de sus webs ──
+
+type DiaGsc = ReturnType<typeof diasGsc>[number];
+
+/** Los días de Search Console de varias webs: clics e impresiones se suman; la posición se pondera por impresiones. Puro. */
+export function unirDiasGsc(listas: DiaGsc[][]): DiaGsc[] {
+  if (listas.length === 1) return listas[0];
+  const por = new Map<string, { clics: number; impresiones: number; pesada: number; pesos: number }>();
+  for (const l of listas) for (const d of l) {
+    const x = por.get(d.fecha) ?? { clics: 0, impresiones: 0, pesada: 0, pesos: 0 };
+    x.clics += d.clics;
+    x.impresiones += d.impresiones;
+    if (d.posicion != null) { x.pesada += d.posicion * d.impresiones; x.pesos += d.impresiones; }
+    por.set(d.fecha, x);
+  }
+  return [...por.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([fecha, x]) => ({
+    fecha, clics: x.clics, impresiones: x.impresiones, posicion: x.pesos > 0 ? Math.round((x.pesada / x.pesos) * 10) / 10 : null,
+  }));
+}
+
+const CAMPOS_GA = ["gaSesiones", "gaUsuarios", "gaNuevos", "gaComprometidas", "gaEventosClave"] as const;
+type DiaGa = { fecha: string } & Record<(typeof CAMPOS_GA)[number], number | null>;
+
+/** Los días de Analytics de varias propiedades: se suman; null solo si ninguna informó ese dato. Puro. */
+export function unirDiasGa(listas: DiaGa[][]): DiaGa[] {
+  if (listas.length === 1) return listas[0];
+  const por = new Map<string, DiaGa>();
+  for (const l of listas) for (const d of l) {
+    const x = por.get(d.fecha) ?? { fecha: d.fecha, gaSesiones: null, gaUsuarios: null, gaNuevos: null, gaComprometidas: null, gaEventosClave: null };
+    for (const k of CAMPOS_GA) if (d[k] != null) x[k] = (x[k] ?? 0) + d[k]!;
+    por.set(d.fecha, x);
+  }
+  return [...por.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
+type FilaRanking = Omit<typeof webRanking.$inferInsert, "clientId" | "tipo">;
+const sumaN = (a: number | null | undefined, b: number | null | undefined) => (a == null && b == null ? null : (a ?? 0) + (b ?? 0));
+
+/** Junta filas con la misma clave y detalle (el canal "Organic Search" de dos webs): suma, y la interacción se pondera por sesiones. Puro. */
+export function unirPorClave(filas: FilaRanking[]): FilaRanking[] {
+  const por = new Map<string, { f: FilaRanking; pesada: number; pesos: number; n: number }>();
+  for (const f of filas) {
+    const k = `${f.clave}\u0000${f.detalle ?? ""}`;
+    const x = por.get(k);
+    const s = Number(f.sesiones ?? 0);
+    const comp = f.compromiso != null ? Number(f.compromiso) : null;
+    if (!x) { por.set(k, { f: { ...f }, pesada: comp != null ? comp * s : 0, pesos: comp != null ? s : 0, n: 1 }); continue; }
+    x.n += 1;
+    x.f.sesiones = sumaN(x.f.sesiones, f.sesiones);
+    x.f.usuarios = sumaN(x.f.usuarios, f.usuarios);
+    x.f.eventosClave = sumaN(x.f.eventosClave, f.eventosClave);
+    x.f.clics = sumaN(x.f.clics, f.clics);
+    x.f.impresiones = sumaN(x.f.impresiones, f.impresiones);
+    if (comp != null) { x.pesada += comp * s; x.pesos += s; }
+  }
+  return [...por.values()].map(({ f, pesada, pesos, n: veces }) => (veces === 1 ? f : { ...f, compromiso: pesos > 0 ? Math.round((pesada / pesos) * 10_000) / 10_000 : null }));
+}
+
+async function reemplazarRanking(db: Db, clientId: string, tipo: string, filas: FilaRanking[]) {
   await db.transaction(async (tx) => {
     await tx.delete(webRanking).where(and(eq(webRanking.clientId, clientId), eq(webRanking.tipo, tipo)));
     if (filas.length) await tx.insert(webRanking).values(filas.map((f) => ({ ...f, clientId, tipo })));
   });
 }
 
-async function sincronizarGsc(db: Db, clientId: string, sitio: string, token: string, ahora: Date) {
+/** Search Console de todas las webs del cliente. Primero lee todo: si una web falla no se escribe nada (una suma parcial pisaría días buenos con menos). */
+async function sincronizarGsc(db: Db, clientId: string, fuentes: Array<{ sitio: string; token: string }>, ahora: Date) {
   const hasta = ultimoDiaCompleto("gsc", ahora);
   const desde90 = sumarDias(hasta, -89);
   const ayer = sumarDias(diaLocal(ahora), -1);
-  const diarios = diasGsc(await gsc(token, sitio, { startDate: desde90, endDate: ayer, dimensions: ["date"], rowLimit: 200 }), desde90);
+  const desde = sumarDias(hasta, -27);
+  const leidas: Array<{ sitio: string; token: string; diarios: DiaGsc[]; consultas: FilaGsc[]; paginas: FilaGsc[] }> = [];
+  for (const f of fuentes) {
+    leidas.push({
+      ...f,
+      diarios: diasGsc(await gsc(f.token, f.sitio, { startDate: desde90, endDate: ayer, dimensions: ["date"], rowLimit: 200 }), desde90),
+      consultas: (await gsc(f.token, f.sitio, { startDate: desde, endDate: hasta, dimensions: ["query", "page"], rowLimit: 2500 }))
+        .sort((a, b) => b.impressions - a.impressions).slice(0, 400),
+      paginas: (await gsc(f.token, f.sitio, { startDate: desde, endDate: hasta, dimensions: ["page"], rowLimit: 500 })).slice(0, 100),
+    });
+  }
+  const diarios = unirDiasGsc(leidas.map((l) => l.diarios));
   for (let i = 0; i < diarios.length; i += 100) {
     const lote = diarios.slice(i, i + 100);
     await db.insert(webDiario)
@@ -300,9 +371,8 @@ async function sincronizarGsc(db: Db, clientId: string, sitio: string, token: st
         set: { gscClics: sql`excluded.gsc_clics`, gscImpresiones: sql`excluded.gsc_impresiones`, gscPosicion: sql`excluded.gsc_posicion`, updatedAt: new Date() },
       });
   }
-  const desde = sumarDias(hasta, -27);
-  const consultas = (await gsc(token, sitio, { startDate: desde, endDate: hasta, dimensions: ["query", "page"], rowLimit: 2500 }))
-    .sort((a, b) => b.impressions - a.impressions).slice(0, 400);
+  // Cada web con sus 400 búsquedas: un tope global dejaría sin nada a la web chica. La página trae el dominio.
+  const consultas = leidas.flatMap((l) => l.consultas);
   await reemplazarRanking(db, clientId, "consulta", consultas.map((f) => ({
     clave: f.keys[0].slice(0, 300), detalle: f.keys[1]?.slice(0, 500) ?? null, desde, hasta,
     clics: f.clicks, impresiones: f.impressions, posicion: Math.round(f.position * 10) / 10,
@@ -313,36 +383,61 @@ async function sincronizarGsc(db: Db, clientId: string, sitio: string, token: st
     consulta: f.keys[0].slice(0, 300), pagina: f.keys[1]?.slice(0, 500) ?? null, posicion: Math.round(f.position * 10) / 10, clics: f.clicks, impresiones: f.impressions,
   }))).catch((e) => console.warn("[seo-registro] no se pudo guardar la foto de posiciones:", e instanceof Error ? e.message : e));
   // La primera vez, 12 semanas para atrás (Search Console guarda 16 meses): hay con qué comparar desde el día uno.
+  // shortcut: cuenta semanas del cliente, no de cada web; una web que se suma a un cliente con historia arranca sin las 12 semanas.
   const [{ semanas } = { semanas: 0 }] = await db.select({ semanas: sql<number>`count(distinct semana)::int` }).from(seoPosiciones).where(eq(seoPosiciones.clientId, clientId));
   if (semanas < 8) {
     for (let k = 1; k <= 12; k++) {
       const hastaK = sumarDias(hasta, -7 * k);
-      const filasK = (await gsc(token, sitio, { startDate: sumarDias(hastaK, -27), endDate: hastaK, dimensions: ["query", "page"], rowLimit: 2500 }).catch(() => []))
-        .sort((a, b) => b.impressions - a.impressions).slice(0, 400);
-      await guardarPosiciones(db, clientId, hastaK, filasK.map((f) => ({
-        consulta: f.keys[0].slice(0, 300), pagina: f.keys[1]?.slice(0, 500) ?? null, posicion: Math.round(f.position * 10) / 10, clics: f.clicks, impresiones: f.impressions,
-      }))).catch(() => {});
+      for (const f of fuentes) {
+        const filasK = (await gsc(f.token, f.sitio, { startDate: sumarDias(hastaK, -27), endDate: hastaK, dimensions: ["query", "page"], rowLimit: 2500 }).catch(() => []))
+          .sort((a, b) => b.impressions - a.impressions).slice(0, 400);
+        await guardarPosiciones(db, clientId, hastaK, filasK.map((x) => ({
+          consulta: x.keys[0].slice(0, 300), pagina: x.keys[1]?.slice(0, 500) ?? null, posicion: Math.round(x.position * 10) / 10, clics: x.clicks, impresiones: x.impressions,
+        }))).catch(() => {});
+      }
     }
   }
-  const paginas = (await gsc(token, sitio, { startDate: desde, endDate: hasta, dimensions: ["page"], rowLimit: 500 })).slice(0, 100);
+  const paginas = leidas.flatMap((l) => l.paginas);
   await reemplazarRanking(db, clientId, "pagina", paginas.map((f) => ({
     clave: f.keys[0].slice(0, 500), desde, hasta, clics: f.clicks, impresiones: f.impressions, posicion: Math.round(f.position * 10) / 10,
   })));
   return diarios.length;
 }
 
-async function sincronizarGa(db: Db, clientId: string, propiedad: string, token: string, ahora: Date) {
+/** Analytics de todas las propiedades del cliente. Como Search Console: lee todo antes de escribir. */
+async function sincronizarGa(db: Db, clientId: string, fuentes: Array<{ propiedad: string; token: string }>, ahora: Date) {
   const ayer = sumarDias(diaLocal(ahora), -1);
   const desde90 = sumarDias(ayer, -89);
   const metricasDia = ["sessions", "totalUsers", "newUsers", "engagedSessions", "keyEvents"].map((name) => ({ name }));
-  const dias = await ga(token, propiedad, {
-    dateRanges: [{ startDate: desde90, endDate: ayer }], dimensions: [{ name: "date" }], metrics: metricasDia, keepEmptyRows: true, limit: 200,
-  });
-  const filas = dias.map((f) => ({
-    clientId, fecha: isoDeGa(f.dimensionValues[0].value),
-    gaSesiones: n(f.metricValues[0].value), gaUsuarios: n(f.metricValues[1].value), gaNuevos: n(f.metricValues[2].value),
-    gaComprometidas: n(f.metricValues[3].value), gaEventosClave: n(f.metricValues[4].value),
-  }));
+  const hasta = ultimoDiaCompleto("ga", ahora);
+  const desde = sumarDias(hasta, -27);
+  const rango = [{ startDate: desde, endDate: hasta }];
+  const m = ["sessions", "totalUsers", "keyEvents", "engagementRate"].map((name) => ({ name }));
+  const orden = [{ metric: { metricName: "sessions" }, desc: true }];
+  const leidas: Array<{ dias: DiaGa[]; canales: FilaGa[]; landings: FilaGa[]; fuentes: FilaGa[]; eventos: FilaGa[] }> = [];
+  for (const { propiedad, token } of fuentes) {
+    const dias = await ga(token, propiedad, {
+      dateRanges: [{ startDate: desde90, endDate: ayer }], dimensions: [{ name: "date" }], metrics: metricasDia, keepEmptyRows: true, limit: 200,
+    });
+    const [canales, landings, fuentesGa, eventos] = await Promise.all([
+      ga(token, propiedad, { dateRanges: rango, dimensions: [{ name: "sessionDefaultChannelGroup" }], metrics: m, orderBys: orden, limit: 30 }),
+      ga(token, propiedad, { dateRanges: rango, dimensions: [{ name: "landingPage" }, { name: "sessionDefaultChannelGroup" }], metrics: m, orderBys: orden, limit: 300 }),
+      ga(token, propiedad, { dateRanges: rango, dimensions: [{ name: "sessionSourceMedium" }], metrics: m, orderBys: orden, limit: 50 }),
+      ga(token, propiedad, {
+        dateRanges: rango, dimensions: [{ name: "eventName" }], metrics: [{ name: "eventCount" }, { name: "keyEvents" }],
+        orderBys: [{ metric: { metricName: "eventCount" }, desc: true }], limit: 50,
+      }),
+    ]);
+    leidas.push({
+      dias: dias.map((f) => ({
+        fecha: isoDeGa(f.dimensionValues[0].value),
+        gaSesiones: n(f.metricValues[0].value), gaUsuarios: n(f.metricValues[1].value), gaNuevos: n(f.metricValues[2].value),
+        gaComprometidas: n(f.metricValues[3].value), gaEventosClave: n(f.metricValues[4].value),
+      })),
+      canales, landings, fuentes: fuentesGa, eventos,
+    });
+  }
+  const filas = unirDiasGa(leidas.map((l) => l.dias)).map((d) => ({ clientId, ...d }));
   for (let i = 0; i < filas.length; i += 100) {
     await db.insert(webDiario).values(filas.slice(i, i + 100)).onConflictDoUpdate({
       target: [webDiario.clientId, webDiario.fecha],
@@ -352,31 +447,18 @@ async function sincronizarGa(db: Db, clientId: string, propiedad: string, token:
       },
     });
   }
-  const hasta = ultimoDiaCompleto("ga", ahora);
-  const desde = sumarDias(hasta, -27);
-  const rango = [{ startDate: desde, endDate: hasta }];
-  const m = ["sessions", "totalUsers", "keyEvents", "engagementRate"].map((name) => ({ name }));
-  const orden = [{ metric: { metricName: "sessions" }, desc: true }];
   const aFila = (f: FilaGa, detalle?: string) => ({
     clave: f.dimensionValues[0].value.slice(0, 500) || "(sin dato)", detalle: detalle ?? null, desde, hasta,
     sesiones: n(f.metricValues[0].value), usuarios: n(f.metricValues[1].value), eventosClave: n(f.metricValues[2].value), compromiso: n(f.metricValues[3].value),
   });
-  const [canales, landings, fuentes, eventos] = await Promise.all([
-    ga(token, propiedad, { dateRanges: rango, dimensions: [{ name: "sessionDefaultChannelGroup" }], metrics: m, orderBys: orden, limit: 30 }),
-    ga(token, propiedad, { dateRanges: rango, dimensions: [{ name: "landingPage" }, { name: "sessionDefaultChannelGroup" }], metrics: m, orderBys: orden, limit: 300 }),
-    ga(token, propiedad, { dateRanges: rango, dimensions: [{ name: "sessionSourceMedium" }], metrics: m, orderBys: orden, limit: 50 }),
-    ga(token, propiedad, {
-      dateRanges: rango, dimensions: [{ name: "eventName" }], metrics: [{ name: "eventCount" }, { name: "keyEvents" }],
-      orderBys: [{ metric: { metricName: "eventCount" }, desc: true }], limit: 50,
-    }),
-  ]);
-  await reemplazarRanking(db, clientId, "canal", canales.map((f) => aFila(f)));
-  await reemplazarRanking(db, clientId, "landing", landings.map((f) => aFila(f, f.dimensionValues[1]?.value)));
-  await reemplazarRanking(db, clientId, "fuente", fuentes.map((f) => aFila(f)));
+  // Con varias propiedades, la misma clave (canal, ruta, fuente, evento) se suma en una sola fila.
+  await reemplazarRanking(db, clientId, "canal", unirPorClave(leidas.flatMap((l) => l.canales.map((f) => aFila(f)))));
+  await reemplazarRanking(db, clientId, "landing", unirPorClave(leidas.flatMap((l) => l.landings.map((f) => aFila(f, f.dimensionValues[1]?.value)))));
+  await reemplazarRanking(db, clientId, "fuente", unirPorClave(leidas.flatMap((l) => l.fuentes.map((f) => aFila(f)))));
   // evento: sesiones = veces que pasó; eventos_clave = cuántas de esas cuentan como evento clave.
-  await reemplazarRanking(db, clientId, "evento", eventos.map((f) => ({
+  await reemplazarRanking(db, clientId, "evento", unirPorClave(leidas.flatMap((l) => l.eventos.map((f) => ({
     clave: f.dimensionValues[0].value.slice(0, 200), desde, hasta, sesiones: n(f.metricValues[0].value), eventosClave: n(f.metricValues[1].value),
-  })));
+  })))));
   return filas.length;
 }
 
@@ -457,61 +539,94 @@ async function sincronizarAhora(db: Db, opts: { clientId?: string; ahora?: Date 
   const conexiones = await db.select().from(googleWebConexiones).where(inArray(googleWebConexiones.id, inv.conexionesOk));
   const porId = new Map(conexiones.map((c) => [c.id, c]));
 
-  const lista = await db.select({ id: clients.id, name: clients.name, web: clients.websiteUrl }).from(clients)
+  const lista = await db.select({ id: clients.id, name: clients.name, web: clients.websiteUrl, metadata: clients.metadata }).from(clients)
     .where(opts.clientId ? eq(clients.id, opts.clientId) : eq(clients.status, "active"));
-  const props = new Map((await db.select().from(webPropiedades)).map((p) => [p.clientId, p]));
+  const todas = await db.select().from(webPropiedades);
   res.clientes = lista.length;
+  const conexionDe = (id: string | undefined) => (id ? porId.get(id) : undefined);
 
   for (const c of lista) {
-    let p = props.get(c.id) ?? null;
-    let aviso: string | null = null;
-    // Emparejar: solo lo que no eligió una persona, y sin borrar lo que ya estaba.
-    if (!p?.fijadaPor) {
-      const sitio = elegirSitio(c.web, inv.sitios);
-      let { elegida, candidatas } = elegirPropiedad(c.web, inv.propiedades);
-      // Dos propiedades con la misma web (MAERS tiene una en su cuenta y otra en
-      // "eKommerce-1"): la que recibe visitas es la que se usa. Si no se puede
-      // saber (la API no contesta, ninguna o las dos reciben), se avisa.
-      if (!elegida && candidatas.length > 1) elegida = await laQueRecibeVisitas(candidatas, porId, ahora);
-      const gscSitio = sitio?.sitio ?? p?.gscSitio ?? null;
-      const ga4Propiedad = elegida?.propiedad ?? p?.ga4Propiedad ?? null;
-      const ga4Nombre = elegida?.nombre ?? p?.ga4Nombre ?? null;
-      if (sitio && sitio.sitio !== p?.gscSitio) res.nuevosGsc += 1;
-      if (elegida && elegida.propiedad !== p?.ga4Propiedad) res.nuevosGa += 1;
-      aviso = !ga4Propiedad && candidatas.length > 1
-        ? `Hay ${candidatas.length} propiedades de Analytics con esta web (${candidatas.map((x) => x.nombre).join(", ")}): elegí una en la ficha.`
-        : null;
-      if (gscSitio || ga4Propiedad || aviso) {
-        [p] = await db.insert(webPropiedades)
-          .values({ clientId: c.id, gscSitio, ga4Propiedad, ga4Nombre, ultimoError: aviso, updatedAt: new Date() })
-          .onConflictDoUpdate({ target: webPropiedades.clientId, set: { gscSitio, ga4Propiedad, ga4Nombre, ultimoError: aviso, updatedAt: new Date() } })
-          .returning();
-      }
-    }
-    if (!p || (!p.gscSitio && !p.ga4Propiedad)) continue;
-    // Una propiedad de prefijo mide SOLO esa URL: MAERS tenía https://www.maers.com.ar/
-    // y la web redirige a https://maers.com.ar/, así que daba 0 clics (14/10).
-    if (p.gscSitio && c.web) {
-      const otra = midiendoOtraUrl(p.gscSitio, await origenFinal(c.web));
-      if (otra) aviso = [aviso, `Search Console mide ${p.gscSitio} pero la web está en ${otra}: Google guarda casi todo en otra propiedad y los números salen en cero. Agregar en Search Console la propiedad de dominio sc-domain:${hostDe(c.web)} y darle acceso a la cuenta conectada.`].filter(Boolean).join(" · ");
-    }
-    if (p.gscSitio) res.conGsc += 1;
-    if (p.ga4Propiedad) res.conGa += 1;
+    const filas = todas.filter((p) => p.clientId === c.id);
+    const principal = hostDe(c.web) ?? "";
+    // Las webs del cliente: la de Marca y las de metadata.webs. Las que eligió una persona siguen aunque no estén en la lista.
+    const webs = [...new Set([...dominiosDelCliente(c.web, c.metadata), ...filas.filter((p) => p.fijadaPor).map((p) => p.web)])];
+    // Lo automático de una web que ya no es del cliente se borra: si no, se seguiría sumando.
+    const sobran = filas.filter((p) => !p.fijadaPor && !webs.includes(p.web)).map((p) => p.web);
+    if (sobran.length) await db.delete(webPropiedades).where(and(eq(webPropiedades.clientId, c.id), inArray(webPropiedades.web, sobran)));
 
-    const errores: string[] = [];
-    let bien = 0;
-    const conexionDe = (id: string | undefined) => (id ? porId.get(id) : undefined);
-    if (p.gscSitio) {
-      const con = conexionDe(inv.sitios.find((s) => s.sitio === p!.gscSitio && s.permiso !== "siteUnverifiedUser")?.conexionId);
-      if (!con) errores.push(`Search Console: ninguna cuenta conectada ve ${p.gscSitio}.`);
-      else try { await sincronizarGsc(db, c.id, p.gscSitio, await tokenDe(con), ahora); bien += 1; } catch (e) { errores.push(`Search Console: ${e instanceof Error ? e.message : e}`); }
+    const medidas: Array<{ p: typeof webPropiedades.$inferSelect; aviso: string | null }> = [];
+    for (const w of webs) {
+      let p = filas.find((x) => x.web === w) ?? null;
+      let aviso: string | null = null;
+      // Emparejar: solo lo que no eligió una persona, y sin borrar lo que ya estaba.
+      if (!p?.fijadaPor && w) {
+        const sitio = elegirSitio(w, inv.sitios);
+        let { elegida, candidatas } = elegirPropiedad(w, inv.propiedades);
+        // Dos propiedades con la misma web (MAERS tiene una en su cuenta y otra en
+        // "eKommerce-1"): la que recibe visitas es la que se usa. Si no se puede
+        // saber (la API no contesta, ninguna o las dos reciben), se avisa.
+        if (!elegida && candidatas.length > 1) elegida = await laQueRecibeVisitas(candidatas, porId, ahora);
+        const gscSitio = sitio?.sitio ?? p?.gscSitio ?? null;
+        const ga4Propiedad = elegida?.propiedad ?? p?.ga4Propiedad ?? null;
+        const ga4Nombre = elegida?.nombre ?? p?.ga4Nombre ?? null;
+        if (sitio && sitio.sitio !== p?.gscSitio) res.nuevosGsc += 1;
+        if (elegida && elegida.propiedad !== p?.ga4Propiedad) res.nuevosGa += 1;
+        aviso = !ga4Propiedad && candidatas.length > 1
+          ? `Hay ${candidatas.length} propiedades de Analytics con ${w} (${candidatas.map((x) => x.nombre).join(", ")}): elegí una en la ficha.`
+          : null;
+        if (gscSitio || ga4Propiedad || aviso) {
+          [p] = await db.insert(webPropiedades)
+            .values({ clientId: c.id, web: w, gscSitio, ga4Propiedad, ga4Nombre, ultimoError: aviso, updatedAt: new Date() })
+            .onConflictDoUpdate({ target: [webPropiedades.clientId, webPropiedades.web], set: { gscSitio, ga4Propiedad, ga4Nombre, ultimoError: aviso, updatedAt: new Date() } })
+            .returning();
+        }
+      }
+      if (!p || (!p.gscSitio && !p.ga4Propiedad)) continue;
+      // Una propiedad de prefijo mide SOLO esa URL: MAERS tenía https://www.maers.com.ar/
+      // y la web redirige a https://maers.com.ar/, así que daba 0 clics (14/10).
+      if (p.gscSitio && w) {
+        const otra = midiendoOtraUrl(p.gscSitio, await origenFinal(w === principal && c.web ? c.web : w));
+        if (otra) aviso = [aviso, `Search Console mide ${p.gscSitio} pero la web está en ${otra}: Google guarda casi todo en otra propiedad y los números salen en cero. Agregar en Search Console la propiedad de dominio sc-domain:${w} y darle acceso a la cuenta conectada.`].filter(Boolean).join(" · ");
+      }
+      medidas.push({ p, aviso });
     }
-    if (p.ga4Propiedad) {
-      const con = conexionDe(inv.propiedades.find((x) => x.propiedad === p!.ga4Propiedad)?.conexionId);
-      if (!con) errores.push(`Analytics: ninguna cuenta conectada ve ${p.ga4Nombre ?? p.ga4Propiedad}.`);
-      else try { await sincronizarGa(db, c.id, p.ga4Propiedad, await tokenDe(con), ahora); bien += 1; } catch (e) { errores.push(`Analytics: ${e instanceof Error ? e.message : e}`); }
+    if (medidas.length === 0) continue;
+
+    // Dos webs pueden compartir sitio o propiedad: cada fuente se lee una sola vez.
+    const sitios = [...new Set(medidas.map((m) => m.p.gscSitio).filter((s): s is string => !!s))];
+    const propiedades = [...new Map(medidas.filter((m) => m.p.ga4Propiedad).map((m) => [m.p.ga4Propiedad!, m.p.ga4Nombre])).entries()];
+    if (sitios.length) res.conGsc += 1;
+    if (propiedades.length) res.conGa += 1;
+
+    const errGsc: string[] = [];
+    const errGa: string[] = [];
+    let bienGsc = false;
+    let bienGa = false;
+    if (sitios.length) {
+      try {
+        const fuentes: Array<{ sitio: string; token: string }> = [];
+        for (const sitio of sitios) {
+          const con = conexionDe(inv.sitios.find((s) => s.sitio === sitio && s.permiso !== "siteUnverifiedUser")?.conexionId);
+          if (!con) throw new Error(`ninguna cuenta conectada ve ${sitio}.`);
+          fuentes.push({ sitio, token: await tokenDe(con) });
+        }
+        await sincronizarGsc(db, c.id, fuentes, ahora);
+        bienGsc = true;
+      } catch (e) { errGsc.push(`Search Console: ${e instanceof Error ? e.message : e}`); }
     }
-    const error = errores.join(" · ").slice(0, 1000) || null;
+    if (propiedades.length) {
+      try {
+        const fuentes: Array<{ propiedad: string; token: string }> = [];
+        for (const [propiedad, nombre] of propiedades) {
+          const con = conexionDe(inv.propiedades.find((x) => x.propiedad === propiedad)?.conexionId);
+          if (!con) throw new Error(`ninguna cuenta conectada ve ${nombre ?? propiedad}.`);
+          fuentes.push({ propiedad, token: await tokenDe(con) });
+        }
+        await sincronizarGa(db, c.id, fuentes, ahora);
+        bienGa = true;
+      } catch (e) { errGa.push(`Analytics: ${e instanceof Error ? e.message : e}`); }
+    }
+    const error = [...errGsc, ...errGa].join(" · ").slice(0, 1000) || null;
     if (error) res.errores.push({ cliente: c.name.trim(), error });
     else res.sincronizados += 1;
     // El aviso de "elegí una propiedad" no es una falla de la sincronización, pero
@@ -520,9 +635,13 @@ async function sincronizarAhora(db: Db, opts: { clientId?: string; ahora?: Date 
     // ultimoError y el motor no la usa (ver fuenteRota). Antes un Analytics caído
     // dejaba sin marca a la web entera y el motor no miraba ni Search Console:
     // MA PROPIEDADES tenía 30 búsquedas para subir y nunca salió ninguna (15/10).
-    await db.update(webPropiedades)
-      .set({ ultimoError: [aviso, error].filter(Boolean).join(" · ").slice(0, 1000) || null, ...(bien > 0 ? { sincronizadoAt: new Date() } : {}), updatedAt: new Date() })
-      .where(eq(webPropiedades.clientId, c.id));
+    for (const { p, aviso } of medidas) {
+      const suyos = [...(p.gscSitio ? errGsc : []), ...(p.ga4Propiedad ? errGa : [])];
+      const bien = (!!p.gscSitio && bienGsc) || (!!p.ga4Propiedad && bienGa);
+      await db.update(webPropiedades)
+        .set({ ultimoError: [aviso, ...suyos].filter(Boolean).join(" · ").slice(0, 1000) || null, ...(bien ? { sincronizadoAt: new Date() } : {}), updatedAt: new Date() })
+        .where(and(eq(webPropiedades.clientId, c.id), eq(webPropiedades.web, p.web)));
+    }
   }
   return res;
 }
@@ -570,9 +689,23 @@ export function oportunidadesSeo(consultas: Array<{ clave: string; detalle: stri
 
 /** Todo lo que se sabe de la web de un cliente, para agentes, Claude y la ficha. */
 export async function rendimientoWeb(db: Db, clientId: string, dias = 28, ahora = new Date()) {
-  const [c] = await db.select({ name: clients.name, web: clients.websiteUrl }).from(clients).where(eq(clients.id, clientId));
+  const [c] = await db.select({ name: clients.name, web: clients.websiteUrl, metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId));
   if (!c) return null;
-  const [p] = await db.select().from(webPropiedades).where(eq(webPropiedades.clientId, clientId));
+  // Una fila por web; la principal (la de Marca) primero.
+  const principal = hostDe(c.web) ?? "";
+  const props = (await db.select().from(webPropiedades).where(eq(webPropiedades.clientId, clientId)))
+    .sort((a, b) => Number(b.web === principal) - Number(a.web === principal) || a.web.localeCompare(b.web));
+  const dominios = dominiosDelCliente(c.web, c.metadata);
+  // "" = fila de un cliente sin web cargada, elegida a mano: también se muestra.
+  const webs = [...new Set([...dominios, ...props.map((x) => x.web)])].map((w) => {
+    const x = props.find((y) => y.web === w);
+    return {
+      web: w, sitioSearchConsole: x?.gscSitio ?? null, propiedadAnalytics: x?.ga4Propiedad ? { id: x.ga4Propiedad, nombre: x.ga4Nombre } : null,
+      elegidaPor: x?.fijadaPor ? "persona" : x ? "automático (por la web)" : null, sincronizadoAt: x?.sincronizadoAt ?? null, error: x?.ultimoError ?? null,
+    };
+  });
+  const p = props[0];
+  const varias = props.length > 1;
   const gscHasta = ultimoDiaCompleto("gsc", ahora);
   const gaHasta = ultimoDiaCompleto("ga", ahora);
   const actualG = { desde: sumarDias(gscHasta, -dias + 1), hasta: gscHasta };
@@ -595,17 +728,22 @@ export async function rendimientoWeb(db: Db, clientId: string, dias = 28, ahora 
     x.impresiones += r.impresiones ?? 0;
     porConsulta.set(r.clave, x);
   }
-  const conGsc = !!p?.gscSitio;
-  const conGa = !!p?.ga4Propiedad;
+  const conGsc = props.some((x) => x.gscSitio);
+  const conGa = props.some((x) => x.ga4Propiedad);
   const [cuenta] = conGsc && conGa ? [true] : await db.select({ id: googleWebConexiones.id }).from(googleWebConexiones).where(eq(googleWebConexiones.estado, "activa")).limit(1);
+  const fechas = props.map((x) => x.sincronizadoAt).filter((d): d is Date => !!d).sort((a, b) => +a - +b);
   return {
     cliente: c.name.trim(),
     web: c.web,
-    sitioSearchConsole: p?.gscSitio ?? null,
-    propiedadAnalytics: p?.ga4Propiedad ? { id: p.ga4Propiedad, nombre: p.ga4Nombre } : null,
-    elegidaPor: p?.fijadaPor ? "persona" : p ? "automático (por la web)" : null,
-    sincronizadoAt: p?.sincronizadoAt ?? null,
-    error: p?.ultimoError ?? null,
+    // Lo de la web principal (o la primera con fuente); el detalle de cada web va en `webs`.
+    sitioSearchConsole: props.find((x) => x.gscSitio)?.gscSitio ?? null,
+    propiedadAnalytics: (() => { const x = props.find((y) => y.ga4Propiedad); return x ? { id: x.ga4Propiedad!, nombre: x.ga4Nombre } : null; })(),
+    elegidaPor: props.some((x) => x.fijadaPor) ? "persona" : p ? "automático (por la web)" : null,
+    // La más vieja: si una web no se sincroniza, se nota.
+    sincronizadoAt: fechas[0] ?? null,
+    error: props.filter((x) => x.ultimoError).map((x) => (varias ? `${x.web}: ${x.ultimoError}` : x.ultimoError)).join(" · ") || null,
+    /** Cada web del cliente con lo que mide. Los números de abajo son la suma de todas. */
+    webs,
     searchConsole: conGsc ? {
       ventana: actualG,
       clics: ahoraT.clics, impresiones: ahoraT.impresiones, posicionMedia: ahoraT.posicion,
@@ -633,7 +771,7 @@ export async function rendimientoWeb(db: Db, clientId: string, dias = 28, ahora 
     } : null,
     // Lo que el equipo tiene que hacer para que esto tenga datos.
     falta: [
-      ...(!c.web ? ["Cargar la web del cliente en Marca."] : []),
+      ...(!c.web && dominios.length === 0 ? ["Cargar la web del cliente en Marca."] : []),
       ...(!cuenta ? ["No hay ninguna cuenta de Google conectada: conectarla en Integraciones → Web (Google Analytics + Search Console)."] : []),
       ...(cuenta && !conGsc ? ["Search Console: ninguna cuenta conectada tiene un sitio con este dominio (o se lo elige a mano en la ficha → Web)."] : []),
       ...(cuenta && !conGa ? ["Analytics: ninguna cuenta conectada tiene una propiedad GA4 con este dominio (o se la elige a mano en la ficha → Web)."] : []),

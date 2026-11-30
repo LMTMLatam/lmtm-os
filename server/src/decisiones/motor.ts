@@ -320,7 +320,19 @@ export async function correrReglas(db: Db, ahora = new Date()): Promise<Resultad
     const { fuenteRota, propuestasWeb } = await import("./reglas/web.js");
     const [conexion] = await db.select({ id: googleWebConexiones.id }).from(googleWebConexiones).where(eq(googleWebConexiones.estado, "activa")).limit(1);
     if (!conexion) return { propuestas: [], evaluada: false, nota: "Sin cuenta de Google conectada para Search Console y Analytics." };
-    const props = (await db.select().from(webPropiedades)).filter((p) => activosIds.has(p.clientId) && (p.gscSitio || p.ga4Propiedad));
+    // Una fila por web: se junta por cliente (el diario y el ranking ya son la suma de sus webs).
+    const porCliente = new Map<string, { clientId: string; gscSitio: string | null; ga4Propiedad: string | null; ultimoError: string | null; sincronizadoAt: Date | null }>();
+    for (const p of await db.select().from(webPropiedades)) {
+      if (!activosIds.has(p.clientId) || !(p.gscSitio || p.ga4Propiedad)) continue;
+      const x = porCliente.get(p.clientId);
+      if (!x) { porCliente.set(p.clientId, { clientId: p.clientId, gscSitio: p.gscSitio, ga4Propiedad: p.ga4Propiedad, ultimoError: p.ultimoError, sincronizadoAt: p.sincronizadoAt }); continue; }
+      x.gscSitio ??= p.gscSitio;
+      x.ga4Propiedad ??= p.ga4Propiedad;
+      x.ultimoError = [x.ultimoError, p.ultimoError].filter(Boolean).join(" · ") || null;
+      // La más vieja manda: si una web no se sincronizó, no se sabe cómo está el cliente.
+      x.sincronizadoAt = !x.sincronizadoAt || !p.sincronizadoAt ? null : (x.sincronizadoAt < p.sincronizadoAt ? x.sincronizadoAt : p.sincronizadoAt);
+    }
+    const props = [...porCliente.values()];
     if (props.length === 0) return [];
     // Sin una sincronización buena en 2 días no se sabe cómo está: no se cierra nada.
     // (ultimoError también trae avisos, como "elegí una propiedad", que no son fallas.)

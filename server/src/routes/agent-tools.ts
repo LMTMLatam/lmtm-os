@@ -390,6 +390,7 @@ const CORE_TOOLS: ToolDef[] = [
         type: "object",
         properties: {
           clientId: { type: "string" },
+          web: { type: "string", description: "Cuál de las webs del cliente (dominio). Sin web, la de Marca." },
           gscSitio: { type: "string", description: "Tal cual lo lista: 'sc-domain:ejemplo.com' o 'https://www.ejemplo.com/'." },
           ga4Propiedad: { type: "string", description: "'properties/123456789'." },
         },
@@ -1829,14 +1830,24 @@ export function agentToolsRoutes(
         if (gscSitio && !inv.sitios.some((s) => s.sitio === gscSitio)) return reply(false, `Ninguna cuenta conectada ve el sitio ${gscSitio}. Llamá sin gscSitio para ver la lista.`);
         const prop = ga4Propiedad ? inv.propiedades.find((p) => p.propiedad === ga4Propiedad) : null;
         if (ga4Propiedad && !prop) return reply(false, `Ninguna cuenta conectada ve ${ga4Propiedad}. Llamá sin ga4Propiedad para ver la lista.`);
-        const [actual] = await db.select().from(webPropiedades).where(eq(webPropiedades.clientId, clientId));
+        // Un cliente puede tener varias webs: se vincula la que se pide (sin web, la de Marca).
+        const [cli] = await db.select({ name: clients.name, web: clients.websiteUrl, metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId));
+        if (!cli) return reply(false, "Cliente no encontrado.");
+        const { dominiosDelCliente } = await import("../services/hostinger.js");
+        const { hostDe } = await import("../services/google-web.js");
+        const propias = dominiosDelCliente(cli.web, cli.metadata);
+        const web = typeof params.web === "string" && params.web.trim() ? hostDe(params.web.trim()) : propias[0] ?? "";
+        if (typeof params.web === "string" && params.web.trim() && (!web || !propias.includes(web))) {
+          return reply(false, `${params.web} no es una web de ${cli.name.trim()}. Sus webs: ${propias.join(", ") || "ninguna"}.`);
+        }
+        const [actual] = await db.select().from(webPropiedades).where(and(eq(webPropiedades.clientId, clientId), eq(webPropiedades.web, web ?? "")));
         const valores = {
           gscSitio: gscSitio || actual?.gscSitio || null,
           ga4Propiedad: ga4Propiedad || actual?.ga4Propiedad || null,
           ga4Nombre: prop?.nombre ?? actual?.ga4Nombre ?? null,
           fijadaPor: `agente:${ctx.agentId ?? "?"}`, ultimoError: null, updatedAt: new Date(),
         };
-        await db.insert(webPropiedades).values({ clientId, ...valores }).onConflictDoUpdate({ target: webPropiedades.clientId, set: valores });
+        await db.insert(webPropiedades).values({ clientId, web: web ?? "", ...valores }).onConflictDoUpdate({ target: [webPropiedades.clientId, webPropiedades.web], set: valores });
         const r = await sincronizarWeb(db, { clientId });
         const w = await rendimientoWeb(db, clientId);
         return reply(r.errores.length === 0, JSON.stringify({ vinculado: valores, error: r.errores[0]?.error ?? null, searchConsole: w?.searchConsole ? { clics: w.searchConsole.clics, impresiones: w.searchConsole.impresiones } : null, analytics: w?.analytics ? { sesiones: w.analytics.sesiones, eventosClave: w.analytics.eventosClave } : null }));

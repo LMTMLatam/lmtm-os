@@ -1717,8 +1717,8 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
     ),
     makeTool(
       "lmtmVincularWebGoogle",
-      "VINCULA a un cliente su sitio de Search Console y/o su propiedad de GA4 cuando no se emparejaron solos por la web. Sin gscSitio ni ga4Propiedad lista lo que ven las cuentas de Google conectadas. Queda fijo y se sincroniza en el momento.",
-      z.object({ clientId: z.string().min(1), gscSitio: z.string().optional(), ga4Propiedad: z.string().optional() }),
+      "VINCULA a un cliente su sitio de Search Console y/o su propiedad de GA4 cuando no se emparejaron solos por la web. Un cliente puede tener varias webs: `web` dice cuál (sin web, la de Marca). Sin gscSitio ni ga4Propiedad lista lo que ven las cuentas de Google conectadas. Queda fijo y se sincroniza en el momento.",
+      z.object({ clientId: z.string().min(1), web: z.string().optional(), gscSitio: z.string().optional(), ga4Propiedad: z.string().optional() }),
       async (p) => client.requestJson("POST", "/agent-tools/execute", { body: { tool: "vincular_web_google", parameters: p } }),
     ),
     makeTool(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diasGsc, elegirPorVisitas, elegirPropiedad, midiendoOtraUrl, elegirSitio, errorDeGoogle, hostDe, oportunidadesSeo, sumarDias, sumarVentana, ultimoDiaCompleto } from "../google-web.js";
+import { diasGsc, elegirPorVisitas, elegirPropiedad, midiendoOtraUrl, elegirSitio, errorDeGoogle, hostDe, oportunidadesSeo, sumarDias, sumarVentana, ultimoDiaCompleto, unirDiasGa, unirDiasGsc, unirPorClave } from "../google-web.js";
 import { fuenteRota, propuestasWeb, type DatosWeb } from "../../decisiones/reglas/web.js";
 
 const AHORA = new Date("2026-10-13T15:00:00Z"); // 13/10 12:00 en Buenos Aires
@@ -167,5 +167,42 @@ describe("fuenteRota", () => {
     expect(fuenteRota(altecno, "Analytics")).toBe(true);
     expect(fuenteRota("Search Console: ninguna cuenta conectada ve x", "Search Console")).toBe(true);
     expect(fuenteRota(null, "Analytics")).toBe(false);
+  });
+});
+
+describe("varias webs por cliente (30/11)", () => {
+  it("Search Console: suma clics e impresiones; la posición se pondera por impresiones", () => {
+    const a = [{ fecha: "2026-11-01", clics: 10, impresiones: 100, posicion: 2 }, { fecha: "2026-11-02", clics: 0, impresiones: 0, posicion: null }];
+    const b = [{ fecha: "2026-11-01", clics: 1, impresiones: 300, posicion: 10 }];
+    expect(unirDiasGsc([a, b])).toEqual([
+      { fecha: "2026-11-01", clics: 11, impresiones: 400, posicion: 8 },
+      { fecha: "2026-11-02", clics: 0, impresiones: 0, posicion: null },
+    ]);
+    expect(unirDiasGsc([a])).toBe(a);
+  });
+
+  it("Analytics: suma por día; null solo si ninguna propiedad informó", () => {
+    const vacio = { gaUsuarios: null, gaNuevos: null, gaComprometidas: null, gaEventosClave: null };
+    const r = unirDiasGa([
+      [{ fecha: "2026-11-01", gaSesiones: 5, ...vacio, gaEventosClave: 1 }],
+      [{ fecha: "2026-11-01", gaSesiones: 7, ...vacio }, { fecha: "2026-11-02", gaSesiones: null, ...vacio }],
+    ]);
+    expect(r).toEqual([
+      { fecha: "2026-11-01", gaSesiones: 12, ...vacio, gaEventosClave: 1 },
+      { fecha: "2026-11-02", gaSesiones: null, ...vacio },
+    ]);
+  });
+
+  it("ranking: el mismo canal de dos webs es una fila; la interacción se pondera por sesiones", () => {
+    const base = { desde: "2026-11-01", hasta: "2026-11-28", detalle: null };
+    const r = unirPorClave([
+      { ...base, clave: "Organic Search", sesiones: 100, usuarios: 80, eventosClave: 2, compromiso: 0.5 },
+      { ...base, clave: "Organic Search", sesiones: 300, usuarios: 200, eventosClave: null, compromiso: 0.9 },
+      { ...base, clave: "Direct", sesiones: 10, usuarios: 9, eventosClave: null, compromiso: 0.123456 },
+    ]);
+    expect(r).toHaveLength(2);
+    expect(r[0]).toMatchObject({ clave: "Organic Search", sesiones: 400, usuarios: 280, eventosClave: 2, compromiso: 0.8 });
+    // Lo que no se junta queda igual que antes (sin redondear).
+    expect(r[1]).toMatchObject({ clave: "Direct", sesiones: 10, compromiso: 0.123456 });
   });
 });

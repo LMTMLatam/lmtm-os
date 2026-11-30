@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { TrabajoDelCliente } from "../app/Trabajo";
-import { webApi, type WebRendimiento } from "../api/web";
+import { webApi, type WebDelCliente, type WebRendimiento } from "../api/web";
 import { ConLinks } from "./WebGoogleCard";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -62,14 +62,37 @@ function Tabla({ titulo, ayuda, cols, filas }: { titulo: string; ayuda?: string;
   );
 }
 
-function Vincular({ slug, w, onListo }: { slug: string; w: WebRendimiento; onListo: () => void }) {
+// Las webs del cliente además de la de Marca (30/11: un cliente puede tener varias). Una por línea.
+function EditarWebs({ slug, w, onListo }: { slug: string; w: WebRendimiento; onListo: () => void }) {
+  const [abierto, setAbierto] = useState(false);
+  const [texto, setTexto] = useState(w.webs.map((x) => x.web).join("\n"));
+  const guardar = useMutation({ mutationFn: (webs: string[]) => webApi.guardarWebs(slug, webs), onSuccess: () => { setAbierto(false); onListo(); } });
+  if (!abierto) return <Button size="sm" variant="outline" onClick={() => setAbierto(true)}>Editar webs</Button>;
+  return (
+    <Card className="p-3 space-y-2">
+      <label className="flex flex-col gap-1 text-xs">
+        <span className="font-medium">Webs del cliente (una por línea). La de Marca va siempre.</span>
+        <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={4} className="rounded-md border border-border bg-background px-2 py-1 text-sm font-mono" />
+      </label>
+      {guardar.error ? <p className="text-xs text-red-700 dark:text-red-300">{(guardar.error as Error).message}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={guardar.isPending} onClick={() => guardar.mutate(texto.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean))}>
+          {guardar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}<span className={guardar.isPending ? "ml-1.5" : ""}>Guardar y sincronizar</span>
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setAbierto(false)}>Cancelar</Button>
+      </div>
+    </Card>
+  );
+}
+
+function Vincular({ slug, w, onListo }: { slug: string; w: WebDelCliente; onListo: () => void }) {
   const [abierto, setAbierto] = useState(false);
   const inv = useQuery({ queryKey: ["web-inventario"], queryFn: () => webApi.inventario(), enabled: abierto });
   const [gsc, setGsc] = useState(w.sitioSearchConsole ?? "");
   const [ga, setGa] = useState(w.propiedadAnalytics?.id ?? "");
-  const guardar = useMutation({ mutationFn: (b: Parameters<typeof webApi.vincular>[1]) => webApi.vincular(slug, b), onSuccess: () => { setAbierto(false); onListo(); } });
+  const guardar = useMutation({ mutationFn: (b: Parameters<typeof webApi.vincular>[1]) => webApi.vincular(slug, { web: w.web, ...b }), onSuccess: () => { setAbierto(false); onListo(); } });
   if (!abierto) {
-    return <Button size="sm" variant="outline" onClick={() => setAbierto(true)}>Elegir sitio y propiedad a mano</Button>;
+    return <Button size="sm" variant="outline" onClick={() => setAbierto(true)}>Elegir a mano</Button>;
   }
   return (
     <Card className="p-3 space-y-2">
@@ -125,16 +148,25 @@ export function WebTab({ clientSlug, clientId }: { clientSlug: string; clientId:
               {w.web} <ExternalLink className="h-3 w-3 text-muted-foreground" />
             </a>
           ) : <span className="text-muted-foreground">Sin web cargada en Marca</span>}
-          <span className="text-xs text-muted-foreground">Search Console: {w.sitioSearchConsole ?? "sin vincular"}</span>
-          <span className="text-xs text-muted-foreground">Analytics: {w.propiedadAnalytics?.nombre ?? w.propiedadAnalytics?.id ?? "sin vincular"}</span>
-          {w.elegidaPor && <span className="text-xs text-muted-foreground">Elegida {w.elegidaPor === "persona" ? "a mano" : "sola por la web"}</span>}
           {w.sincronizadoAt && <span className="text-xs text-muted-foreground">Actualizado {new Date(w.sincronizadoAt).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}</span>}
         </div>
-        {w.error && <p className="text-xs text-red-700 dark:text-red-300"><ConLinks texto={w.error} /></p>}
+        {w.webs.length > 1 && <p className="text-xs text-muted-foreground">{w.webs.length} webs: los números de abajo son la suma de todas.</p>}
+        <ul className="space-y-2">
+          {(w.webs.length ? w.webs : [{ web: "", sitioSearchConsole: null, propiedadAnalytics: null, elegidaPor: null, sincronizadoAt: null, error: null }]).map((x) => (
+            <li key={x.web} className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <span className="font-medium text-sm">{x.web || "sin dominio"}</span>
+              <span className="text-muted-foreground">Search Console: {x.sitioSearchConsole ?? "sin vincular"}</span>
+              <span className="text-muted-foreground">Analytics: {x.propiedadAnalytics?.nombre ?? x.propiedadAnalytics?.id ?? "sin vincular"}</span>
+              {x.elegidaPor && <span className="text-muted-foreground">Elegida {x.elegidaPor === "persona" ? "a mano" : "sola por la web"}</span>}
+              {x.error && <span className="w-full text-red-700 dark:text-red-300"><ConLinks texto={x.error} /></span>}
+              <Vincular key={`${x.web}|${x.sitioSearchConsole}|${x.propiedadAnalytics?.id}`} slug={clientSlug} w={x} onListo={() => qc.invalidateQueries({ queryKey: ["web", clientSlug] })} />
+            </li>
+          ))}
+        </ul>
         {w.falta.length > 0 && (
           <ul className="text-xs text-muted-foreground list-disc pl-4">{w.falta.map((f) => <li key={f}>{f}</li>)}</ul>
         )}
-        <Vincular key={`${w.sitioSearchConsole}|${w.propiedadAnalytics?.id}`} slug={clientSlug} w={w} onListo={() => qc.invalidateQueries({ queryKey: ["web", clientSlug] })} />
+        <EditarWebs key={w.webs.map((x) => x.web).join("|")} slug={clientSlug} w={w} onListo={() => qc.invalidateQueries({ queryKey: ["web", clientSlug] })} />
       </Card>
 
       {g && (

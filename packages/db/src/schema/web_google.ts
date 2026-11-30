@@ -19,8 +19,12 @@ export const googleWebConexiones = pgTable(
   (t) => ({ cuentaIdx: uniqueIndex("google_web_conexiones_cuenta_idx").on(t.companyId, t.email) }),
 );
 
+// Una fila por web del cliente (30/11: un cliente puede tener varias webs, ver migración 0168).
+// web_diario y web_ranking siguen por cliente: la sincronización suma sus webs.
 export const webPropiedades = pgTable("web_propiedades", {
-  clientId: uuid("client_id").primaryKey(),
+  clientId: uuid("client_id").notNull(),
+  /** El dominio sin "www." (lmtm.com.ar). "" = filas viejas de un cliente sin web cargada. */
+  web: text("web").notNull(),
   /** "sc-domain:ejemplo.com" o "https://www.ejemplo.com/" */
   gscSitio: text("gsc_sitio"),
   /** "properties/123456789" */
@@ -31,7 +35,7 @@ export const webPropiedades = pgTable("web_propiedades", {
   ultimoError: text("ultimo_error"),
   sincronizadoAt: timestamp("sincronizado_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => ({ pk: primaryKey({ columns: [t.clientId, t.web] }) }));
 
 export const webDiario = pgTable(
   "web_diario",

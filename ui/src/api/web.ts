@@ -5,7 +5,7 @@ export interface WebConexion { id: string; email: string; estado: "activa" | "re
 export interface WebEstado {
   conexiones: WebConexion[];
   resumen: { clientes: number; conWeb: number; conSearchConsole: number; conAnalytics: number };
-  clientes: Array<{ clientId: string; nombre: string; slug: string; web: string | null; gscSitio: string | null; ga4Nombre: string | null; elegidaPorPersona: boolean; sincronizadoAt: string | null; error: string | null }>;
+  clientes: Array<{ clientId: string; nombre: string; slug: string; web: string | null; webs: string[]; gscSitio: string | null; ga4Nombre: string | null; elegidaPorPersona: boolean; sincronizadoAt: string | null; error: string | null }>;
 }
 export interface WebInventario {
   sitios: string[];
@@ -13,6 +13,14 @@ export interface WebInventario {
   errores: Array<{ email: string; error: string }>;
 }
 type Ventana = { desde: string; hasta: string };
+export interface WebDelCliente {
+  web: string;
+  sitioSearchConsole: string | null;
+  propiedadAnalytics: { id: string; nombre: string | null } | null;
+  elegidaPor: string | null;
+  sincronizadoAt: string | null;
+  error: string | null;
+}
 export interface WebRendimiento {
   cliente: string;
   web: string | null;
@@ -21,6 +29,8 @@ export interface WebRendimiento {
   elegidaPor: string | null;
   sincronizadoAt: string | null;
   error: string | null;
+  /** Cada web del cliente (la de Marca primero). Los números son la suma de todas. */
+  webs: WebDelCliente[];
   searchConsole: null | {
     ventana: Ventana; clics: number | null; impresiones: number | null; posicionMedia: number | null; ctr: number | null; diasConDato: number;
     anterior: { clics: number | null; impresiones: number | null; posicionMedia: number | null };
@@ -45,8 +55,10 @@ export const webApi = {
   estado: () => api.get<WebEstado>("/web/estado"),
   inventario: (fresco = false) => api.get<WebInventario>(`/web/inventario${fresco ? "?fresco=1" : ""}`),
   rendimiento: (slug: string, dias = 28) => api.get<WebRendimiento | null>(`/clients/${slug}/web?dias=${dias}`),
-  vincular: (slug: string, body: { gscSitio?: string | null; ga4Propiedad?: string | null; automatico?: boolean }) =>
+  vincular: (slug: string, body: { web?: string; gscSitio?: string | null; ga4Propiedad?: string | null; automatico?: boolean }) =>
     api.put<{ ok: boolean; error: string | null; web: WebRendimiento }>(`/clients/${slug}/web-propiedades`, body),
+  guardarWebs: (slug: string, webs: string[]) =>
+    api.put<{ ok: boolean; webs: string[]; error: string | null; web: WebRendimiento }>(`/clients/${slug}/webs`, { webs }),
   sincronizar: () => api.post<{ ok: boolean }>("/web/sincronizar", {}),
   desconectar: (id: string) => api.delete<void>(`/web/conexiones/${id}`),
   conectarUrl: (companyId: string) => `/api/integrations/oauth/start?platform=google_web&companyId=${companyId}`,
