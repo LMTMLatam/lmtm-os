@@ -63,6 +63,8 @@ Después chequeá a mano:
   con su acción concreta. Designá el issue al cliente (clientId), no solo el título.
 - Guardá los hallazgos durables con `lmtmRememberAboutClient` (ej: "LP sin pixel de
   Meta desde 2026-07", "el form de contacto va a email X").
+- Anotá cada hallazgo de la web en la bitácora con `lmtmRegistrarSeo` (área `web` o
+  `seo`, tipo `hallazgo`, gravedad, el porqué): es lo que ve el equipo en «SEO y Google Ads».
 - Si el hallazgo es de pauta (oferta incoherente), mencioná a @Milo; si es de
   contenido/redes, a @Caro.
 

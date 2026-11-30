@@ -60,3 +60,8 @@ Google de la agencia. Mientras tanto se trabaja con el análisis de la home.
 - Solo diagnóstico y propuestas: la web del cliente no se toca desde acá.
 - Lo durable (web sin medición, página que trae los clientes, búsqueda ganada) va a
   la memoria del cliente con `lmtmRememberAboutClient`.
+- **Antes de cerrar la tarea, anotá en la bitácora con `lmtmRegistrarSeo`** cada cosa
+  que encontraste o hiciste en un cliente: área (`seo`, `google_ads`, `geo`, `web`),
+  `hallazgo` o `accion`, el porqué con los números y las palabras clave. Es lo que ve
+  el equipo en «SEO y Google Ads» y con lo que se mide si mejoró. Los análisis
+  automáticos y las acciones de Google Ads y web ya se anotan solos: no los repitas.

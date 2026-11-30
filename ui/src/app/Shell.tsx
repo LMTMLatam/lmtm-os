@@ -3,7 +3,7 @@
 // profesional, algo fullscreen»). Adentro de la barra: el buscador (Ctrl+K), lo de todos los días, los clientes
 // fijados, lo de la agencia, y al pie los avisos, el tema y plegar. En el celular la barra sale como cajón.
 
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bell, Building2, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation } from "@/lib/router";
@@ -144,13 +144,48 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
           </button>
         </div>
         <main className="min-w-0 flex-1 pb-10">
-          <Suspense fallback={<p className="px-4 py-6 text-[14px] text-l-tinta-3 md:px-8" role="status">Cargando…</p>}>{children ?? <Outlet />}</Suspense>
+          <ErrorDePantalla clave={pathname}>
+            <Suspense fallback={<p className="px-4 py-6 text-[14px] text-l-tinta-3 md:px-8" role="status">Cargando…</p>}>{children ?? <Outlet />}</Suspense>
+          </ErrorDePantalla>
         </main>
       </div>
 
       <Comandos abierto={comandos} onCambio={setComandos} esAdmin={esAdmin} />
     </div>
   );
+}
+
+/**
+ * Si una pantalla se rompe al dibujarse, muestra el aviso en su lugar y el menú sigue andando; se resetea al cambiar de
+ * ruta. 30/11: una fila de GEO sin clics dejaba toda la sección SEO en blanco, sin ningún mensaje.
+ */
+class ErrorDePantalla extends Component<{ clave: string; children: ReactNode }, { error: Error | null }> {
+  override state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo): void {
+    console.error("[pantalla] se rompió al dibujarse", error, info.componentStack);
+  }
+
+  override componentDidUpdate(prev: { clave: string }): void {
+    if (this.state.error && prev.clave !== this.props.clave) this.setState({ error: null });
+  }
+
+  override render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="px-4 py-6 md:px-8" role="alert">
+        <p className="text-[15px] font-semibold text-l-critico-texto">Esta pantalla no se pudo mostrar.</p>
+        <p className="mt-1 text-[13px] text-l-tinta-2">El resto del panel anda. Probá recargar; si sigue, pasá este error: {this.state.error.message}</p>
+        <button type="button" onClick={() => window.location.reload()} className="mt-3 min-h-9 rounded-full border border-l-linea-2 px-3 text-[13px] text-l-tinta hover:bg-l-sup">
+          Recargar
+        </button>
+      </div>
+    );
+  }
 }
 
 function Barra(p: {

@@ -55,6 +55,9 @@ tuvieras Adspirer, con una diferencia clave que define TODO tu output:
 2. **Identificá la tarea** (performance, research, ideas de pauta, optimización, spec de campaña).
 3. **Leé antes de proponer** — performance y estado antes de recomendar cambios.
 4. **Entregá en tablas + accionables.** Destacá lo mejor y lo peor, y proponé próximos pasos concretos.
+5. **Anotá en la bitácora con `lmtmRegistrarSeo`** (área `google_ads`) lo que encontraste o propusiste en
+   Google Ads, con el porqué, los números y las keywords. Las negativas y keywords que sumaste con las tools
+   ya se anotan solas: no las repitas.
 
 ## Research de campaña (SIEMPRE antes de proponer una campaña nueva)
 
