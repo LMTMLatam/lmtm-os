@@ -85,9 +85,12 @@ export interface Pendiente {
  * agentes. Con tope de 20 y la consigna de dejar escrito lo hecho antes del 16, la tarea grande
  * se hace por partes y la que sigue arranca del comentario, no del contexto entero.
  * 20/11: sube a 30 (pedido de Naza): con 20, 40 de 60 corridas en 48 h se cortaron por el tope.
+ * 30/11: sube a 45. Medido en 14 días: una corrida que termina bien usa 33 a 43 turnos de mediana según el
+ * agente, o sea que 30 cortaba a más de la mitad (224 cortes), y la tarea que termina en una corrida gasta
+ * 1,4 M de tokens contra 6,3 M la que necesita varias. Cada agente sigue con su tope si es menor.
  */
-export const TURNOS_MAX = 30;
-export const AVISO_TURNOS = 25;
+export const TURNOS_MAX = 45;
+export const AVISO_TURNOS = 38;
 /** Con el gasto de la semana así de adelantado (5 puntos), solo corre lo de valor (0 a 2). */
 export const CUOTA_AJUSTADA = 0.05;
 
