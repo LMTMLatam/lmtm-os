@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MOVIMIENTOS, chequearVariedad, faltaAvisoLegal } from "../video-variedad.js";
-import { AVISO_TERCEROS, NOMBRES_VIDEO, RAIZ, ejecutarHerramientaVideo, clasificarBanco, elegirVozElevenLabs, idDeDrive, piezasDeEngranado, rutaSegura } from "../video-agente.js";
+import { AVISO_TERCEROS, NOMBRES_VIDEO, RAIZ, ejecutarHerramientaVideo, clasificarBanco, elegirVozElevenLabs, idDeDrive, piezasDeEngranado, rutaSegura, vaAlProyecto } from "../video-agente.js";
 import { SKILLS_DE_TODOS } from "../company-skills.js";
 import { proveedorDelProxy } from "@paperclipai/adapter-claude-local/server";
 
@@ -89,6 +89,19 @@ describe("video-agente: ElevenLabs", () => {
     if (antes) process.env.ELEVENLABS_API_KEY = antes;
     expect(voz).toMatchObject({ ok: false, content: expect.stringContaining("ELEVENLABS_API_KEY") });
     expect(musica).toMatchObject({ ok: false, content: expect.stringContaining("ELEVENLABS_API_KEY") });
+  });
+});
+
+describe("video-agente: proyecto guardado", () => {
+  it("no guarda crudos (fuente/ del NAS ni assets/fuente/ de Drive) pero sí sus descripciones y el guion", () => {
+    expect(vaAlProyecto("guion.json")).toBe(true);
+    expect(vaAlProyecto("INVENTARIO.md")).toBe(true);
+    expect(vaAlProyecto("fuente/C0001.MP4")).toBe(false);
+    expect(vaAlProyecto("fuente/0")).toBe(false);
+    expect(vaAlProyecto("fuente/.material.json")).toBe(true);
+    expect(vaAlProyecto("assets/fuente/toma.mp4")).toBe(false);
+    expect(vaAlProyecto("assets/fuente/.drive.json")).toBe(true);
+    expect(vaAlProyecto("renders/final.mp4")).toBe(false);
   });
 });
 

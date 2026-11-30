@@ -177,6 +177,8 @@ fi
 if command -v vtool >/dev/null 2>&1; then
   echo "[wrapper] vtool: $(vtool autotest 2>&1 | tail -1)"
 fi
+# 30/11: los proyectos de video guardados no llevan crudos (vaAlProyecto en video-agente.ts); borra los que quedaron de antes.
+[ -d /data/videos/proyectos ] && find /data/videos/proyectos -path '*/fuente/*' -type f ! -name '.*.json' -delete 2>/dev/null
 
 # ── Daily Postgres self-backup to the /data volume ────────────────────────────
 # Railway's raw postgres image has no managed backups. Dump daily (compressed,

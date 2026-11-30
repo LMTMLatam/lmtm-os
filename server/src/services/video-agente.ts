@@ -1046,6 +1046,14 @@ export function fichaDeProyecto(archivo: string): Record<string, unknown> {
   }
 }
 
+/** Qué entra al proyecto guardado (ruta relativa con «/»): ni las fuentes de Drive (assets/fuente) ni los crudos del NAS (fuente/), salvo sus descripciones. Pura. */
+export function vaAlProyecto(r: string): boolean {
+  if (r === "" || r === "assets" || r === "assets/fuente" || r === "fuente") return true;
+  // 30/11: los crudos de cámara del Editor (fuente/, GB por jornada) llenaron el volumen /data y tiraron el conector.
+  if (r.startsWith("assets/fuente/") || r.startsWith("fuente/")) return /\/\.(drive|material)\.json$/.test(r);
+  return !/^(capture|renders|node_modules|\.hyperframes)(\/|$)/.test(r) && !r.includes(".revision-") && !(/\.mp4$/i.test(r) && !r.includes("/"));
+}
+
 function guardarProyecto(archivo: string, borrador = false): string | null {
   const nombre = path.relative(RAIZ, archivo).split(path.sep)[0];
   const dir = path.join(RAIZ, nombre ?? "");
@@ -1058,12 +1066,7 @@ function guardarProyecto(archivo: string, borrador = false): string | null {
   if (borrador) fs.rmSync(destino, { recursive: true, force: true });
   fs.cpSync(dir, destino, {
     recursive: true,
-    filter: (src) => {
-      const r = path.relative(dir, src).split(path.sep).join("/");
-      if (r === "" || r === "assets" || r === "assets/fuente") return true;
-      if (r.startsWith("assets/fuente/")) return /\/\.(drive|material)\.json$/.test(r);
-      return !/^(capture|renders|node_modules|\.hyperframes)(\/|$)/.test(r) && !r.includes(".revision-") && !(/\.mp4$/i.test(r) && !r.includes("/"));
-    },
+    filter: (src) => vaAlProyecto(path.relative(dir, src).split(path.sep).join("/")),
   });
   // Los más viejos se van: el volumen es chico (~50 MB por proyecto). Borradores, a la semana.
   const todos = fs.readdirSync(PROYECTOS);
@@ -1609,7 +1612,7 @@ Descargar (vence ${f.vence.toISOString()}): ${URL_BASE()}/api/public/archivo?t=$
         `guion.json:\n${guion.slice(0, 8000)}`,
         "",
         `1. Cambiá SOLO lo pedido en ${destino}/guion.json (el resto queda igual: sus voces y planos ya están hechos y no se rehacen).`,
-        `2. Si hace falta otra toma: lmtmVideoDescribir con carpeta=${destino}/assets/fuente tiene las descripciones del material (las fuentes que no están se bajan solas por su id de Drive).`,
+        `2. Si hace falta otra toma: lmtmVideoDescribir con carpeta=${destino}/assets/fuente tiene las descripciones del material (las fuentes que no están se bajan solas por su id de Drive). Los crudos del NAS (fuente/) no se guardan: bajá con lmtmNasBajar solo las tomas que cambien (la ruta del NAS está en INVENTARIO.md).`,
         `3. node /app/video-skills/lmtm-video/plantilla/armar.mjs ${destino}/guion.json --render`,
         `4. lmtmVideoEntregar con reemplaza=${d.id}.`,
       ].join("\n"));
