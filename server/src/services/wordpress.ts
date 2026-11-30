@@ -158,6 +158,38 @@ export async function administradores(s: SesionWp): Promise<unknown> {
   return r.json;
 }
 
+// Etiquetas HTML sin cierre: no cuentan para el saldo.
+const VACIAS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+
+/** Por etiqueta (HTML `<x>` o shortcode `[x]`): cuántas abre menos cuántas cierra. Pura. */
+export function saldoEtiquetas(html: string): Map<string, number> {
+  const saldo = new Map<string, number>();
+  for (const m of html.matchAll(/([<[])(\/?)([a-zA-Z][\w-]*)[^<>[\]]*?(\/?)[>\]]/g)) {
+    const clave = m[1] + m[3].toLowerCase();
+    if (m[4] || (m[1] === "<" && VACIAS.has(m[3].toLowerCase()))) continue;
+    saldo.set(clave, (saldo.get(clave) ?? 0) + (m[2] ? -1 : 1));
+  }
+  return saldo;
+}
+
+/**
+ * Por qué NO se hace un reemplazar_texto sobre estos textos, o null si se puede. Pura.
+ * 30/11: Sergio cambió de una vez los 13 `<h1>` de la home de SANTA ROSA por `<h2>`, dejó los 13 `</h1>` y no pudo
+ * deshacerlo. Desde ahí: un solo lugar por cambio y sin dejar etiquetas abiertas o cerradas de más.
+ */
+export function frenoReemplazo(textos: string[], buscar: string, reemplazar: string): string | null {
+  const conBuscar = textos.filter((t) => t.includes(buscar));
+  const veces = conBuscar.reduce((n, t) => n + t.split(buscar).length - 1, 0);
+  if (veces > 1) return `«${buscar.slice(0, 60)}» aparece ${veces} veces: se cambia de a un lugar por vez. Usá un \`buscar\` más largo, que aparezca una sola vez.`;
+  for (const t of conBuscar) {
+    const antes = saldoEtiquetas(t), despues = saldoEtiquetas(t.split(buscar).join(reemplazar));
+    for (const k of new Set([...antes.keys(), ...despues.keys()])) {
+      if ((antes.get(k) ?? 0) !== (despues.get(k) ?? 0)) return `El cambio deja ${k}${k[0] === "<" ? ">" : "]"} abierta o cerrada de más y rompe la página: cambiá la apertura y el cierre juntos (por ejemplo «<h1>Título</h1>» por «<h2>Título</h2>»).`;
+    }
+  }
+  return null;
+}
+
 export type CambioContenido =
   | { accion: "quitar_spam"; postId?: number; menuItemId?: number }
   | { accion: "reemplazar_texto"; postId: number; buscar: string; reemplazar: string }
@@ -191,10 +223,17 @@ export async function cambiarContenido(s: SesionWp, dominio: string, c: CambioCo
   if (!postId) return { ok: false, detalle: "Falta postId o menuItemId." };
   const cambiar = (v: string) => (c.accion === "quitar_spam" ? quitarOcultos(v, dominio) : v.split(c.buscar).join(c.reemplazar));
 
+  const freno = (textos: string[]) => (c.accion === "reemplazar_texto" ? frenoReemplazo(textos, c.buscar, c.reemplazar) : null);
+  const nada = (donde: string) => `No había nada para cambiar en ${donde}.${c.accion === "reemplazar_texto" && /&lt;|&gt;/.test(c.buscar) ? " Escribí < y > tal cual, no &lt; ni &gt;." : ""}`;
+
   const doc = await documentoElementor(s, postId);
   if (doc) {
+    const textos: string[] = [];
+    editarTextos(doc.elementos, (v) => { textos.push(v); return v; });
+    const f = freno(textos);
+    if (f) return { ok: false, detalle: f };
     const { elementos, cambios } = editarTextos(doc.elementos, (v) => cambiar(v));
-    if (cambios.length === 0) return { ok: false, detalle: "No había nada para cambiar en esa página de Elementor." };
+    if (cambios.length === 0) return { ok: false, detalle: nada("esa página de Elementor") };
     const r = await s.ajax({
       action: "elementor_ajax", _nonce: doc.nonce, editor_post_id: String(postId), initial_document_id: String(postId),
       actions: jsonSinEtiquetas({ g: { action: "save_builder", data: { status: doc.estado, elements: elementos } } }),
@@ -218,8 +257,10 @@ export async function cambiarContenido(s: SesionWp, dominio: string, c: CambioCo
   const q = p.status === 200 ? p : await s.get(`/wp-json/wp/v2/posts/${postId}?context=edit&_fields=id,content`);
   const antes = (q.json as { content?: { raw?: string } } | null)?.content?.raw;
   if (typeof antes !== "string") return { ok: false, detalle: `No encontré la página o entrada ${postId}.` };
+  const f = freno([antes]);
+  if (f) return { ok: false, detalle: f };
   const despues = cambiar(antes);
-  if (despues === antes) return { ok: false, detalle: "No había nada para cambiar en esa página." };
+  if (despues === antes) return { ok: false, detalle: nada("esa página") };
   const u = await s.send("POST", `/wp-json/wp/v2/${base}/${postId}`, { content: despues });
   if (u.status !== 200) return { ok: false, detalle: `WordPress no guardó (${u.status}).`, respaldo: { postId, antes } };
   return { ok: true, detalle: `${base === "pages" ? "Página" : "Entrada"} ${postId} actualizada (WordPress guarda la revisión).`, respaldo: { postId, antes } };

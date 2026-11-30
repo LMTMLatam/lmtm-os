@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editarTextos, jsonSinEtiquetas, quitarOcultos } from "../services/wordpress.js";
+import { editarTextos, frenoReemplazo, jsonSinEtiquetas, quitarOcultos } from "../services/wordpress.js";
 import { accionDesdeParametros, describir } from "../services/hostinger.js";
 
 const SPAM = `<div style="position: absolute; left: -7566px;"><p>Las tragamonedas ofrecen grandes emociones y, con <a href="https://xbet-bolivia.com/" rel="dofollow">1xbet bolivia</a>, puedes registrarte.</p></div>`;
@@ -63,5 +63,28 @@ describe("JSON sin etiquetas (firewall de Hostinger)", () => {
     const j = jsonSinEtiquetas(o);
     expect(j).not.toMatch(/[<>]/);
     expect(JSON.parse(j)).toEqual(o);
+  });
+});
+
+describe("freno de reemplazar_texto (SANTA ROSA, 30/11)", () => {
+  const home = `[vc_row][vc_column][vc_column_text]<h1><span style="color: #ffffff;">Calidad y excelencia en ejecución</span></h1><p>Somos una empresa<br />dedicada a la extracción.</p>[/vc_column_text][/vc_column][/vc_row][vc_row]<h1>Nuestras Plantas</h1>[/vc_row]`;
+
+  it("frena el cambio en masa que rompió la home", () => {
+    expect(frenoReemplazo([home], "<h1>", "<h2>")).toMatch(/aparece 2 veces/);
+  });
+
+  it("frena el cambio que deja una etiqueta sin cerrar", () => {
+    expect(frenoReemplazo([home], "<h1>Nuestras", "<h2>Nuestras")).toMatch(/<h1>|<h2>/);
+    expect(frenoReemplazo([home], "[/vc_column_text]", "")).toMatch(/\[vc_column_text\]/);
+  });
+
+  it("deja pasar el cambio único y parejo", () => {
+    expect(frenoReemplazo([home], "<h1>Nuestras Plantas</h1>", "<h2>Nuestras Plantas</h2>")).toBeNull();
+    expect(frenoReemplazo([home], "dedicada a la extracción", "dedicada a la extracción de arena")).toBeNull();
+    expect(frenoReemplazo([home, "<p>otro widget</p>"], "otro widget", "")).toBeNull();
+  });
+
+  it("cuenta las veces entre todos los widgets de Elementor", () => {
+    expect(frenoReemplazo(["<p>Tel 341</p>", "<p>Tel 341</p>"], "Tel 341", "Tel 0341")).toMatch(/aparece 2 veces/);
   });
 });
