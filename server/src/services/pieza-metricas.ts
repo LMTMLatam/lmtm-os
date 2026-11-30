@@ -13,7 +13,8 @@
 
 import type { Db } from "@paperclipai/db";
 import { adsConnections, agentDeliverables, clients, hooks, organicPostInsights, organicPosts, piezaMetricas } from "@paperclipai/db";
-import { and, desc, eq, gt, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, sql } from "drizzle-orm";
+import { KINDS_GENERADOS } from "./contenido-generado.js";
 import { engagementDe } from "./organico-aprendizaje.js";
 import { mediana } from "./contenido-analisis.js";
 
@@ -84,9 +85,12 @@ export function ganadorDePiezas(piezas: PiezaMedida[]): Array<{ dimension: strin
   return out;
 }
 
-/** Puro. Un solo reel en la ventana de la tarea: esa es la pieza. Dos o ninguno: no se adivina. */
-export function posteoDeLaTarea<T extends { createdTime: Date | null; postType: string | null }>(posts: T[], fechaTarea: Date): T | null {
-  const candidatos = posts.filter((p) => p.createdTime && /reel|video/i.test(p.postType ?? "") && p.createdTime.getTime() >= fechaTarea.getTime() - DIA && p.createdTime.getTime() <= fechaTarea.getTime() + 2 * DIA);
+/**
+ * Puro. Un solo posteo de ese formato en la ventana de la tarea: esa es la pieza. Dos o ninguno: no se adivina.
+ * Un video se busca entre los reels; una placa o carrusel, entre lo que no es video.
+ */
+export function posteoDeLaTarea<T extends { createdTime: Date | null; postType: string | null }>(posts: T[], fechaTarea: Date, esVideo = true): T | null {
+  const candidatos = posts.filter((p) => p.createdTime && /reel|video/i.test(p.postType ?? "") === esVideo && p.createdTime.getTime() >= fechaTarea.getTime() - DIA && p.createdTime.getTime() <= fechaTarea.getTime() + 2 * DIA);
   return candidatos.length === 1 ? candidatos[0]! : null;
 }
 
@@ -131,23 +135,31 @@ export async function vincularPieza(db: Db, deliverableId: string, permalink: st
   return { ok: true };
 }
 
-/** Las piezas con tarea de ClickUp ya salida se vinculan solas, si hay certeza. */
+/**
+ * Las piezas con tarea de ClickUp ya salida se vinculan solas, si hay certeza. Desde el 30/11 también las placas
+ * y carruseles (antes solo los videos del Productor: en un mes se midió 1 pieza de 84).
+ */
 async function vincularPorTarea(db: Db, desde: Date): Promise<number> {
   const { getRedesCalendar } = await import("./clickup-sync.js");
-  const filas = await db.select({ id: agentDeliverables.id, clientId: agentDeliverables.clientId, metadata: agentDeliverables.metadata, createdAt: agentDeliverables.createdAt })
+  const filas = await db.select({ id: agentDeliverables.id, kind: agentDeliverables.kind, clientId: agentDeliverables.clientId, metadata: agentDeliverables.metadata, createdAt: agentDeliverables.createdAt })
     .from(agentDeliverables)
-    .where(and(eq(agentDeliverables.kind, "video"), sql`${agentDeliverables.metadata}->>'via' = 'productor-video'`, sql`${agentDeliverables.metadata}->>'taskId' is not null`, sql`${agentDeliverables.metadata}->>'postId' is null`, gte(agentDeliverables.createdAt, desde)));
+    .where(and(inArray(agentDeliverables.kind, KINDS_GENERADOS), sql`${agentDeliverables.metadata}->>'taskId' is not null`, sql`${agentDeliverables.metadata}->>'postId' is null`, gte(agentDeliverables.createdAt, desde)));
   let hechas = 0;
+  // El calendario se lee de ClickUp una vez por cliente y por vuelta, no una por pieza.
+  const calendarios = new Map<string, Awaited<ReturnType<typeof getRedesCalendar>>>();
   for (const f of filas) {
     if (!f.clientId) continue;
     const m = (f.metadata ?? {}) as Record<string, unknown>;
-    const items = await getRedesCalendar(db, f.clientId, f.createdAt.getTime(), Date.now() + DIA).catch(() => null);
-    const tarea = items?.find((t) => t.id === m.taskId && t.published);
+    if (!calendarios.has(f.clientId)) calendarios.set(f.clientId, await getRedesCalendar(db, f.clientId, desde.getTime(), Date.now() + DIA).catch(() => null));
+    const tarea = calendarios.get(f.clientId)?.find((t) => t.id === m.taskId && t.published);
     if (!tarea) continue;
     const posts = await db.select({ id: organicPosts.id, createdTime: organicPosts.createdTime, postType: organicPosts.postType, permalink: organicPosts.permalinkUrl })
       .from(organicPosts).where(and(eq(organicPosts.clientId, f.clientId), gte(organicPosts.createdTime, f.createdAt), sql`${organicPosts.permalinkUrl} like '%instagram.com%'`));
-    const post = posteoDeLaTarea(posts, new Date(tarea.date));
+    const post = posteoDeLaTarea(posts, new Date(tarea.date), f.kind === "video");
     if (!post) continue;
+    // La versión de Instagram y la de Facebook de una placa son dos entregables de la misma tarea: el posteo va a uno solo.
+    const [yaTomado] = await db.select({ id: agentDeliverables.id }).from(agentDeliverables).where(sql`${agentDeliverables.metadata}->>'postId' = ${post.id}`).limit(1);
+    if (yaTomado) continue;
     await db.update(agentDeliverables).set({ metadata: { ...m, postId: post.id, postLink: post.permalink } }).where(eq(agentDeliverables.id, f.id));
     hechas++;
   }
@@ -160,7 +172,7 @@ export async function medirPiezas(db: Db): Promise<{ vinculadas: number; medidas
   const vinculadas = await vincularPorTarea(db, desde);
   const piezas = await db.select({ id: agentDeliverables.id, clientId: agentDeliverables.clientId, postId: sql<string>`${agentDeliverables.metadata}->>'postId'` })
     .from(agentDeliverables)
-    .where(and(eq(agentDeliverables.kind, "video"), sql`${agentDeliverables.metadata}->>'postId' is not null`, gte(agentDeliverables.createdAt, desde)));
+    .where(and(inArray(agentDeliverables.kind, KINDS_GENERADOS), sql`${agentDeliverables.metadata}->>'postId' is not null`, gte(agentDeliverables.createdAt, desde)));
   let medidas = 0;
   for (const p of piezas) {
     const [post] = await db.select({ id: organicPosts.id, createdTime: organicPosts.createdTime, connectionId: organicPosts.connectionId, pageId: organicPosts.pageId }).from(organicPosts).where(eq(organicPosts.id, p.postId)).limit(1);
@@ -211,7 +223,7 @@ export async function queRepetir(db: Db, clientId: string, nicho: string | null)
     .from(piezaMetricas)
     .innerJoin(agentDeliverables, eq(agentDeliverables.id, piezaMetricas.deliverableId))
     .innerJoin(clients, eq(clients.id, piezaMetricas.clientId))
-    .where(and(eq(piezaMetricas.momento, "7d"), nicho ? eq(clients.industry, nicho) : eq(piezaMetricas.clientId, clientId)))
+    .where(and(eq(piezaMetricas.momento, "7d"), eq(agentDeliverables.kind, "video"), nicho ? eq(clients.industry, nicho) : eq(piezaMetricas.clientId, clientId)))
     .limit(200).catch(() => []);
   const aPieza = (f: (typeof medidas)[number]): PiezaMedida => {
     const m = (f.metadata ?? {}) as Partial<PiezaMedida>;

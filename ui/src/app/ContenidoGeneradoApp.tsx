@@ -108,7 +108,7 @@ export function ContenidoGeneradoApp() {
     (!cliente || p.clientId === cliente)
     && (!herramienta || p.gasto?.some((g) => g.herramienta === herramienta))
     && (!texto || p.titulo.toLowerCase().includes(texto) || (p.cliente ?? "").toLowerCase().includes(texto))
-    && (!sinValidar || (p.kind === "video" && !p.veredicto)));
+    && (!sinValidar || !p.veredicto));
 
   return (
     <>

@@ -189,7 +189,7 @@ function DecisionesDePauta({ decisiones }: { decisiones: Decision[] }) {
   );
 }
 
-/** Videos de los agentes sin veredicto (30 días, como el aviso de Hoy). «Sirven todas» pide confirmar en el lugar. */
+/** Piezas (videos, placas, carruseles, imágenes) sin veredicto (30 días, como el aviso de Hoy). «Sirven todas» pide confirmar en el lugar. */
 function PiezasSinVeredicto() {
   const qc = useQueryClient();
   const q = useQuery({
@@ -197,7 +197,7 @@ function PiezasSinVeredicto() {
     queryFn: () => api.get<{ piezas: PiezaGenerada[] }>("/contenido/generado?dias=30"),
     staleTime: 60_000,
   });
-  const piezas = (q.data?.piezas ?? []).filter((p) => p.kind === "video" && !p.veredicto);
+  const piezas = (q.data?.piezas ?? []).filter((p) => !p.veredicto);
   const [confirmando, setConfirmando] = useState(false);
   const [fallas, setFallas] = useState<string[]>([]);
   const todas = useMutation({

@@ -235,13 +235,15 @@ export function videoRoutes(db: Db): Router {
     res.json(estadoDeTarea(String(req.params.id)));
   });
 
-  // GET /api/contenido/para-validar — videos de los agentes sin veredicto (30 días): el aviso de Hoy (plan 17/11, fase 4).
+  // GET /api/contenido/para-validar — piezas sin veredicto (30 días): el aviso de Hoy (plan 17/11, fase 4).
+  // Desde el 30/11 cuenta lo mismo que lista Pendientes: videos, placas, carruseles e imágenes (antes solo videos:
+  // en un mes hubo 3 veredictos sobre 84 piezas). El campo se sigue llamando `videos`.
   router.get("/contenido/para-validar", async (req, res) => {
     assertMiembro(req);
-    const { AGENTE_EDITOR, AGENTE_PRODUCTOR } = await import("../services/video-agente.js");
+    const { KINDS_GENERADOS } = await import("../services/contenido-generado.js");
     const [f] = await db.select({ n: sql<number>`count(*)::int`, desde: sql<string | null>`min(${agentDeliverables.createdAt})::text` })
-      .from(agentDeliverables).innerJoin(agents, eq(agents.id, agentDeliverables.agentId))
-      .where(and(eq(agentDeliverables.kind, "video"), inArray(agents.name, [AGENTE_PRODUCTOR, AGENTE_EDITOR]),
+      .from(agentDeliverables)
+      .where(and(inArray(agentDeliverables.kind, KINDS_GENERADOS),
         sql`${agentDeliverables.metadata}->'veredicto' is null`, sql`${agentDeliverables.createdAt} > now() - interval '30 days'`));
     res.json({ videos: Number(f?.n ?? 0), desde: f?.desde ?? null });
   });

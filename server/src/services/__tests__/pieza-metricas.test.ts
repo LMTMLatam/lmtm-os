@@ -36,6 +36,13 @@ describe("el lazo de medición de las piezas", () => {
     expect(posteoDeLaTarea([{ createdTime: new Date("2026-11-10T14:00:00Z"), postType: "photo" }], f)).toBeNull();
     expect(posteoDeLaTarea([{ createdTime: null, postType: "reel" }], f)).toBeNull();
   });
+  it("una placa se busca entre lo que no es video", () => {
+    const f = new Date("2026-11-10T12:00:00Z");
+    const foto = { createdTime: new Date("2026-11-10T14:00:00Z"), postType: "photo" };
+    const reel = { createdTime: new Date("2026-11-10T15:00:00Z"), postType: "reel" };
+    expect(posteoDeLaTarea([foto, reel], f, false)).toBe(foto);
+    expect(posteoDeLaTarea([foto, { ...foto, postType: "carousel" }], f, false)).toBeNull();
+  });
   it("«te escriben cuando estás cerrado» solo donde hay turnos, pedidos, reservas o consultas", () => {
     expect(TENSION_POR_RUBRO["turismo-hoteleria"]?.cerrado).toBe(true);
     expect(TENSION_POR_RUBRO["industria-b2b"]?.cerrado).toBe(false);
