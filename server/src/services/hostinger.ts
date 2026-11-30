@@ -50,15 +50,17 @@ export type AccionWeb =
   // Contenido (08/11/26): por sesión de administrador con el link temporal de Hostinger.
   | { accion: "quitar_spam"; postId?: number; menuItemId?: number }
   | { accion: "reemplazar_texto"; postId: number; buscar: string; reemplazar: string }
-  | { accion: "bajar_administrador"; userId: number };
+  | { accion: "bajar_administrador"; userId: number }
+  // Vuelve atrás un reemplazar_texto ya hecho (30/11: no había forma de deshacer el de SANTA ROSA).
+  | { accion: "deshacer"; actionId: string };
 
 export const ACCIONES_WEB = [
   "actualizar_plugins", "actualizar_temas", "desactivar_plugin", "actualizar_wordpress",
   "instalar_ssl", "forzar_https", "crear_redireccion", "purgar_cache", "version_php",
-  "quitar_spam", "reemplazar_texto", "bajar_administrador",
+  "quitar_spam", "reemplazar_texto", "bajar_administrador", "deshacer",
 ] as const;
 
-const DE_CONTENIDO = new Set(["quitar_spam", "reemplazar_texto", "bajar_administrador"]);
+const DE_CONTENIDO = new Set(["quitar_spam", "reemplazar_texto", "bajar_administrador", "deshacer"]);
 
 export interface PayloadAccionWeb {
   clientId: string;
@@ -389,6 +391,12 @@ export function accionDesdeParametros(p: Record<string, unknown>): AccionWeb | s
       const userId = Number(p.userId);
       return Number.isInteger(userId) && userId > 0 ? { accion: "bajar_administrador", userId } : "Pasá `userId` (de get_web_contenido con administradores=true).";
     }
+    case "deshacer": {
+      const actionId = texto(p.actionId);
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actionId)
+        ? { accion: "deshacer", actionId }
+        : "Pasá `actionId`: el id del reemplazar_texto a deshacer (lo devuelve la herramienta al hacerlo).";
+    }
     default:
       return `Acción desconocida. Las que hay: ${ACCIONES_WEB.join(", ")}.`;
   }
@@ -525,6 +533,7 @@ export function describir(a: AccionWeb): string {
     case "quitar_spam": return a.menuItemId ? `borrar el ítem de menú ${a.menuItemId} (spam oculto)` : `quitar el spam oculto de la página ${a.postId}`;
     case "reemplazar_texto": return `en la página ${a.postId}, cambiar «${a.buscar.slice(0, 60)}» por «${a.reemplazar.slice(0, 60) || "(nada)"}»`;
     case "bajar_administrador": return `sacarle el rol de administrador al usuario ${a.userId} (pasa a suscriptor)`;
+    case "deshacer": return `deshacer el cambio de texto ${a.actionId}`;
   }
 }
 
@@ -549,6 +558,7 @@ export function pedidoDeAccion(w: WebHostinger, wp: InstalacionWp | null, a: Acc
     case "version_php": return { method: "PATCH", path: `${base(w)}/php/version`, body: { version: a.version } };
     case "quitar_spam":
     case "reemplazar_texto":
+    case "deshacer":
     case "bajar_administrador": return "Es un cambio de contenido: va por sesión de WordPress, no por la API de Hostinger.";
   }
 }
@@ -560,14 +570,31 @@ export async function ejecutarCambioWeb(db: Db, p: PayloadAccionWeb, agentId: st
     if ("error" in r) return { ok: false, detalle: r.error };
     if (DE_CONTENIDO.has(p.accion.accion)) {
       if (!r.wp) return { ok: false, detalle: "La web no figura como WordPress en Hostinger." };
-      const { abrirSesion, cambiarContenido } = await import("./wordpress.js");
+      const { abrirSesion, cambiarContenido, deshacerReemplazo } = await import("./wordpress.js");
+      if (p.accion.accion === "deshacer") {
+        // Solo un reemplazar_texto que salió bien, de esta misma web y de este cliente.
+        const [orig] = await db.select({ detail: agentActions.detail }).from(agentActions)
+          .where(and(eq(agentActions.id, p.accion.actionId), eq(agentActions.clientId, p.clientId), eq(agentActions.entityId, r.web.domain), eq(agentActions.kind, "web_reemplazar_texto")))
+          .limit(1);
+        const d = orig?.detail as { ok?: boolean; accion?: { buscar?: string; reemplazar?: string }; respaldo?: Record<string, unknown> | null } | undefined;
+        if (!d?.ok || typeof d.accion?.buscar !== "string" || typeof d.accion.reemplazar !== "string" || !d.respaldo) {
+          return { ok: false, detalle: `No hay un cambio de texto hecho con ese id en ${r.web.domain}.` };
+        }
+        const c = await deshacerReemplazo(await abrirSesion(await linkDeAcceso(r.web, r.wp)), { buscar: d.accion.buscar, reemplazar: d.accion.reemplazar }, d.respaldo);
+        await db.insert(agentActions).values({
+          clientId: p.clientId, agentId, kind: "web_deshacer",
+          entityType: "web", entityId: r.web.domain, detail: { accion: p.accion, justificacion: p.justificacion, ok: c.ok },
+        }).catch(() => {});
+        return c;
+      }
       const sesion = await abrirSesion(await linkDeAcceso(r.web, r.wp));
       const c = await cambiarContenido(sesion, r.web.domain, p.accion as never);
-      await db.insert(agentActions).values({
+      const fila = await db.insert(agentActions).values({
         clientId: p.clientId, agentId, kind: `web_${p.accion.accion}`,
         entityType: "web", entityId: r.web.domain, detail: { accion: p.accion, justificacion: p.justificacion, ok: c.ok, respaldo: c.respaldo ?? null },
-      }).catch(() => {});
-      return { ok: c.ok, detalle: c.detalle };
+      }).returning({ id: agentActions.id }).then((f) => f[0]?.id ?? null).catch(() => null);
+      const vuelta = c.ok && fila && p.accion.accion === "reemplazar_texto" ? ` Para volver atrás: accion "deshacer" con actionId "${fila}".` : "";
+      return { ok: c.ok, detalle: c.detalle + vuelta };
     }
     const pedido = pedidoDeAccion(r.web, r.wp, p.accion);
     if (typeof pedido === "string") return { ok: false, detalle: pedido };

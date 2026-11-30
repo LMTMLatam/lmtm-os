@@ -79,6 +79,7 @@ const CAMBIOS_WEB: Record<string, [string, string, string]> = {
   purgar_cache: ["Limpió la caché de la web", "Limpiamos la caché de tu web", "Limpiar la caché de la web"],
   version_php: ["Actualizó la versión de PHP", "Actualizamos el servidor de tu web", "Actualizar la versión de PHP"],
   reemplazar_texto: ["Corrigió un texto de la web", "Corregimos un texto de tu web", "Corregir un texto de la web"],
+  deshacer: ["Volvió atrás un cambio de texto de la web", "Volvimos atrás un cambio de texto de tu web", "Volver atrás un cambio de texto de la web"],
   bajar_administrador: ["Le sacó permisos de administrador a un usuario sospechoso", "Le sacamos permisos de administrador a un usuario sospechoso de tu web", "Sacarle permisos de administrador a un usuario sospechoso"],
 };
 const verbo = (v: keyof typeof VERBOS, f: Forma) => VERBOS[v][f === "hizo" ? 0 : f === "hicimos" ? 1 : 2];

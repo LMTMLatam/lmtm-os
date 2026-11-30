@@ -16,7 +16,7 @@ describe("qué hace un agente solo (20/11)", () => {
     expect(seHaceSola("proponer_cambio_web", { accion: "bajar_administrador" })).toBe(false);
   });
   it("en las webs, lo que arregla sin apagar; WordPress mayor, PHP y código esperan", () => {
-    for (const a of ["quitar_spam", "reemplazar_texto", "crear_redireccion", "instalar_ssl", "forzar_https", "purgar_cache", "actualizar_plugins", "actualizar_temas"]) {
+    for (const a of ["quitar_spam", "reemplazar_texto", "crear_redireccion", "instalar_ssl", "forzar_https", "purgar_cache", "actualizar_plugins", "actualizar_temas", "deshacer"]) {
       expect(seHaceSola("proponer_cambio_web", { accion: a }), a).toBe(true);
     }
     expect(seHaceSola("proponer_cambio_web", { accion: "actualizar_wordpress" })).toBe(true);

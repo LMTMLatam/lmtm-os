@@ -190,6 +190,65 @@ export function frenoReemplazo(textos: string[], buscar: string, reemplazar: str
   return null;
 }
 
+/**
+ * Lo que hay que volver a escribir para deshacer un reemplazar_texto, o null si el texto ya no es el que dejó ese
+ * cambio (alguien lo tocó después: volver atrás pisaría lo nuevo). Pura.
+ */
+export function textoAnterior(actual: string, antes: string, buscar: string, reemplazar: string): string | null {
+  return actual === antes.split(buscar).join(reemplazar) ? antes : null;
+}
+
+type RespaldoTexto = { postId?: number; antes?: string; cambios?: Array<{ elemento: string; campo: string; antes: string }> };
+
+/**
+ * Deshace un reemplazar_texto ya hecho, con el respaldo que quedó en agent_actions. Vuelve al texto exacto de antes
+ * (sin pasar por frenoReemplazo: restaura, no inventa) y solo si la página sigue como la dejó ese cambio.
+ */
+export async function deshacerReemplazo(s: SesionWp, original: { buscar: string; reemplazar: string }, respaldo: RespaldoTexto): Promise<{ ok: boolean; detalle: string }> {
+  const postId = respaldo.postId;
+  if (!postId) return { ok: false, detalle: "Ese cambio no guardó de qué página era: no se puede deshacer solo." };
+  const tocado = "La página cambió después de ese cambio: deshacerlo pisaría lo nuevo. Revisala a mano (WordPress y Elementor guardan sus revisiones).";
+
+  if (respaldo.cambios?.length) {
+    const doc = await documentoElementor(s, postId);
+    if (!doc) return { ok: false, detalle: `La página ${postId} ya no es de Elementor: no se puede deshacer sola.` };
+    const anteriores = new Map(respaldo.cambios.map((x) => [`${x.elemento}:${x.campo}`, x.antes]));
+    let conflicto = false;
+    const { elementos, cambios } = editarTextos(doc.elementos, (v, e, campo) => {
+      const antes = anteriores.get(`${e.id}:${campo}`);
+      if (antes === undefined) return v;
+      const vuelve = textoAnterior(v, antes, original.buscar, original.reemplazar);
+      if (vuelve === null) { conflicto = true; return v; }
+      return vuelve;
+    });
+    if (conflicto || cambios.length !== anteriores.size) return { ok: false, detalle: tocado };
+    const r = await guardarElementor(s, doc, postId, elementos);
+    if (!r.ok) return { ok: false, detalle: r.detalle };
+    return { ok: true, detalle: `Página ${postId}: ${cambios.length} texto(s) vueltos a como estaban (Elementor).` };
+  }
+
+  if (typeof respaldo.antes !== "string") return { ok: false, detalle: "Ese cambio no guardó el texto anterior: no se puede deshacer solo." };
+  const p = await s.get(`/wp-json/wp/v2/pages/${postId}?context=edit&_fields=id,content`);
+  const base = p.status === 200 ? "pages" : "posts";
+  const q = p.status === 200 ? p : await s.get(`/wp-json/wp/v2/posts/${postId}?context=edit&_fields=id,content`);
+  const actual = (q.json as { content?: { raw?: string } } | null)?.content?.raw;
+  if (typeof actual !== "string") return { ok: false, detalle: `No encontré la página o entrada ${postId}.` };
+  const vuelve = textoAnterior(actual, respaldo.antes, original.buscar, original.reemplazar);
+  if (vuelve === null) return { ok: false, detalle: tocado };
+  const u = await s.send("POST", `/wp-json/wp/v2/${base}/${postId}`, { content: vuelve });
+  if (u.status !== 200) return { ok: false, detalle: `WordPress no guardó (${u.status}).` };
+  return { ok: true, detalle: `${base === "pages" ? "Página" : "Entrada"} ${postId} vuelta a como estaba.` };
+}
+
+async function guardarElementor(s: SesionWp, doc: { nonce: string; estado: string }, postId: number, elementos: Elemento[]): Promise<{ ok: boolean; detalle: string }> {
+  const r = await s.ajax({
+    action: "elementor_ajax", _nonce: doc.nonce, editor_post_id: String(postId), initial_document_id: String(postId),
+    actions: jsonSinEtiquetas({ g: { action: "save_builder", data: { status: doc.estado, elements: elementos } } }),
+  });
+  const ok = (r.json as { data?: { responses?: { g?: { success?: boolean } } } })?.data?.responses?.g?.success === true;
+  return { ok, detalle: ok ? "" : `Elementor no guardó (${r.status}): ${r.text.replace(/<[^>]+>/g, " ").replace(/ +/g, " ").trim().slice(0, 200)}` };
+}
+
 export type CambioContenido =
   | { accion: "quitar_spam"; postId?: number; menuItemId?: number }
   | { accion: "reemplazar_texto"; postId: number; buscar: string; reemplazar: string }
@@ -234,12 +293,8 @@ export async function cambiarContenido(s: SesionWp, dominio: string, c: CambioCo
     if (f) return { ok: false, detalle: f };
     const { elementos, cambios } = editarTextos(doc.elementos, (v) => cambiar(v));
     if (cambios.length === 0) return { ok: false, detalle: nada("esa página de Elementor") };
-    const r = await s.ajax({
-      action: "elementor_ajax", _nonce: doc.nonce, editor_post_id: String(postId), initial_document_id: String(postId),
-      actions: jsonSinEtiquetas({ g: { action: "save_builder", data: { status: doc.estado, elements: elementos } } }),
-    });
-    const ok = (r.json as { data?: { responses?: { g?: { success?: boolean } } } })?.data?.responses?.g?.success === true;
-    if (!ok) return { ok: false, detalle: `Elementor no guardó (${r.status}): ${r.text.replace(/<[^>]+>/g, " ").replace(/ +/g, " ").trim().slice(0, 200)}`, respaldo: { postId, elementos: doc.elementos } };
+    const r = await guardarElementor(s, doc, postId, elementos);
+    if (!r.ok) return { ok: false, detalle: r.detalle, respaldo: { postId, elementos: doc.elementos } };
     // Verificación: se vuelve a leer y el cambio tiene que estar.
     const despues = await documentoElementor(s, postId);
     const quedo = despues ? editarTextos(despues.elementos, (v) => cambiar(v)).cambios.length === 0 : false;

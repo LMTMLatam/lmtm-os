@@ -348,7 +348,8 @@ const CORE_TOOLS: ToolDef[] = [
         properties: {
           clientId: { type: "string" },
           dominio: { type: "string" },
-          accion: { type: "string", enum: ["actualizar_plugins", "actualizar_temas", "desactivar_plugin", "actualizar_wordpress", "instalar_ssl", "forzar_https", "crear_redireccion", "purgar_cache", "version_php", "quitar_spam", "reemplazar_texto", "bajar_administrador"] },
+          accion: { type: "string", enum: ["actualizar_plugins", "actualizar_temas", "desactivar_plugin", "actualizar_wordpress", "instalar_ssl", "forzar_https", "crear_redireccion", "purgar_cache", "version_php", "quitar_spam", "reemplazar_texto", "bajar_administrador", "deshacer"] },
+          actionId: { type: "string", description: "Para accion=deshacer: el id que devolvió el reemplazar_texto. Vuelve la página a como estaba; se niega si la tocaron después." },
           plugins: { type: "array", items: { type: "string" } },
           temas: { type: "array", items: { type: "string" } },
           plugin: { type: "string" },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editarTextos, frenoReemplazo, jsonSinEtiquetas, quitarOcultos } from "../services/wordpress.js";
+import { editarTextos, frenoReemplazo, jsonSinEtiquetas, quitarOcultos, textoAnterior } from "../services/wordpress.js";
 import { accionDesdeParametros, describir } from "../services/hostinger.js";
 
 const SPAM = `<div style="position: absolute; left: -7566px;"><p>Las tragamonedas ofrecen grandes emociones y, con <a href="https://xbet-bolivia.com/" rel="dofollow">1xbet bolivia</a>, puedes registrarte.</p></div>`;
@@ -86,5 +86,19 @@ describe("freno de reemplazar_texto (SANTA ROSA, 30/11)", () => {
 
   it("cuenta las veces entre todos los widgets de Elementor", () => {
     expect(frenoReemplazo(["<p>Tel 341</p>", "<p>Tel 341</p>"], "Tel 341", "Tel 0341")).toMatch(/aparece 2 veces/);
+  });
+});
+
+describe("deshacer un reemplazar_texto", () => {
+  it("devuelve el texto de antes si la página sigue como la dejó el cambio", () => {
+    const antes = "<h1>Uno</h1><h1>Dos</h1>";
+    expect(textoAnterior("<h2>Uno</h1><h2>Dos</h1>", antes, "<h1>", "<h2>")).toBe(antes);
+  });
+  it("se niega si alguien tocó la página después", () => {
+    expect(textoAnterior("<h2>Uno</h1> y algo nuevo", "<h1>Uno</h1>", "<h1>", "<h2>")).toBeNull();
+  });
+  it("pide el id del cambio", () => {
+    expect(typeof accionDesdeParametros({ accion: "deshacer" })).toBe("string");
+    expect(accionDesdeParametros({ accion: "deshacer", actionId: "9aad0bf7-0000-4000-8000-000000000000" })).toEqual({ accion: "deshacer", actionId: "9aad0bf7-0000-4000-8000-000000000000" });
   });
 });

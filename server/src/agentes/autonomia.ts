@@ -14,7 +14,7 @@
 // mayor, versión de PHP, cambios de código). Puro.
 
 const PAUTA_SOLA = new Set(["add_negative_keywords", "add_keywords_google"]);
-const WEB_SOLA = new Set(["quitar_spam", "reemplazar_texto", "crear_redireccion", "instalar_ssl", "forzar_https", "purgar_cache", "actualizar_plugins", "actualizar_temas"]);
+const WEB_SOLA = new Set(["quitar_spam", "reemplazar_texto", "crear_redireccion", "instalar_ssl", "forzar_https", "purgar_cache", "actualizar_plugins", "actualizar_temas", "deshacer"]);
 
 export function seHaceSola(tool: string, params: Record<string, unknown>): boolean {
   if (PAUTA_SOLA.has(tool)) return true;

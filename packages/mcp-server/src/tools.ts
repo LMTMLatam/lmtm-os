@@ -1694,11 +1694,12 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
     ),
     makeTool(
       "lmtmCambioWeb",
-      "PROPONE un cambio en la web del cliente en Hostinger; se ejecuta solo cuando una persona lo aprueba. accion: actualizar_plugins (plugins), actualizar_temas (temas), desactivar_plugin (plugin), actualizar_wordpress (soloMenor), instalar_ssl, forzar_https, crear_redireccion (desde, hacia), purgar_cache, version_php (version), quitar_spam (postId o menuItemId), reemplazar_texto (postId, buscar, reemplazar), bajar_administrador (userId). justificacion obligatoria: vulnerabilidad o problema, qué se arregla y qué riesgo tiene.",
+      "PROPONE un cambio en la web del cliente en Hostinger; se ejecuta solo cuando una persona lo aprueba. accion: actualizar_plugins (plugins), actualizar_temas (temas), desactivar_plugin (plugin), actualizar_wordpress (soloMenor), instalar_ssl, forzar_https, crear_redireccion (desde, hacia), purgar_cache, version_php (version), quitar_spam (postId o menuItemId), reemplazar_texto (postId, buscar, reemplazar), bajar_administrador (userId), deshacer (actionId: el id que devolvió un reemplazar_texto; vuelve la página a como estaba y se niega si la tocaron después). justificacion obligatoria: vulnerabilidad o problema, qué se arregla y qué riesgo tiene.",
       z.object({
         clientId: z.string().min(1),
         dominio: z.string().optional(),
-        accion: z.enum(["actualizar_plugins", "actualizar_temas", "desactivar_plugin", "actualizar_wordpress", "instalar_ssl", "forzar_https", "crear_redireccion", "purgar_cache", "version_php", "quitar_spam", "reemplazar_texto", "bajar_administrador"]),
+        accion: z.enum(["actualizar_plugins", "actualizar_temas", "desactivar_plugin", "actualizar_wordpress", "instalar_ssl", "forzar_https", "crear_redireccion", "purgar_cache", "version_php", "quitar_spam", "reemplazar_texto", "bajar_administrador", "deshacer"]),
+        actionId: z.string().optional(),
         plugins: z.array(z.string()).optional(),
         temas: z.array(z.string()).optional(),
         plugin: z.string().optional(),
