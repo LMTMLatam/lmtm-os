@@ -52,7 +52,11 @@ function Medicion({ e }: { e: Entrada }) {
     <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
       {v && <span className={`font-semibold ${v.tono}`}>{v.texto}</span>}
       {desde?.posicion != null && hasta?.posicion != null && (
-        <span className="tabular-nums text-l-tinta-2">Posición {desde.posicion} → {hasta.posicion} · clics {num(desde.clics)} → {num(hasta.clics)}</span>
+        // GEO guarda { nombrado, posicion } (lugar en la respuesta de la IA), sin clics: el 30/11 eso dejó la sección en blanco.
+        <span className="tabular-nums text-l-tinta-2">
+          {e.area === "geo" ? "Lugar en la respuesta" : "Posición"} {desde.posicion} → {hasta.posicion}
+          {desde.clics != null && hasta.clics != null && <> · clics {num(desde.clics)} → {num(hasta.clics)}</>}
+        </span>
       )}
       {cplA != null && cplD != null && <span className="tabular-nums text-l-tinta-2">CPL del cliente ${num(cplA)} → ${num(cplD)}</span>}
     </div>
