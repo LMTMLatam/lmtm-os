@@ -676,15 +676,24 @@ export interface OportunidadSeo { consulta: string; pagina: string | null; posic
  * Búsquedas donde la web ya aparece pero abajo: posición 4 a 20 (de la parte
  * baja de la primera página a la segunda) con al menos 100 impresiones en 28
  * días. Son las que un contenido o una mejora de esa página puede subir. Puro.
+ * La búsqueda se mide sumando todas sus páginas, como seo_posiciones: el 30/11 una página secundaria de Luz y Fuerza
+ * MdP en el puesto 10 salía como oportunidad aunque la búsqueda estaba 3.ª con 1.073 clics por semana.
  */
 export function oportunidadesSeo(consultas: Array<{ clave: string; detalle: string | null; posicion: number | null; impresiones: number | null; clics: number | null }>, minImpresiones = 100): OportunidadSeo[] {
-  const mejor = new Map<string, OportunidadSeo>();
+  const por = new Map<string, { pagina: string | null; impPagina: number; pesada: number; impresiones: number; clics: number }>();
   for (const c of consultas) {
-    if (c.posicion == null || c.impresiones == null || c.posicion < 4 || c.posicion > 20 || c.impresiones < minImpresiones) continue;
-    const ya = mejor.get(c.clave);
-    if (!ya || c.impresiones > ya.impresiones) mejor.set(c.clave, { consulta: c.clave, pagina: c.detalle, posicion: c.posicion, impresiones: c.impresiones, clics: c.clics ?? 0 });
+    if (c.posicion == null || !c.impresiones) continue;
+    const x = por.get(c.clave) ?? { pagina: null, impPagina: -1, pesada: 0, impresiones: 0, clics: 0 };
+    x.pesada += c.posicion * c.impresiones;
+    x.impresiones += c.impresiones;
+    x.clics += c.clics ?? 0;
+    if (c.impresiones > x.impPagina) { x.pagina = c.detalle; x.impPagina = c.impresiones; }
+    por.set(c.clave, x);
   }
-  return [...mejor.values()].sort((a, b) => b.impresiones - a.impresiones);
+  return [...por]
+    .map(([consulta, x]) => ({ consulta, pagina: x.pagina, posicion: Math.round((x.pesada / x.impresiones) * 10) / 10, impresiones: x.impresiones, clics: x.clics }))
+    .filter((o) => o.posicion >= 4 && o.posicion <= 20 && o.impresiones >= minImpresiones)
+    .sort((a, b) => b.impresiones - a.impresiones);
 }
 
 /** Todo lo que se sabe de la web de un cliente, para agentes, Claude y la ficha. */

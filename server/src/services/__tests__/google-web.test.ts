@@ -96,7 +96,7 @@ describe("sumar una ventana", () => {
 });
 
 describe("oportunidades de búsqueda", () => {
-  it("posición 4 a 20 con impresiones; la mejor página por búsqueda", () => {
+  it("posición 4 a 20 con impresiones; la búsqueda sumando sus páginas, con la página principal", () => {
     const o = oportunidadesSeo([
       { clave: "aire acondicionado rosario", detalle: "/a", posicion: 8, impresiones: 500, clics: 4 },
       { clave: "aire acondicionado rosario", detalle: "/b", posicion: 12, impresiones: 120, clics: 0 },
@@ -104,7 +104,14 @@ describe("oportunidades de búsqueda", () => {
       { clave: "instalación split", detalle: "/c", posicion: 25, impresiones: 800, clics: 0 },
       { clave: "service aire", detalle: "/d", posicion: 6, impresiones: 50, clics: 0 },
     ]);
-    expect(o).toEqual([{ consulta: "aire acondicionado rosario", pagina: "/a", posicion: 8, impresiones: 500, clics: 4 }]);
+    expect(o).toEqual([{ consulta: "aire acondicionado rosario", pagina: "/a", posicion: 8.8, impresiones: 620, clics: 4 }]);
+  });
+
+  it("una página secundaria abajo no es oportunidad si la búsqueda ya está arriba (Luz y Fuerza MdP, 30/11)", () => {
+    expect(oportunidadesSeo([
+      { clave: "hotel luz y fuerza mar del plata", detalle: "/", posicion: 2.9, impresiones: 6800, clics: 1060 },
+      { clave: "hotel luz y fuerza mar del plata", detalle: "/reservas/", posicion: 10.4, impresiones: 307, clics: 4 },
+    ])).toEqual([]);
   });
 });
 
