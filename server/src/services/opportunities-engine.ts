@@ -15,7 +15,7 @@ import { and, eq, desc, isNull, gte, sql } from "drizzle-orm";
 import { aggInsights, dayStr, aiNarrative } from "./agency-ops.js";
 import { learningsForNiche } from "./learning-engine.js";
 import { topContent } from "./knowledge-graph.js";
-import { efemeridesProximasPorRubro } from "./efemerides.js";
+import { efemeridesProximasPorRubro, prioridadEfemeride } from "./efemerides.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { issueService } from "./issues.js";
 import { resolveTriageOwnerId } from "./client-tasks.js";
@@ -92,10 +92,11 @@ export async function generateClientOpportunities(
   // 2. Anticipate upcoming key dates.
   for (const e of efem.slice(0, 3)) {
     drafts.push({
-      kind: "timing", title: `Contenido para ${e.name}`,
+      // Con el año: se deduplica por título, y sin él la del año que viene quedaría como «ya convertida».
+      kind: "timing", title: `Contenido para ${e.name} ${e.date.slice(0, 4)}`,
       rationale: `${e.name} es el ${e.date} (en ${e.inDays} días).`,
       suggestedAction: `Crear pieza/campaña alusiva con anticipación.`,
-      priority: 70 - e.inDays, basis: { efemeride: e.name, date: e.date },
+      priority: prioridadEfemeride(e.inDays), basis: { efemeride: e.name, date: e.date },
     });
   }
 
