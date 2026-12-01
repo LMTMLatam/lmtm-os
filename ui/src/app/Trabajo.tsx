@@ -128,7 +128,7 @@ function FilaTrabajo({ i, conCliente }: { i: ItemTrabajo; conCliente: boolean })
 function Cifra({ titulo, valor, detalle }: { titulo: string; valor: string; detalle?: string }) {
   return (
     <Tarjeta className="min-w-0">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-l-tinta-3">{titulo}</div>
+      <div className="text-[13px] font-medium text-l-tinta-2">{titulo}</div>
       <div className="mt-1 text-[26px] font-semibold leading-none tabular-nums tracking-[-0.02em]">{valor}</div>
       {detalle && <div className="mt-1.5 text-[13px] leading-[1.4] text-l-tinta-2">{detalle}</div>}
     </Tarjeta>
@@ -248,7 +248,7 @@ function PanelTrabajo({
       {lista.length === 0 && <p className="text-[14px] text-l-tinta-2">Todavía no hay trabajo registrado en este período.</p>}
       {dias.map((g) => (
         <section key={g.dia}>
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-l-tinta-3">{fechaLarga(new Date(`${g.dia}T15:00:00Z`))}</h3>
+          <h3 className="mb-2 text-[13px] font-semibold text-l-tinta-2 first-letter:uppercase">{fechaLarga(new Date(`${g.dia}T15:00:00Z`))}</h3>
           <ul className="overflow-hidden rounded-2xl border border-l-linea bg-l-sup">
             {g.items.map((i) => (
               <FilaTrabajo key={i.id} i={i} conCliente={conCliente} />

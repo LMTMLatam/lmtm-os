@@ -551,7 +551,7 @@ export function HallazgoAgente({ t }: { t: Trabajo }) {
   return (
     <div className="mt-3 rounded-xl border border-l-marca/25 bg-l-marca-suave/60 p-3">
       <div className="flex items-center gap-1.5 text-[12px] font-semibold text-l-marca">
-        <Sparkles className="h-3.5 w-3.5" aria-hidden /> {nombreRol(t.rol)} · {t.finishedAt ? haceCuanto(t.finishedAt) : ""}
+        {nombreRol(t.rol)} · {t.finishedAt ? haceCuanto(t.finishedAt) : ""}
       </div>
       {r.resumen && <p className="mt-1 text-[14px] font-medium leading-[1.45] text-l-tinta">{r.resumen}</p>}
       {(r.verificado?.length ?? 0) > 0 && (
@@ -583,7 +583,7 @@ export function HallazgoAgente({ t }: { t: Trabajo }) {
       )}
       {r.brief && (
         <div className="mt-2 rounded-lg bg-l-sup p-2.5 text-[13px] leading-[1.5] text-l-tinta">
-          <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-l-tinta-3">
+          <div className="mb-0.5 text-[12px] font-semibold text-l-tinta-3">
             {t.rol === "contenido" ? "Calendario propuesto" : "Concepto de reemplazo"}
           </div>
           <p className="whitespace-pre-line">{r.brief}</p>
