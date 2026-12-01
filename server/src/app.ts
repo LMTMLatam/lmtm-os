@@ -382,6 +382,11 @@ export async function createApp(
     const { initVigilantes } = await import("./services/vigilantes.js");
     initVigilantes(db);
   } catch (e) { console.warn("[vigilantes] init failed:", e); }
+  // Calendario propio (plan 30/11, etapa 1): copia de los posteos de ClickUp, cada hora. Se apaga con LMTM_CALENDARIO_PROPIO=off.
+  try {
+    const { initCalendarioPropio } = await import("./services/calendario-propio.js");
+    initCalendarioPropio(db);
+  } catch (e) { console.warn("[calendario-propio] init failed:", e); }
   // Motor de decisiones (rediseño B1): una corrida por día a las 8:30, antes
   // del resumen de las 9:00. Se apaga con LMTM_MOTOR_DECISIONES=off.
   try {

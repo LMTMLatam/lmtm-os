@@ -297,6 +297,8 @@ export interface RedesCalendarItem {
   /** El copy y el estado de «Aprobación de cliente», para que el cliente apruebe desde su link (21/11). */
   copy: string | null;
   aprobacion: string | null;
+  /** «Enlace de publicacion»: el link de Drive a la pieza, si está cargado. */
+  pieza: string | null;
   /** Qué le falta, para poder avisarlo sin que nadie abra la tarea. */
   missing: string[];
 }
@@ -317,6 +319,8 @@ const FORMAT_TAG_RE = /reel|carrusel|carousel|story|historia|est[aá]tico|foto|v
 const APROBACION_RE = /aprobaci[oó]n/i;
 const COPY_RE = /copy/i;                                    // "Copy o/y Subtitulo"
 const PIEZA_RE = /enlace\s*de\s*publicaci|imagen\s*o\s*video/i;
+/** Tope de páginas de 100 tareas al leer una lista entera (30 = 3.000 tareas). */
+const MAX_PAGINAS = 30;
 
 interface CuLabelField {
   name?: string;
@@ -372,10 +376,12 @@ export async function getRedesCalendar(
   clientId: string,
   sinceMs: number,
   untilMs: number,
+  /** `todas`: recorre todas las páginas de la lista. Sin esto ClickUp da solo las 100 tareas más nuevas. */
+  opts: { todas?: boolean } = {},
 ): Promise<RedesCalendarItem[] | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client?.clickupListRedesId) return null;
-  const r = await cu<{ tasks: Array<{
+  const pagina = (page: number) => cu<{ last_page?: boolean; tasks: Array<{
     id: string;
     name: string;
     status?: { status?: string; type?: string };
@@ -385,10 +391,16 @@ export async function getRedesCalendar(
     tags?: Array<{ name?: string }>;
     custom_fields?: CuLabelField[];
   }> }>(
-    `/list/${encodeURIComponent(client.clickupListRedesId)}/task`,
-    { query: { archived: false, include_closed: true, subtasks: false } },
+    `/list/${encodeURIComponent(client.clickupListRedesId!)}/task`,
+    { query: { archived: false, include_closed: true, subtasks: false, page } },
   );
+  const r = await pagina(0);
   const tasks = r.tasks ?? [];
+  // Si una página falla, tira: quien copia el calendario no tiene que tomar una lectura a medias por completa.
+  for (let p = 1, ultima = r; opts.todas && ultima.last_page === false && (ultima.tasks ?? []).length > 0 && p < MAX_PAGINAS; p++) {
+    ultima = await pagina(p);
+    tasks.push(...(ultima.tasks ?? []));
+  }
   const out: RedesCalendarItem[] = [];
   for (const t of tasks) {
     // start_date (Fecha de inicio) = when the post fires to Make — the LMTM
@@ -423,6 +435,7 @@ export async function getRedesCalendar(
       copyLargo: largoTexto(cfs.find((c) => COPY_RE.test(c.name ?? ""))),
       copy: tieneTexto(cfs.find((c) => COPY_RE.test(c.name ?? ""))) ? String(cfs.find((c) => COPY_RE.test(c.name ?? ""))!.value).trim() : null,
       aprobacion,
+      pieza: tieneTexto(cfs.find((c) => PIEZA_RE.test(c.name ?? ""))) ? String(cfs.find((c) => PIEZA_RE.test(c.name ?? ""))!.value).trim() : null,
       missing,
     });
   }

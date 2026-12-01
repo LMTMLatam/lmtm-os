@@ -66,6 +66,8 @@ interface PublicClient {
   name: string;
   currency: string;
   cplObjetivo?: number | null;
+  /** El calendario de posteos está prendido para este cliente (plan 30/11). */
+  calendario?: boolean;
 }
 interface PublicHeader {
   label: string | null;
@@ -523,6 +525,11 @@ function PublicDashboardInner({ slug, client, dashboard }: { slug: string; clien
               <a href={`/public/dashboards/${encodeURIComponent(slug ?? "")}/informe`} className="mt-2 inline-block text-xs font-semibold text-white underline-offset-2 hover:underline">
                 Ver el informe de la semana →
               </a>
+              {client.calendario && (
+                <a href={`/public/dashboards/${encodeURIComponent(slug ?? "")}/calendario`} className="ml-4 mt-2 inline-block text-xs font-semibold text-white underline-offset-2 hover:underline">
+                  Ver el calendario de contenido →
+                </a>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-[11px] text-white/80 backdrop-blur">

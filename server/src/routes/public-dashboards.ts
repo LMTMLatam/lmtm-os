@@ -88,6 +88,39 @@ export function publicDashboardRoutes(db: Db): Router {
     }
   });
 
+  // ── Calendario de posteos (plan 30/11, etapa 1) ───────────────────────────
+  // Apagado por defecto: se prende por cliente (metadata.calendarioPorLink) desde la ficha.
+  // Solo lectura, y sale de la copia propia (calendario_posteos): no llama a ClickUp.
+  const calendarioPorLink = (c: { metadata: unknown }) => (c.metadata as Record<string, unknown> | null)?.calendarioPorLink === true;
+
+  router.get("/dashboards/:slug/calendario", async (req, res) => {
+    try {
+      const r = await resolve(req.params.slug);
+      if (!r) return res.status(404).json({ error: "Dashboard not found or disabled" });
+      const mes = typeof req.query.mes === "string" && req.query.mes ? req.query.mes : fechaLocal(new Date()).slice(0, 7);
+      if (!calendarioPorLink(r.client)) return res.json({ activo: false, cliente: r.client.name.trim(), mes, posteos: [] });
+      const { calendarioDelMes } = await import("../services/calendario-propio.js");
+      const posteos = await calendarioDelMes(db, r.client.id, mes);
+      if (!posteos) return res.status(400).json({ error: "Mes inválido: usá AAAA-MM." });
+      res.json({ activo: true, cliente: r.client.name.trim(), mes, posteos });
+    } catch (e) {
+      fallo(res, req.path, e);
+    }
+  });
+
+  router.get("/dashboards/:slug/calendario/:id/miniatura", async (req, res) => {
+    try {
+      const r = await resolve(req.params.slug);
+      if (!r || !calendarioPorLink(r.client)) return res.status(404).end();
+      const { miniaturaDelPosteo } = await import("../services/calendario-propio.js");
+      const img = await miniaturaDelPosteo(db, r.client.id, String(req.params.id)).catch(() => null);
+      if (!img) return res.status(404).end();
+      res.set({ "Content-Type": img.mime, "Cache-Control": "private, max-age=3600" }).end(img.bytes);
+    } catch {
+      res.status(404).end();
+    }
+  });
+
   // Termina AYER: el dia en curso esta a medio sincronizar y arrastra hacia
   // abajo el ultimo punto de las series y los deltas contra el periodo
   // anterior (que si esta completo). Mismo criterio que balance-monitor.ts y
@@ -122,7 +155,7 @@ export function publicDashboardRoutes(db: Db): Router {
       const meta = (r.client.metadata ?? {}) as Record<string, unknown>;
       const cplObjetivo = Number(meta.cplObjetivo) > 0 ? Number(meta.cplObjetivo) : null;
       res.json({
-        client: { id: r.client.id, slug: r.client.slug, name: r.client.name, currency: r.client.currency, cplObjetivo },
+        client: { id: r.client.id, slug: r.client.slug, name: r.client.name, currency: r.client.currency, cplObjetivo, calendario: calendarioPorLink(r.client) },
         dashboard: {
           label: r.dashboard.label,
           enabled: r.dashboard.enabled,

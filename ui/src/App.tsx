@@ -22,6 +22,7 @@ const Layout = perezosa(() => import("./app/LayoutSistema"), "LayoutSistema");
 const ConnectAds = perezosa(() => import("./pages/ConnectAds"), "ConnectAds");
 const PublicDashboard = perezosa(() => import("./pages/PublicDashboard"), "PublicDashboard");
 const PublicDashboardDetalle = perezosa(() => import("./pages/PublicDashboardDetalle"), "PublicDashboardDetalle");
+const CalendarioPublic = perezosa(() => import("./pages/CalendarioPublic"), "CalendarioPublic");
 const AgentDetail = perezosa(() => import("./pages/AgentDetail"), "AgentDetail");
 const Issues = perezosa(() => import("./pages/Issues"), "Issues");
 const Search = perezosa(() => import("./pages/Search"), "Search");
@@ -322,6 +323,7 @@ export function App() {
         <Route path="public/dashboards/:slug" element={<PublicDashboardDetalle />} />
         <Route path="public/dashboards/:slug/detalle" element={<PublicDashboardDetalle />} />
         <Route path="public/dashboards/:slug/informe" element={<PublicDashboard />} />
+        <Route path="public/dashboards/:slug/calendario" element={<CalendarioPublic />} />
         {/* Links públicos pegados/abiertos con el prefijo de empresa adelante
             (/LMTM/public/dashboards/x) daban Page-not-found — redirigir. */}
         <Route path=":prefix/public/dashboards/:slug" element={<PublicDashboardPrefixRedirect />} />

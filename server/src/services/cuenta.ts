@@ -240,6 +240,7 @@ export async function cuentaDeCliente(db: Db, clientId: string, ahora = new Date
     abonoMes,
     margen: await margenDe(db, clientId, abonoMes ?? 0, c?.moneda ?? "ARS", cartera) as Margen | null,
     aprobacionPorLink: (c?.metadata as Record<string, unknown> | null)?.aprobacionPorLink === true,
+    calendarioPorLink: (c?.metadata as Record<string, unknown> | null)?.calendarioPorLink === true,
     moneda: c?.moneda ?? "ARS",
     nombre: c?.name ?? "",
   };

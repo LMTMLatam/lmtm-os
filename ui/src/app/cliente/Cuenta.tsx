@@ -26,7 +26,7 @@ interface Cuenta {
     calidadPauta: number | null; seguidores: Record<string, Array<{ mes: string; n: number }>>; mejoras30: number; oportunidades: number;
   };
   cotizado: { metaMes: number | null; googleMes: number | null; avisosMes: number | null };
-  abonoMes: number | null; margen?: Margen | null; aprobacionPorLink?: boolean; moneda: string; puedeEditar: boolean; informe: string;
+  abonoMes: number | null; margen?: Margen | null; aprobacionPorLink?: boolean; calendarioPorLink?: boolean; moneda: string; puedeEditar: boolean; informe: string;
 }
 
 export const SENALES: Record<Senal, { texto: string; clase: string }> = {
@@ -63,6 +63,10 @@ function Vendido({ client, d }: { client: Client; d: Cuenta }) {
   });
   const link = useMutation({
     mutationFn: (prender: boolean) => api.patch(`/clients/${client.id}`, { aprobacionPorLink: prender }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["client", client.slug, "cuenta"] }),
+  });
+  const calendario = useMutation({
+    mutationFn: (prender: boolean) => api.patch(`/clients/${client.id}`, { calendarioPorLink: prender }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["client", client.slug, "cuenta"] }),
   });
   const mg = d.margen;
@@ -104,6 +108,14 @@ function Vendido({ client, d }: { client: Client; d: Cuenta }) {
           <span className="font-semibold text-l-tinta">El cliente aprueba las piezas desde su link.</span> En su dashboard ve lo que sale en los próximos 21 días sin aprobar, y al tocar «Aprobar» se marca
           «Aprobación de cliente» en ClickUp. Está apagado hasta que lo prendas.
           {link.isError && <span className="text-l-critico-texto"> No se pudo cambiar.</span>}
+        </span>
+      </label>
+      <label className="mt-3 flex items-start gap-2 text-[13px] text-l-tinta-2">
+        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!d.calendarioPorLink} disabled={calendario.isPending} onChange={(e) => calendario.mutate(e.target.checked)} />
+        <span>
+          <span className="font-semibold text-l-tinta">El cliente ve su calendario de posteos desde su link.</span> Solo lectura: el mes con cada pieza, su copy, su fecha y su estado
+          (la aprobación la sigue marcando el equipo). Se copia de ClickUp cada hora. Está apagado hasta que lo prendas.
+          {calendario.isError && <span className="text-l-critico-texto"> No se pudo cambiar.</span>}
         </span>
       </label>
     </Tarjeta>

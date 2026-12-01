@@ -108,7 +108,7 @@ describe("margen estimado", () => {
 describe("aprobación del cliente desde su link", () => {
   const item = (x: Partial<RedesCalendarItem>): RedesCalendarItem => ({
     id: "1", name: "Post", status: "x", published: false, sentToMake: false, date: "2026-11-25T12:00:00.000Z", networks: ["Instagram"], format: "Reel",
-    objective: null, url: null, readyToPublish: false, copyLargo: 4, copy: "hola", aprobacion: null, missing: ["aprobación", "pieza"], ...x,
+    objective: null, url: null, readyToPublish: false, copyLargo: 4, copy: "hola", aprobacion: null, pieza: null, missing: ["aprobación", "pieza"], ...x,
   } as RedesCalendarItem);
   it("muestra lo que falta aprobar y no lo aprobado ni lo que ya salió", () => {
     const r = paraAprobar([item({ id: "a" }), item({ id: "b", aprobacion: "APROBADO" }), item({ id: "c", published: true }), item({ id: "d", aprobacion: "PENDIENTE" })]);
