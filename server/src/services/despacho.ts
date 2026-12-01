@@ -9,7 +9,7 @@
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { calendarioPosteos, clients, despachos } from "@paperclipai/db";
-import { sinHorario } from "./cadena-publicacion.js";
+import { fechaDePost, sinHorario } from "./cadena-publicacion.js";
 
 export type Modo = "sombra" | "make" | "directo";
 export type Forma = "texto" | "foto" | "carrusel" | "video" | "story";
@@ -148,15 +148,33 @@ export async function despacharPendientes(db: Db, ahora = Date.now()): Promise<{
     if (!reserva) continue;
     const r = await ejecutar(db, c, p, modo, ahora - sale > TOLERANCIA).catch((e) => ({ decision: { destinos: [], descartes: [] } as Decision, estado: "fallo", resultado: { error: e instanceof Error ? e.message : String(e) } }));
     await db.update(despachos).set({ estado: r.estado, decision: r.decision as unknown as Record<string, unknown>, resultado: r.resultado }).where(eq(despachos.id, reserva.id));
+    const texto = process.env.LMTM_DESPACHO_AVISOS === "on" ? avisoDeDescarte(c.name.trim(), p.nombre, new Date(sale), r.decision, r.resultado) : null;
+    if (texto) {
+      const { avisarAlEquipo } = await import("./wa-embudo.js");
+      // Nivel 3: va al resumen de las 9:00, no interrumpe.
+      await avisarAlEquipo(db, { origen: "despacho", nivel: 3, clave: `despacho:${c.id}:${p.tareaId}`, clientId: c.id, texto }).catch(() => {});
+    }
     porEstado[r.estado] = (porEstado[r.estado] ?? 0) + 1;
   }
   return { vistos, porEstado };
 }
 
+/** Puro. El aviso de un posteo que no salió entero, con el motivo. null si salió todo. */
+export function avisoDeDescarte(cliente: string, nombre: string, sale: Date, d: Decision, resultado: Record<string, unknown> | null): string | null {
+  const motivos = [
+    ...d.descartes.map((x) => `${x.red ? `${x.red}: ` : ""}${x.motivo}`),
+    ...Object.entries(resultado ?? {}).flatMap(([red, r]) => (r && typeof r === "object" && (r as { ok?: boolean }).ok === false ? [`${red}: ${String((r as { error?: string }).error ?? "falló")}`] : [])),
+    ...(typeof resultado?.motivo === "string" ? [resultado.motivo] : []),
+  ];
+  if (!motivos.length) return null;
+  const total = d.destinos.length === 0 ? "no salió" : "salió a medias";
+  return `${cliente}: «${nombre}» (${fechaDePost(sale.toISOString())}) ${total}. ${motivos.join(" · ")}`;
+}
+
 export interface FilaSombra {
   cliente: string; nombre: string; fecha: string; modo: string; estado: string;
   /** Lo que habría salido según LMTM-OS, y si en ClickUp quedó marcado como mandado a Make. */
-  saldria: string[]; descartes: Descarte[]; makeLoMando: boolean;
+  saldria: string[]; descartes: Descarte[]; makeLoMando: boolean; resultado: Record<string, unknown> | null;
   /** true cuando LMTM-OS y Make no coinciden: es lo que hay que mirar antes de pasar un cliente a «make». */
   difiere: boolean;
 }
@@ -172,7 +190,7 @@ export async function compararSombra(db: Db, dias = 14): Promise<FilaSombra[]> {
     const saldria = (dec.destinos ?? []).map((x) => x.red);
     return {
       cliente: cliente.trim(), nombre: d.nombre, fecha: d.fecha.toISOString(), modo: d.modo, estado: d.estado, saldria,
-      descartes: dec.descartes ?? [], makeLoMando: publicado === true, difiere: d.modo === "sombra" && (saldria.length > 0) !== (publicado === true),
+      descartes: dec.descartes ?? [], makeLoMando: publicado === true, resultado: d.resultado ?? null, difiere: d.modo === "sombra" && (saldria.length > 0) !== (publicado === true),
     };
   });
 }

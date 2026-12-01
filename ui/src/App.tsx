@@ -80,6 +80,7 @@ const TrabajoApp = perezosa(() => import("./app/Trabajo"), "TrabajoApp");
 const BibliotecaApp = perezosa(() => import("./app/BibliotecaApp"), "BibliotecaApp");
 const ActividadApp = perezosa(() => import("./app/ActividadApp"), "ActividadApp");
 const PreparacionApp = perezosa(() => import("./app/PreparacionApp"), "PreparacionApp");
+const DespachoApp = perezosa(() => import("./app/DespachoApp"), "DespachoApp");
 const PendientesApp = perezosa(() => import("./app/PendientesApp"), "PendientesApp");
 
 /** Mientras baja una pantalla: el fondo de la app, sin saltos. */
@@ -374,6 +375,7 @@ export function App() {
             {/* 20/11 (Naza): Contenido es producción y edición; el calendario de todos los clientes quedó aparte. */}
             <Route path="contenido" element={<ContenidoGeneradoApp />} />
             <Route path="contenido/calendario" element={<ContenidoApp />} />
+            <Route path="contenido/despacho" element={<DespachoApp />} />
             <Route path="contenido/generado" element={<Navigate to="/contenido" replace />} />
             <Route path="produccion" element={<Navigate to="/contenido" replace />} />
             <Route path="produccion/tipos" element={<TiposDeVideoApp />} />

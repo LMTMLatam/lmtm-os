@@ -3673,6 +3673,15 @@ export function adsRoutes(db: Db): Router {
     if (!r.ok) return res.status(400).json({ error: r.motivo });
     res.json(r);
   };
+  router.delete("/clients/:id/calendario-propio/:posteoId", async (req, res) => {
+    const clientId = await idDeCliente(req.params.id);
+    if (!clientId || !UUID.test(req.params.posteoId)) return res.status(404).json({ error: "not found" });
+    getActorInfo(req);
+    const { quitarPosteo } = await import("../services/calendario-propio.js");
+    const r = await quitarPosteo(db, clientId, req.params.posteoId);
+    if (!r.ok) return res.status(400).json({ error: r.motivo });
+    res.json(r);
+  });
   router.post("/clients/:id/calendario-propio", (req, res) => guardarPosteoDe(req, res, null));
   router.patch("/clients/:id/calendario-propio/:posteoId", (req, res) => guardarPosteoDe(req, res, req.params.posteoId));
 

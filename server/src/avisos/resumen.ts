@@ -218,6 +218,7 @@ const NOMBRE_ORIGEN: Record<string, string> = {
   "mesa-redonda": "Mesa redonda",
   diversificacion: "Diversificación de formatos",
   brief: "Brief",
+  despacho: "Posteos que no salieron",
 };
 
 export const nombreDeOrigen = (origen: string) => NOMBRE_ORIGEN[origen] ?? (origen === ORIGEN_RESUMEN ? "Resumen de las 9:00" : "Otros avisos");

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { decidirDespacho, formaDe, horaDeSalida, modoDe } from "../despacho.js";
+import { avisoDeDescarte, decidirDespacho, formaDe, horaDeSalida, modoDe } from "../despacho.js";
 import { leerLinkDePieza, linkDePieza } from "../publicar-meta.js";
 
 const base = { redes: ["Instagram", "Facebook"], formato: "Post", aprobacion: "APROBADO", copy: "hola", piezaLink: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view" };
@@ -48,6 +48,15 @@ describe("despacho propio", () => {
   it("un posteo sin horario (04:00) sale a las 09:00 de Buenos Aires", () => {
     expect(horaDeSalida(new Date("2026-12-01T07:00:00Z")).toISOString()).toBe("2026-12-01T12:00:00.000Z");
     expect(horaDeSalida(new Date("2026-12-01T21:30:00Z")).toISOString()).toBe("2026-12-01T21:30:00.000Z");
+  });
+
+  it("avisa lo que no salió, con el motivo, y calla si salió todo", () => {
+    const sale = new Date("2026-12-01T12:00:00Z");
+    const d = decidirDespacho({ ...base, aprobacion: "PENDIENTE" }, "make");
+    expect(avisoDeDescarte("DUNOD", "Placa", sale, d, null)).toBe("DUNOD: «Placa» (mar 01/12 09:00) no salió. No estaba aprobado a la hora de salir.");
+    const ok = decidirDespacho(base, "directo");
+    expect(avisoDeDescarte("DUNOD", "Placa", sale, ok, { Instagram: { ok: true }, Facebook: { ok: true } })).toBeNull();
+    expect(avisoDeDescarte("DUNOD", "Placa", sale, ok, { Instagram: { ok: true }, Facebook: { ok: false, error: "sin permiso" } })).toMatch(/salió a medias\. Facebook: sin permiso/);
   });
 
   it("sin configurar nada, el cliente está en sombra", () => {

@@ -70,6 +70,7 @@ export const SISTEMA: Array<Seccion & { detalle: string }> = [
 /** Se abren desde Configuración; están acá para el título de la pestaña y el Ctrl+K. */
 export const OTRAS: Seccion[] = [
   { to: "/contenido/calendario", label: "Calendario de todos los clientes" },
+  { to: "/contenido/despacho", label: "Despacho de posteos", soloAdmin: true },
   { to: "/biblioteca", label: "Biblioteca" },
   { to: "/preparacion", label: "Preparación" },
   { to: "/conexiones", label: "Conexiones" },

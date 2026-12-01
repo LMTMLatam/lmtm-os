@@ -4,7 +4,7 @@
 import { and, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { calendarioCambios, calendarioPosteos, clients, organicPosts } from "@paperclipai/db";
-import { columnasDeRedes, escribirPosteoRedes, getRedesCalendar, type RedesCalendarItem } from "./clickup-sync.js";
+import { archivarTarea, columnasDeRedes, escribirPosteoRedes, getRedesCalendar, type RedesCalendarItem } from "./clickup-sync.js";
 import { posteoDeLaTarea } from "./pieza-metricas.js";
 
 const DIA = 86_400_000;
@@ -251,6 +251,21 @@ export async function guardarPosteo(db: Db, clientId: string, id: string | null,
   // A ClickUp va solo lo que cambió (un posteo nuevo, todo).
   const aviso = await subir(db, fila!, actual ? cambios.map((x) => x.campo).filter((k) => !["NOMBRE", "FECHA", "ESTADO"].includes(k)) : undefined);
   return { ok: true, id: fila!.id, aviso };
+}
+
+/**
+ * Saca un posteo del calendario: archiva su tarea en ClickUp (se puede recuperar allá) y borra la fila.
+ * Uno que ya salió no se saca. Si ClickUp falla no se borra nada.
+ */
+export async function quitarPosteo(db: Db, clientId: string, id: string): Promise<{ ok: true } | { ok: false; motivo: string }> {
+  const [c] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1);
+  if (!cargaPropia(c?.metadata)) return { ok: false, motivo: "Este cliente todavía carga su calendario en la planilla." };
+  const [f] = await db.select().from(calendarioPosteos).where(and(eq(calendarioPosteos.id, id), eq(calendarioPosteos.clientId, clientId))).limit(1);
+  if (!f) return { ok: false, motivo: "No encuentro ese posteo." };
+  if (f.publicado) return { ok: false, motivo: "Ese posteo ya salió: no se saca del calendario." };
+  if (!f.tareaId.startsWith("os-")) await archivarTarea(f.tareaId);
+  await db.delete(calendarioPosteos).where(eq(calendarioPosteos.id, f.id));
+  return { ok: true };
 }
 
 /** El mes de un cliente para la grilla de carga: todas las columnas, lo pendiente de subir y las opciones de cada campo. */

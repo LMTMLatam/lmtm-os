@@ -540,6 +540,11 @@ export async function escribirPosteoRedes(
   return { tareaId, avisos };
 }
 
+/** Archiva la tarea de un posteo (no la borra: en ClickUp se puede recuperar). */
+export async function archivarTarea(tareaId: string): Promise<void> {
+  await cu(`/task/${encodeURIComponent(tareaId)}`, { method: "PUT", body: { archived: true } });
+}
+
 // ── Aprobación del cliente desde su link (plan 21/11) ───────────────────────
 // Un post sin «Aprobación de cliente» = APROBADO al llegar su fecha se descarta
 // en silencio: es la causa n.º 1 de «no publica». Acá el cliente ve lo que tiene

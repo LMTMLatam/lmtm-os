@@ -3,7 +3,7 @@
 // el historial y se manda a ClickUp. Mientras el cliente no tenga la carga propia prendida, es de solo lectura.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ChevronLeft, ChevronRight, History, Loader2, Plus } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, History, Loader2, Plus, Trash2 } from "lucide-react";
 import type { Client } from "../../api/clients";
 import { api } from "../../api/client";
 import { diaDe, horaDe, moverMes, nombreDelMes } from "../../lmtm/calendario";
@@ -85,6 +85,10 @@ export function CargaTab({ client }: { client: Client }) {
     mutationFn: ({ id, e }: { id: string | null; e: Entrada }) => (id ? api.patch<{ aviso: string | null }>(`/clients/${client.id}/calendario-propio/${id}`, e) : api.post<{ aviso: string | null }>(`/clients/${client.id}/calendario-propio`, e)),
     onSettled: () => qc.invalidateQueries({ queryKey: ["client", client.id, "carga"] }),
   });
+  const quitar = useMutation({
+    mutationFn: (id: string) => api.delete<{ ok: boolean }>(`/clients/${client.id}/calendario-propio/${id}`),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["client", client.id, "carga"] }),
+  });
   const d = q.data?.mes === mes ? q.data : undefined;
   const columnas = (d?.columnas ?? []).filter((c) => !OCULTAS.includes(c.clave)).sort((a, b) => ((ORDEN.indexOf(a.clave) + 1) || 99) - ((ORDEN.indexOf(b.clave) + 1) || 99));
   const bloqueada = !d?.editable;
@@ -112,6 +116,7 @@ export function CargaTab({ client }: { client: Client }) {
         </p>
       )}
       {guardar.isError && <p className="mt-3 text-[13px] text-l-critico-texto" role="alert">{guardar.error instanceof Error ? guardar.error.message : "No se pudo guardar."}</p>}
+      {quitar.isError && <p className="mt-3 text-[13px] text-l-critico-texto" role="alert">{quitar.error instanceof Error ? quitar.error.message : "No se pudo sacar."}</p>}
       {guardar.data?.aviso && <p className="mt-3 text-[13px] text-l-atencion-texto" role="status">Guardado acá, pero ClickUp avisó: {guardar.data.aviso}</p>}
       {q.isLoading && <p className="mt-4 text-[14px] text-l-tinta-3">Cargando…</p>}
       {q.error && <p className="mt-4 text-[14px] text-l-critico-texto" role="alert">No se pudo leer el calendario.</p>}
@@ -131,7 +136,7 @@ export function CargaTab({ client }: { client: Client }) {
             <tbody>
               {d.posteos.map((p) => (
                 <FilaPosteo key={p.id} p={p} columnas={columnas} bloqueada={bloqueada} abierto={historial === p.id} clientId={client.id}
-                  onHistorial={() => setHistorial(historial === p.id ? null : p.id)} onGuardar={(e) => guardar.mutate({ id: p.id, e })} />
+                  onHistorial={() => setHistorial(historial === p.id ? null : p.id)} onGuardar={(e) => guardar.mutate({ id: p.id, e })} onQuitar={() => quitar.mutate(p.id)} />
               ))}
             </tbody>
           </table>
@@ -141,8 +146,9 @@ export function CargaTab({ client }: { client: Client }) {
   );
 }
 
-function FilaPosteo({ p, columnas, bloqueada, abierto, clientId, onHistorial, onGuardar }: { p: Posteo; columnas: Columna[]; bloqueada: boolean; abierto: boolean; clientId: string; onHistorial: () => void; onGuardar: (e: Entrada) => void }) {
+function FilaPosteo({ p, columnas, bloqueada, abierto, clientId, onHistorial, onGuardar, onQuitar }: { p: Posteo; columnas: Columna[]; bloqueada: boolean; abierto: boolean; clientId: string; onHistorial: () => void; onGuardar: (e: Entrada) => void; onQuitar: () => void }) {
   const [nombre, setNombre] = useState(p.nombre);
+  const [confirmar, setConfirmar] = useState(false);
   return (
     <>
       <tr className="border-b border-l-linea align-top last:border-b-0">
@@ -167,6 +173,13 @@ function FilaPosteo({ p, columnas, bloqueada, abierto, clientId, onHistorial, on
           <button type="button" onClick={onHistorial} aria-expanded={abierto} aria-label="Ver quién cambió qué" title="Quién cambió qué" className="grid h-9 w-9 place-items-center rounded-[8px] text-l-tinta-3 hover:bg-l-papel">
             <History className="h-4 w-4" aria-hidden />
           </button>
+          {!bloqueada && !p.publicado && (confirmar ? (
+            <button type="button" onClick={onQuitar} onBlur={() => setConfirmar(false)} className="rounded-[8px] bg-l-critico-suave px-2 py-1.5 text-[12px] font-semibold text-l-critico-texto">Sacar del calendario</button>
+          ) : (
+            <button type="button" onClick={() => setConfirmar(true)} aria-label="Sacar este posteo del calendario" title="Sacar del calendario" className="grid h-9 w-9 place-items-center rounded-[8px] text-l-tinta-3 hover:bg-l-papel">
+              <Trash2 className="h-4 w-4" aria-hidden />
+            </button>
+          ))}
         </td>
       </tr>
       {abierto && <tr><td colSpan={columnas.length + 3} className="p-0"><Historial clientId={clientId} p={p} /></td></tr>}
