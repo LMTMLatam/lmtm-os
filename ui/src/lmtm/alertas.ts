@@ -15,7 +15,7 @@ export interface Alerta {
   link?: string;
 }
 
-const veces = (x: number) => `${x.toFixed(1).replace(".", ",")}×`;
+const veces = (x: number) => `${x.toLocaleString("es-AR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×`;
 const MAX = 6;
 
 export function alertasDeAgencia(e: { nichos?: NicheIntel[]; contenido?: AnalisisContenido; cartera?: Cartera }): Alerta[] {
@@ -30,14 +30,14 @@ export function alertasDeAgencia(e: { nichos?: NicheIntel[]; contenido?: Analisi
       const medidos = conPauta.filter((c) => c.ads30d!.ctr != null);
       const bajos = medidos.filter((c) => c.ads30d!.ctr! < ev.idealCtr! * 0.6).length;
       if (medidos.length >= 3 && bajos / medidos.length >= 0.5) {
-        out.push({ clave: `ctr:${n.niche}`, tono: "atencion", grande: `${bajos} de ${medidos.length}`, texto: `clientes de ${n.niche} con el CTR de Meta muy por debajo del nicho`, link: "/nichos" });
+        out.push({ clave: `ctr:${n.niche}`, tono: "atencion", grande: `${bajos} de ${medidos.length}`, texto: `clientes de ${n.niche} con el CTR de Meta por debajo del 60% del ideal del nicho`, link: "/nichos" });
       }
     }
     if (ev?.avgCpl) {
       const medidos = conPauta.filter((c) => c.ads30d!.cpl != null && !c.ads30d!.leadsDudosos);
       const caros = medidos.filter((c) => c.ads30d!.cpl! > ev.avgCpl! * 1.3).length;
       if (medidos.length >= 3 && caros / medidos.length >= 0.5) {
-        out.push({ clave: `cpl:${n.niche}`, tono: "atencion", grande: `${caros} de ${medidos.length}`, texto: `clientes de ${n.niche} pagan la consulta más cara que el promedio del rubro`, link: "/nichos" });
+        out.push({ clave: `cpl:${n.niche}`, tono: "atencion", grande: `${caros} de ${medidos.length}`, texto: `clientes de ${n.niche} pagan la consulta 30% o más arriba del promedio del nicho`, link: "/nichos" });
       }
     }
   }
@@ -49,8 +49,8 @@ export function alertasDeAgencia(e: { nichos?: NicheIntel[]; contenido?: Analisi
       const comp = c.competencia.nichos.find((x) => x.nicho === nuestro.nicho);
       if (!comp || nuestro.cuentas < 2 || comp.cuentas < 2) continue;
       const ratio = nuestro.publicaciones / nuestro.cuentas / (comp.publicaciones / comp.cuentas);
-      if (ratio < 0.8) out.push({ clave: `frecuencia:${nuestro.nicho}`, tono: "atencion", grande: veces(1 / ratio), texto: `más publica la competencia de ${nuestro.nicho} por cuenta`, link: "/nichos" });
-      else if (ratio >= 1.5) out.push({ clave: `frecuencia:${nuestro.nicho}`, tono: "bien", grande: veces(ratio), texto: `más publicamos que la competencia en ${nuestro.nicho}, por cuenta`, link: "/nichos" });
+      if (ratio < 0.8) out.push({ clave: `frecuencia:${nuestro.nicho}`, tono: "atencion", grande: veces(1 / ratio), texto: `lo que publica por cuenta la competencia de ${nuestro.nicho}, contra nosotros`, link: "/nichos" });
+      else if (ratio >= 1.5) out.push({ clave: `frecuencia:${nuestro.nicho}`, tono: "bien", grande: veces(ratio), texto: `lo que publicamos por cuenta en ${nuestro.nicho}, contra la competencia`, link: "/nichos" });
     }
   }
 
@@ -59,11 +59,11 @@ export function alertasDeAgencia(e: { nichos?: NicheIntel[]; contenido?: Analisi
     const mejor = [...c.formatos].sort((a, b) => b.indice - a.indice)[0];
     if (mejor && mejor.indice >= 1.15) {
       const parte = Math.round((mejor.publicaciones / c.publicaciones) * 100);
-      if (parte < 50) out.push({ clave: "formato", tono: "dato", grande: veces(mejor.indice), texto: `rinde ${mejor.nombre.replace(/^Instagram · /, "el ")} y es solo el ${parte}% de lo que publicamos` });
+      if (parte < 50) out.push({ clave: "formato", tono: "dato", grande: veces(mejor.indice), texto: `interacciones en ${mejor.nombre.replace(/^Instagram · /, "")} contra lo normal de cada cuenta · es el ${parte}% de lo que publicamos` });
     }
     const angulo = [...c.angulos].filter((a) => a.publicaciones <= 15).sort((a, b) => b.indice - a.indice)[0];
     if (angulo && angulo.indice >= 2) {
-      out.push({ clave: "angulo", tono: "dato", grande: veces(angulo.indice), texto: `rinde el ángulo «${angulo.nombre}» y se usó ${angulo.publicaciones} veces en ${c.dias} días` });
+      out.push({ clave: "angulo", tono: "dato", grande: veces(angulo.indice), texto: `interacciones con el ángulo «${angulo.nombre}» contra lo normal · lo usamos ${angulo.publicaciones} ${angulo.publicaciones === 1 ? "vez" : "veces"} en ${c.dias} días` });
     }
   }
 

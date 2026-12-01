@@ -6,13 +6,12 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Lightbulb, Loader2, OctagonAlert, Search, Sparkles, TrendingUp, TriangleAlert, WifiOff } from "lucide-react";
+import { ChevronDown, ChevronRight, Lightbulb, Loader2, OctagonAlert, Search, Sparkles, TrendingUp, TriangleAlert, WifiOff } from "lucide-react";
 import { Link } from "@/lib/router";
-import { api } from "../api/client";
 import { decisionesApi, type Decision, type Fuente, type Hoy } from "../api/decisiones";
 import { AccionesDecision, BarraCobertura, BloqueIncidente, EnQueSeBasa, LeyendaCobertura, Panel, ParaQue, Plata, PorQue } from "../lmtm/componentes";
 import { paraQueDecision } from "../lmtm/para-que";
-import { etiquetaResponsable, fechaLarga, haceCuanto, horaCorta, pesos, tocaLaPauta } from "../lmtm/formato";
+import { etiquetaResponsable, fechaLarga, haceCuanto, horaCorta, pesos, pesosCorto, tocaLaPauta } from "../lmtm/formato";
 import { frasePlegadas, plegarSinPlata } from "../lmtm/plegar";
 import { agentesApi, nombreRol, type Trabajo } from "./api";
 import { Encabezado } from "./Shell";
@@ -20,13 +19,12 @@ import { TareasEsperando } from "./Esperando";
 import { useQueFunciona } from "./QueFunciona";
 import { ImpactoAgentes } from "./ImpactoAgentes";
 import { PublicacionTrabada } from "./PublicacionTrabada";
-import { agruparUrgentes, repartirHoy } from "../lmtm/hoy";
+import { agruparUrgentes, repartirHoy, semanaContraAnterior } from "../lmtm/hoy";
 import { alertasDeAgencia, movimientoCartera, type Alerta } from "../lmtm/alertas";
 import { AntesDespues, BarrasH, BarrasPar, Chispa, Linea, Proporcion } from "../lmtm/graficos";
 import { growthApi } from "../api/growth";
 import { carteraApi } from "../api/informes";
 import { nichesApi } from "../api/niches";
-import type { ResumenTrabajo } from "../api/trabajo";
 
 // Por tema y no por "quién": el 07/10 Nazareno pidió que sea más fácil de
 // atacar. Se entra por lo que hay que hacer (plata, contenido, conexiones,
@@ -80,8 +78,11 @@ export function CargaHoy({ hoy }: { hoy: ReturnType<typeof useDatosHoy>["hoy"] }
   if (hoy.isLoading) return <p className="text-[14px] text-l-tinta-3" role="status">Cargando…</p>;
   if (!hoy.error) return null;
   return (
-    <p className="flex gap-1.5 text-[14px] text-l-critico-texto" role="alert">
-      <OctagonAlert className="mt-0.5 h-4 w-4" aria-hidden /> No se pudo cargar: {hoy.error instanceof Error ? hoy.error.message : "error"}
+    <p className="flex flex-wrap items-center gap-x-1.5 text-[14px] text-l-critico-texto" role="alert">
+      <OctagonAlert className="h-4 w-4" aria-hidden /> No se pudo cargar: {hoy.error instanceof Error ? hoy.error.message : "error"}
+      <button type="button" onClick={() => hoy.refetch()} className="min-h-9 font-semibold text-l-marca hover:underline">
+        Reintentar
+      </button>
     </p>
   );
 }
@@ -101,14 +102,14 @@ export function HoyApp() {
   const cartera = useQuery({ queryKey: ["lmtm", "cartera"], queryFn: () => carteraApi.leer(), staleTime: 3 * 60_000 });
   const nichos = useQuery({ queryKey: ["niches"], queryFn: () => nichesApi.list(), staleTime: 10 * 60_000 });
   const contenido = useQueFunciona();
-  const trabajo = useQuery({
-    queryKey: ["lmtm", "trabajo", "resumen", 30],
-    queryFn: () => api.get<{ dias: number; resumen: ResumenTrabajo }>("/trabajo?dias=30&resumen=1"),
-    staleTime: 10 * 60_000,
-  });
   const alertas = alertasDeAgencia({ nichos: nichos.data?.niches, contenido: contenido.data, cartera: cartera.data });
+  // Las alertas salen de tres lecturas: se muestran cuando terminaron las tres, así la lista no crece ni se reordena
+  // mientras llegan. Una fuente caída no es «sin alertas»: se dice cuál falta.
+  const alertasListas = !nichos.isLoading && !contenido.isLoading && !cartera.isLoading;
+  const sinFuente = [nichos.error && "nichos", contenido.error && "redes", cartera.error && "cartera"].filter((x): x is string => !!x);
   const serie = overview.data?.spendTrend ?? [];
   const k = overview.data?.kpis;
+  const semana = semanaContraAnterior(serie);
   const mov = movimientoCartera(cartera.data);
   // Los cinco que más cambiaron su costo por consulta contra la semana anterior (sin los dudosos).
   const movidos = (cartera.data?.clientes ?? [])
@@ -116,7 +117,6 @@ export function HoyApp() {
     .map((f) => ({ etiqueta: f.cliente, antes: f.semana.cplAnterior!, despues: f.semana.cpl! }))
     .sort((a, b) => Math.abs(b.despues / b.antes - 1) - Math.abs(a.despues / a.antes - 1))
     .slice(0, 5);
-  const res = trabajo.data?.resumen;
   const c = contenido.data;
   const enAmbos = (c?.nichos ?? [])
     .map((n) => ({ n, comp: c?.competencia?.nichos.find((x) => x.nicho === n.nicho) }))
@@ -129,122 +129,193 @@ export function HoyApp() {
         bajada={<Bajada h={h} />}
         derecha={
           urgentes != null && (
-            <Link to="/decisiones" className="inline-flex min-h-11 items-center gap-2 rounded-[12px] border border-l-linea-2 px-4 text-[14px] text-l-tinta-2 hover:border-l-marca hover:text-l-tinta">
-              Pendientes del equipo <span className="rounded-full bg-l-marca-suave px-2 py-px text-[12px] font-semibold tabular-nums text-l-tinta">{urgentes} urgentes</span>
+            <Link to="/decisiones" className="inline-flex min-h-11 items-center gap-2 rounded-[12px] border border-l-linea-2 px-4 text-[14px] text-l-tinta-2 transition-colors hover:border-l-marca hover:text-l-tinta">
+              Pendientes del equipo{" "}
+              {urgentes > 0 ? (
+                <span className="rounded-full bg-l-critico-suave px-2 py-px text-[12px] font-semibold tabular-nums text-l-critico-texto">
+                  {urgentes} {urgentes === 1 ? "urgente" : "urgentes"}
+                </span>
+              ) : (
+                <span className="text-[12px] text-l-tinta-3">nada urgente</span>
+              )}
             </Link>
           )
         }
       />
-      <div className="space-y-6 px-4 pb-10 md:px-8">
+      <div className="space-y-8 px-4 pb-10 md:px-8">
         <CargaHoy hoy={hoy} />
 
-        <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
-          <Numero titulo="Inversión · 30 días" valor={k ? pesos(k.spend30d) : null} chispa={serie.map((p) => p.spend)} brillo />
-          <Numero titulo="Consultas · 30 días" valor={k ? entero(k.leads30d) : null} chispa={serie.map((p) => p.leads)} />
-          <Numero titulo="Costo por consulta · 30 días" valor={k && k.leads30d > 0 ? pesos(k.spend30d / k.leads30d) : null} chispa={serie.map((p) => (p.leads > 0 ? p.spend / p.leads : 0))} />
-          <Numero titulo="Plata parada por día" valor={h?.plataParada != null ? pesos(h.plataParada) : null} chispa={(h?.evolucion ?? []).map((p) => p.plataParada ?? 0)} pie={h ? `en ${h.clientesParados} ${h.clientesParados === 1 ? "cliente" : "clientes"}` : undefined} />
+        <div>
+          <p className="mb-3 text-[13px] text-l-tinta-3">Últimos 30 días, sin contar hoy</p>
+          <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
+            <Numero titulo="Inversión" valor={k ? pesosCorto(k.spend30d) : null} completo={k ? pesos(k.spend30d) : undefined} cargando={overview.isLoading} chispa={serie.map((p) => p.spend)} pie={<Cambio c={semana.inversion} />} brillo />
+            <Numero titulo="Consultas" valor={k ? entero(k.leads30d) : null} cargando={overview.isLoading} chispa={serie.map((p) => p.leads)} pie={<Cambio c={semana.consultas} mejor="sube" />} />
+            {/* Un día sin consultas no tiene costo por consulta: dibujarlo en 0 parecía el mejor día. */}
+            <Numero
+              titulo="Costo por consulta"
+              valor={k && k.leads30d > 0 ? pesos(k.spend30d / k.leads30d) : null}
+              cargando={overview.isLoading}
+              chispa={serie.filter((p) => p.leads > 0).map((p) => p.spend / p.leads)}
+              pie={<Cambio c={semana.costo} mejor="baja" />}
+            />
+            <Numero
+              titulo="Plata parada hoy"
+              valor={h?.plataParada != null ? pesos(h.plataParada) : null}
+              cargando={hoy.isLoading}
+              chispa={(h?.evolucion ?? []).flatMap((p) => (p.plataParada != null ? [p.plataParada] : []))}
+              pie={
+                h && h.clientesParados > 0 ? (
+                  <p className="flex items-center gap-1 text-[12px] text-l-atencion-texto">
+                    <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden /> por día, en {h.clientesParados} {h.clientesParados === 1 ? "cliente" : "clientes"}
+                  </p>
+                ) : (
+                  <p className="text-[12px] text-l-tinta-3">por día</p>
+                )
+              }
+            />
+          </div>
         </div>
 
         <ImpactoAgentes />
 
-        {alertas.length > 0 && (
-          <section>
-            <h2 className="mb-3 text-[18px] font-semibold">Alertas</h2>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <section>
+          <h2 className="mb-3 text-[20px] font-semibold tracking-[-0.01em]">Alertas</h2>
+          {sinFuente.length > 0 && <p className="mb-3 text-[13px] text-l-critico-texto" role="alert">Pueden faltar alertas: no se pudo leer {sinFuente.join(", ")}.</p>}
+          {!alertasListas ? (
+            <p className="text-[13px] text-l-tinta-3" role="status">Cargando…</p>
+          ) : alertas.length > 0 ? (
+            <div className="grid gap-3 sm:grid-cols-2 md:gap-4 xl:grid-cols-3">
               {alertas.map((a) => (
                 <TarjetaAlerta key={a.clave} a={a} />
               ))}
             </div>
-          </section>
-        )}
+          ) : (
+            sinFuente.length === 0 && <p className="text-[14px] text-l-tinta-2">Sin alertas: los nichos, la competencia y los objetivos de la cartera están dentro de lo normal.</p>
+          )}
+        </section>
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Panel titulo="Inversión por día" bajada="Toda la agencia, últimos 30 días">
-            <Linea puntos={serie.map((p) => ({ x: p.date, y: p.spend }))} formato={pesos} etiqueta="Inversión por día" />
-          </Panel>
-          <Panel titulo="Consultas por día" bajada="Toda la agencia, últimos 30 días">
-            <Linea puntos={serie.map((p) => ({ x: p.date, y: p.leads }))} formato={entero} etiqueta="Consultas por día" />
-          </Panel>
-          <Panel titulo="La cartera esta semana" bajada="Costo por consulta de cada cliente contra la semana anterior">
-            <Proporcion
-              tramos={[
-                { etiqueta: "bajaron", valor: mov.bajo, tono: "bien", marca: "↓" },
-                { etiqueta: "igual", valor: mov.igual, tono: "neutro", marca: "=" },
-                { etiqueta: "subieron", valor: mov.subio, tono: "critico", marca: "↑" },
-              ]}
-            />
-            {movidos.length > 0 && (
-              <div className="mt-5 border-t border-l-linea pt-4">
-                <p className="mb-3 text-[12px] text-l-tinta-3">Los que más se movieron</p>
-                <AntesDespues filas={movidos} formato={pesos} menorEsMejor />
-              </div>
-            )}
-          </Panel>
-          <Panel titulo="Trabajo de los agentes" bajada="Lo que hicieron en 30 días, por área">
-            {res ? (
-              <>
-                <BarrasH
-                  filas={(Object.entries(res.porArea) as Array<[keyof typeof AREA, { hechos: number }]>)
-                    .map(([area, v]) => ({ etiqueta: AREA[area] ?? area, valor: v.hechos }))
-                    .sort((a, b) => b.valor - a.valor)}
-                  formato={entero}
+        <section>
+          <h2 className="mb-3 text-[20px] font-semibold tracking-[-0.01em]">Pauta y redes</h2>
+          {/* Con un número impar de paneles, el último ocupa la fila entera en vez de dejar medio hueco. */}
+          <div className="grid gap-4 lg:grid-cols-2 lg:[&>:last-child:nth-child(odd)]:col-span-2">
+            <Panel titulo="Inversión por día" bajada="Cuentas en pesos, últimos 30 días">
+              <Cargado q={overview}>
+                <Linea puntos={serie.map((p) => ({ x: p.date, y: p.spend }))} formato={pesos} etiqueta="Inversión por día" />
+              </Cargado>
+            </Panel>
+            <Panel titulo="Consultas por día" bajada="Cuentas en pesos, últimos 30 días">
+              <Cargado q={overview}>
+                <Linea puntos={serie.map((p) => ({ x: p.date, y: p.leads }))} formato={entero} etiqueta="Consultas por día" />
+              </Cargado>
+            </Panel>
+            <Panel titulo="La cartera esta semana" bajada="Costo por consulta de cada cliente contra la semana anterior · «igual» es menos de 10% de cambio">
+              <Cargado q={cartera}>
+                <Proporcion
+                  tramos={[
+                    { etiqueta: "bajaron", valor: mov.bajo, tono: "bien", marca: "↓" },
+                    { etiqueta: "igual", valor: mov.igual, tono: "neutro", marca: "=" },
+                    { etiqueta: "subieron", valor: mov.subio, tono: "critico", marca: "↑" },
+                  ]}
                 />
-              </>
-            ) : (
-              <p className="text-[13px] text-l-tinta-3">Cargando…</p>
+                {movidos.length > 0 && (
+                  <div className="mt-5 border-t border-l-linea pt-4">
+                    <p className="mb-3 text-[12px] text-l-tinta-3">Los que más se movieron</p>
+                    {/* El mismo corte de ±10% que la barra de arriba: con 5% un cliente salía «igual» arriba y «mejor» acá. */}
+                    <AntesDespues filas={movidos} formato={pesos} menorEsMejor nombres={["Semana anterior", "Esta semana"]} umbral={0.1} />
+                  </div>
+                )}
+              </Cargado>
+            </Panel>
+            {c && c.formatos.length > 0 && (
+              <Panel titulo="Qué formato rinde en redes" bajada={`Interacciones de cada publicación contra lo normal de su cuenta · ${c.dias} días`}>
+                <BarrasH
+                  filas={c.formatos.map((f) => ({ etiqueta: f.nombre.replace(/^Instagram · /, ""), valor: f.indice, detalle: `${entero(f.publicaciones)} ${f.publicaciones === 1 ? "publicación" : "publicaciones"}` }))}
+                  formato={(x) => `${unDecimal(x)}×`}
+                  referencia={{ valor: 1, etiqueta: "lo normal de cada cuenta (1×)" }}
+                />
+              </Panel>
             )}
-          </Panel>
-          {c && c.formatos.length > 0 && (
-            <Panel titulo="Qué formato rinde en redes" bajada={`Cada publicación contra lo normal de su cuenta · ${c.dias} días`}>
-              <BarrasH
-                filas={c.formatos.map((f) => ({ etiqueta: f.nombre.replace(/^Instagram · /, ""), valor: f.indice, detalle: `${f.publicaciones} publicaciones` }))}
-                formato={(x) => `${x.toFixed(1).replace(".", ",")}×`}
-                referencia={{ valor: 1, etiqueta: "lo normal de cada cuenta (1×)" }}
-              />
-            </Panel>
-          )}
-          {enAmbos.length > 0 && (
-            <Panel titulo="Publicaciones por cuenta" bajada={`Nuestros clientes contra su competencia en Instagram · ${c!.dias} días`}>
-              <BarrasPar
-                grupos={enAmbos.map(({ n, comp }) => ({ etiqueta: n.nicho, a: n.publicaciones / n.cuentas, b: comp!.publicaciones / comp!.cuentas }))}
-                nombres={["Nuestros clientes", "Competencia"]}
-                formato={(x) => entero(x)}
-              />
-            </Panel>
-          )}
-        </div>
+            {enAmbos.length > 0 && (
+              <Panel titulo="Publicaciones por cuenta" bajada={`Nuestros clientes contra su competencia en Instagram · ${c!.dias} días`}>
+                <BarrasPar
+                  grupos={enAmbos.map(({ n, comp }) => ({ etiqueta: n.nicho, a: n.publicaciones / n.cuentas, b: comp!.publicaciones / comp!.cuentas }))}
+                  nombres={["Nuestros clientes", "Competencia"]}
+                  formato={unDecimal}
+                />
+              </Panel>
+            )}
+          </div>
+        </section>
       </div>
     </>
   );
 }
 
-const AREA = { pauta: "Pauta", web: "Web", contenido: "Contenido", analisis: "Análisis", informe: "Informes" } as const;
-const entero = (n: number) => Math.round(n).toLocaleString("es-AR");
+/** Mientras carga o si falló, lo dice: un gráfico vacío no es «sin datos». */
+function Cargado({ q, children }: { q: { isLoading: boolean; error: unknown }; children: React.ReactNode }) {
+  if (q.isLoading) return <p className="text-[13px] text-l-tinta-3" role="status">Cargando…</p>;
+  if (q.error) return <p className="text-[13px] text-l-critico-texto" role="alert">No se pudo leer: {q.error instanceof Error ? q.error.message : "error"}</p>;
+  return <>{children}</>;
+}
 
-function Numero({ titulo, valor, chispa, pie, brillo }: { titulo: string; valor: string | null; chispa: number[]; pie?: string; brillo?: boolean }) {
+const entero = (n: number) => Math.round(n).toLocaleString("es-AR");
+const unDecimal = (n: number) => n.toLocaleString("es-AR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function Numero({ titulo, valor, completo, cargando, chispa, pie, brillo }: { titulo: string; valor: string | null; completo?: string; cargando?: boolean; chispa: number[]; pie?: React.ReactNode; brillo?: boolean }) {
   return (
     <div className={`flex min-w-0 flex-col gap-2 rounded-[20px] border border-l-linea bg-l-sup p-4 md:p-5 ${brillo ? "bg-[image:var(--l-brillo-caja)]" : ""}`}>
       <p className="text-[12px] text-l-tinta-2 md:text-[13px]">{titulo}</p>
-      <p className="truncate text-[21px] font-semibold leading-none tracking-[-0.02em] tabular-nums md:text-[28px]">{valor ?? <span className="text-[18px] italic text-l-tinta-3 md:text-[20px]">sin dato</span>}</p>
+      <p className="truncate text-[21px] font-semibold leading-none tracking-[-0.02em] tabular-nums md:text-[28px]" title={completo ?? valor ?? undefined}>
+        {valor ??
+          (cargando ? (
+            <span className="block h-[21px] w-24 rounded-md bg-l-linea md:h-[28px]" role="status" aria-label="Cargando" />
+          ) : (
+            <span className="text-[18px] font-normal text-l-tinta-3 md:text-[20px]">sin dato</span>
+          ))}
+      </p>
       <Chispa valores={chispa} />
-      {pie && <p className="text-[12px] text-l-tinta-3">{pie}</p>}
+      {pie}
     </div>
+  );
+}
+
+/** Los últimos 7 días contra los 7 anteriores. `mejor` dice qué dirección es buena; sin él, el cambio va sin color. */
+function Cambio({ c, mejor }: { c: number | null; mejor?: "sube" | "baja" }) {
+  if (c == null) return null;
+  const pesa = Math.abs(c) >= 0.05;
+  const bien = pesa && mejor != null && (mejor === "sube" ? c > 0 : c < 0);
+  const mal = pesa && mejor != null && !bien;
+  return (
+    <p className={`text-[12px] tabular-nums ${bien ? "text-l-bien-texto" : mal ? "text-l-critico-texto" : "text-l-tinta-2"}`}>
+      <span aria-hidden>{c > 0 ? "↑" : c < 0 ? "↓" : "="}</span> {Math.abs(Math.round(c * 100))}%{" "}
+      <span className="text-l-tinta-3">{c > 0 ? "más" : c < 0 ? "menos" : "igual"} que la semana anterior</span>
+    </p>
   );
 }
 
 function TarjetaAlerta({ a }: { a: Alerta }) {
   const Icono = a.tono === "atencion" ? TriangleAlert : a.tono === "bien" ? TrendingUp : Lightbulb;
   const color = a.tono === "atencion" ? "text-l-atencion-texto" : a.tono === "bien" ? "text-l-bien-texto" : "text-l-marca";
+  const tono = a.tono === "atencion" ? "Atención" : a.tono === "bien" ? "Bien" : "Dato";
   const cuerpo = (
-    <div className="flex h-full gap-3 rounded-[18px] border border-l-linea bg-l-sup p-4 hover:border-l-tinta-3">
-      <Icono className={`mt-1 h-5 w-5 shrink-0 ${color}`} aria-hidden />
-      <p className="text-[14px] leading-[1.45] text-l-tinta-2">
-        <span className="mr-1.5 text-[22px] font-semibold tabular-nums text-l-tinta">{a.grande}</span>
+    // El borde al pasar el mouse solo si lleva a algún lado: en una alerta sin link prometía un clic que no existe.
+    <div className={`flex h-full gap-3 rounded-[20px] border border-l-linea bg-l-sup p-4 ${a.link ? "transition-colors hover:border-l-tinta-3" : ""}`}>
+      <Icono className={`mt-0.5 h-5 w-5 shrink-0 ${color}`} aria-hidden />
+      <p className="min-w-0 flex-1 text-[14px] leading-[1.45] text-l-tinta-2">
+        <span className="sr-only">{tono}: </span>
+        <span className="mb-1 block text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-l-tinta">{a.grande}</span>
         {a.texto}
       </p>
+      {a.link && <ChevronRight className="h-4 w-4 shrink-0 self-center text-l-tinta-3" aria-hidden />}
     </div>
   );
-  return a.link ? <Link to={a.link} className="block text-inherit">{cuerpo}</Link> : cuerpo;
+  return a.link ? (
+    <Link to={a.link} className="block rounded-[20px] text-inherit focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-l-marca">
+      {cuerpo}
+    </Link>
+  ) : (
+    cuerpo
+  );
 }
 
 /** Lo que corta la pauta o la publicación hoy. Sin nada, una línea: no una pantalla vacía. */

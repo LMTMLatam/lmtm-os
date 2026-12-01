@@ -38,3 +38,21 @@ export function repartirHoy(decisiones: Decision[], oportunidades: Decision[]) {
   const sugerencias = [...conPlata, ...oportunidades, ...sinPlata].slice(0, MAX_SUGERENCIAS);
   return { urgentes, sugerencias, esperan, conexiones, total: decisiones.length + oportunidades.length };
 }
+
+/**
+ * Puro. Los últimos 7 días contra los 7 anteriores, como fracción (-0,12 = bajó 12%). La serie del server ya viene
+ * sin el día en curso. null si no hay dos semanas o la anterior es 0.
+ */
+export function semanaContraAnterior(serie: Array<{ spend: number; leads: number }>) {
+  // shortcut: cuenta filas, no fechas; un día sin ninguna fila corre la ventana. Toda la agencia gasta todos los días.
+  if (serie.length < 14) return { inversion: null, consultas: null, costo: null };
+  const sumar = (xs: typeof serie) => ({ spend: xs.reduce((s, p) => s + p.spend, 0), leads: xs.reduce((s, p) => s + p.leads, 0) });
+  const a = sumar(serie.slice(-14, -7));
+  const b = sumar(serie.slice(-7));
+  const cambio = (antes: number | null, ahora: number | null) => (antes == null || ahora == null || antes <= 0 ? null : (ahora - antes) / antes);
+  return {
+    inversion: cambio(a.spend, b.spend),
+    consultas: cambio(a.leads, b.leads),
+    costo: cambio(a.leads > 0 ? a.spend / a.leads : null, b.leads > 0 ? b.spend / b.leads : null),
+  };
+}

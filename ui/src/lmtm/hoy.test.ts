@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Decision } from "../api/decisiones";
-import { agruparUrgentes, MAX_SUGERENCIAS, repartirHoy } from "./hoy";
+import { agruparUrgentes, MAX_SUGERENCIAS, repartirHoy, semanaContraAnterior } from "./hoy";
 
 describe("lo urgente, agrupado", () => {
   it("cada urgente cae en su grupo y los grupos vacíos no aparecen", () => {
@@ -29,5 +29,20 @@ describe("Hoy: urgente, sugerencias y lo que solo se cuenta", () => {
     );
     expect(r.sugerencias.map((x) => x.id).slice(0, 3)).toEqual(["c", "b", "op"]);
     expect(r.sugerencias).toHaveLength(MAX_SUGERENCIAS);
+  });
+});
+
+describe("la semana contra la anterior", () => {
+  const dias = (spend: number, leads: number, n = 7) => Array.from({ length: n }, () => ({ spend, leads }));
+  it("compara los últimos 7 días con los 7 de antes (el costo, con las sumas: no promedia promedios)", () => {
+    const c = semanaContraAnterior([...dias(999, 9, 3), ...dias(1000, 10), ...dias(1100, 5)]);
+    expect(c.inversion).toBeCloseTo(0.1);
+    expect(c.consultas).toBeCloseTo(-0.5);
+    expect(c.costo).toBeCloseTo(1.2); // 100 → 220 por consulta
+  });
+  it("sin dos semanas o con la anterior en 0, no hay comparación", () => {
+    expect(semanaContraAnterior(dias(1000, 10, 13)).inversion).toBeNull();
+    expect(semanaContraAnterior([...dias(1000, 0), ...dias(1000, 5)]).consultas).toBeNull();
+    expect(semanaContraAnterior([...dias(1000, 0), ...dias(1000, 5)]).costo).toBeNull();
   });
 });

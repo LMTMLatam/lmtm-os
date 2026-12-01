@@ -117,6 +117,17 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
   return (
     // El marco es su propio contenedor de scroll: el body tiene overflow hidden.
     <div className="lmtm flex h-dvh overflow-hidden" data-tema={theme === "dark" ? "oscuro" : "claro"}>
+      {/* Con teclado, la barra son ~25 paradas de Tab antes de la pantalla. */}
+      <a
+        href="#contenido"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("contenido")?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-[12px] focus:bg-l-sup focus:px-4 focus:py-2 focus:text-[14px] focus:text-l-tinta"
+      >
+        Saltar al contenido
+      </a>
       {/* Escritorio: barra fija a la izquierda, de alto completo. */}
       <aside className={`hidden h-dvh shrink-0 border-r border-l-linea transition-[width] duration-200 md:block ${plegada ? "w-[76px]" : "w-[256px]"}`}>
         {barra(false)}
@@ -143,7 +154,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
             <Search className="h-5 w-5" aria-hidden />
           </button>
         </div>
-        <main className="min-w-0 flex-1 pb-10">
+        <main id="contenido" tabIndex={-1} className="min-w-0 flex-1 pb-10 outline-none">
           <ErrorDePantalla clave={pathname}>
             <Suspense fallback={<p className="px-4 py-6 text-[14px] text-l-tinta-3 md:px-8" role="status">Cargando…</p>}>{children ?? <Outlet />}</Suspense>
           </ErrorDePantalla>

@@ -22,9 +22,9 @@ describe("orden de la pantalla Hoy", () => {
   // 20/11 (Naza): «la parte principal deberían ser gráficos […] no acción humana, eso derivalo a otro lado».
   it("Hoy: los números de la agencia, después las alertas y recién ahí los gráficos; sin acciones a mano", () => {
     const hoy = posicionDe("export function HoyApp()");
-    const fin = posicionDe("const AREA =", hoy);
+    const fin = posicionDe("function Cargado(", hoy);
     // 20/11: lo que lograron los agentes va arriba, apenas después de los números («que muestren que está sirviendo»).
-    const orden = [posicionDe('titulo="Inversión · 30 días"', hoy), posicionDe("<ImpactoAgentes />", hoy), posicionDe("Alertas</h2>", hoy), posicionDe('titulo="Inversión por día"', hoy)];
+    const orden = [posicionDe('titulo="Inversión"', hoy), posicionDe("<ImpactoAgentes />", hoy), posicionDe("Alertas</h2>", hoy), posicionDe('titulo="Inversión por día"', hoy)];
     expect([...orden].sort((a, b) => a - b)).toEqual(orden);
     expect(SRC.slice(hoy, fin)).not.toContain("<Urgente ");
     expect(SRC.slice(hoy, fin)).not.toContain("<Lista ");
@@ -61,7 +61,7 @@ describe("orden de la pantalla Hoy", () => {
   it("sin dato de plata parada dice 'sin dato', no $0", () => {
     expect(posicionDe("h?.plataParada != null ? pesos(h.plataParada) : null")).toBeGreaterThan(-1);
     const i = posicionDe("function Numero(");
-    expect(SRC.slice(i, i + 900)).toContain("sin dato");
+    expect(SRC.slice(i, i + 1200)).toContain("sin dato");
   });
 
   it("la lista de para hacer no repite lo urgente ni lo que se aprueba", () => {

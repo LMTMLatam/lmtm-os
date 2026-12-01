@@ -2,7 +2,7 @@
 // plata y las acciones como las diría una persona, y que "no sé" nunca se
 // muestre como 0.
 import { describe, expect, it } from "vitest";
-import { cronLegible, diaLocal, etiquetaAccion, fechaLarga, formatoDato, haceCuanto, pesos, sumarDias, tocaLaPauta } from "./formato";
+import { cronLegible, diaLocal, etiquetaAccion, fechaLarga, formatoDato, haceCuanto, pesos, pesosCorto, sumarDias, tocaLaPauta } from "./formato";
 
 describe("días en Buenos Aires", () => {
   it("a las 22 h de Argentina sigue siendo el mismo día (en UTC ya es el siguiente)", () => {
@@ -62,5 +62,13 @@ describe("formato LMTM", () => {
     const ahora = new Date("2026-10-06T12:00:00Z");
     expect(haceCuanto("2026-10-05T10:00:00Z", ahora)).toBe("ayer");
     expect(haceCuanto("2026-10-02T10:00:00Z", ahora)).toBe("hace 4 días");
+  });
+});
+
+describe("pesos en una tarjeta angosta", () => {
+  it("desde un millón se acorta; abajo queda entero", () => {
+    expect(pesosCorto(11_268_840)).toBe("$11,3 M");
+    expect(pesosCorto(2_000_000)).toBe("$2 M");
+    expect(pesosCorto(48_217)).toBe("$48.217");
   });
 });

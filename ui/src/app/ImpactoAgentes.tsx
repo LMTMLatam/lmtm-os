@@ -1,13 +1,14 @@
-// LMTM: «Lo que lograron los agentes» en Hoy (pedido de Naza 20/11: «que muestren que está sirviendo el equipo de
+// LMTM: «Antes y después de los agentes» en Hoy (pedido de Naza 20/11: «que muestren que está sirviendo el equipo de
 // agentes: comparativas de antes y después; Google Ads, webs, SEO, reflejado en visual»). Solo lo que se midió de
 // verdad (server/src/services/impacto.ts); lo que todavía se está midiendo se dice así, sin inventar mejoras.
 
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@/lib/router";
 import { api } from "../api/client";
+import type { ResumenTrabajo } from "../api/trabajo";
 import { Panel } from "../lmtm/componentes";
 import { pesos } from "../lmtm/formato";
-import { AntesDespues, BarrasH, Lineas, Proporcion } from "../lmtm/graficos";
+import { AntesDespues, BarrasH, fechaCorta, Lineas, Proporcion } from "../lmtm/graficos";
 
 interface Impacto {
   pauta: {
@@ -21,29 +22,73 @@ interface Impacto {
   google: { enCola: number; esperan: number };
 }
 
+const AREA = { pauta: "Pauta", web: "Web", contenido: "Contenido", analisis: "Análisis", informe: "Informes" } as const;
+const entero = (n: number) => Math.round(n).toLocaleString("es-AR");
+const plural = (n: number, uno: string, varios: string) => `${entero(n)} ${n === 1 ? uno : varios}`;
+/** Base 100 dicho como cambio: 112 → «+12%». */
+const contraAntes = (n: number) => {
+  const d = Math.round(n - 100);
+  return d === 0 ? "igual" : `${d > 0 ? "+" : "−"}${Math.abs(d)}%`;
+};
+/** Más clientes que esto llenaba una pantalla entera con un solo panel. */
+const MAX_CLIENTES = 6;
+
 export function ImpactoAgentes() {
   const q = useQuery({ queryKey: ["lmtm", "impacto"], queryFn: () => api.get<Impacto>("/impacto"), staleTime: 10 * 60_000 });
+  const trabajo = useQuery({
+    queryKey: ["lmtm", "trabajo", "resumen", 30],
+    queryFn: () => api.get<{ dias: number; resumen: ResumenTrabajo }>("/trabajo?dias=30&resumen=1"),
+    staleTime: 10 * 60_000,
+  });
+  const titulo = <h2 className="mb-1 text-[20px] font-semibold tracking-[-0.01em]">Antes y después de los agentes</h2>;
   const d = q.data;
-  if (!d) return null;
+  if (!d) {
+    // Mientras carga, el lugar queda reservado: si no, la sección aparecía de golpe y empujaba las alertas.
+    return (
+      <section>
+        {titulo}
+        {q.error ? (
+          <p className="text-[13px] text-l-critico-texto" role="alert">
+            No se pudo leer lo que hicieron los agentes: {q.error instanceof Error ? q.error.message : "error"}
+          </p>
+        ) : (
+          <div className="mt-4 grid gap-4 lg:grid-cols-2" role="status" aria-label="Cargando lo que hicieron los agentes">
+            <div className="h-56 rounded-[20px] border border-l-linea bg-l-sup" />
+            <div className="h-56 rounded-[20px] border border-l-linea bg-l-sup" />
+          </div>
+        )}
+      </section>
+    );
+  }
   const p = d.pauta;
   const medidos = p.mejoraron + p.igual + p.empeoraron;
-  const fecha = (s: string) => `${Number(s.slice(8, 10))}/${Number(s.slice(5, 7))}`;
+  const areas = trabajo.data
+    ? (Object.entries(trabajo.data.resumen.porArea) as Array<[keyof typeof AREA, { hechos: number }]>)
+        .map(([area, v]) => ({ etiqueta: AREA[area] ?? area, valor: v.hechos }))
+        .sort((a, b) => b.valor - a.valor)
+    : [];
   return (
     <section>
-      <h2 className="mb-1 text-[18px] font-semibold">Lo que lograron los agentes</h2>
-      <p className="mb-4 text-[13px] text-l-tinta-3">Antes y después de cada cambio que hicieron en cuentas y webs, medido con los datos de cada cliente.</p>
-      <div className="grid gap-4 lg:grid-cols-2">
+      {titulo}
+      <p className="mb-4 text-[13px] text-l-tinta-3">Cada cambio que hicieron en cuentas y webs, con lo que pasó después en los datos del cliente.</p>
+      {/* Con un número impar de paneles, el último ocupa la fila entera en vez de dejar medio hueco. */}
+      <div className="grid gap-4 lg:grid-cols-2 lg:[&>:last-child:nth-child(odd)]:col-span-2">
         {p.clientes.length > 0 && (
           <Panel titulo="Pauta: costo por consulta" bajada="Antes del primer cambio de los agentes y después del último, por cliente · más a la izquierda es mejor">
-            <AntesDespues filas={p.clientes.map((c) => ({ etiqueta: c.cliente, antes: c.cplAntes, despues: c.cplDespues, detalle: `${c.cambios} cambios` }))} formato={pesos} menorEsMejor />
+            <AntesDespues
+              filas={p.clientes.slice(0, MAX_CLIENTES).map((c) => ({ etiqueta: c.cliente, antes: c.cplAntes, despues: c.cplDespues, detalle: plural(c.cambios, "cambio", "cambios") }))}
+              formato={pesos}
+              menorEsMejor
+            />
+            {p.clientes.length > MAX_CLIENTES && <p className="mt-3 text-[12px] text-l-tinta-3">Y {plural(p.clientes.length - MAX_CLIENTES, "cliente más", "clientes más")}, con menos cambios.</p>}
           </Panel>
         )}
-        <Panel titulo="Cada cambio, medido" bajada={`${medidos} cambios en cuentas con su resultado${p.midiendo ? ` · ${p.midiendo} midiéndose` : ""}`}>
+        <Panel titulo="Cambios en pauta: resultado a 7 días" bajada={`${plural(medidos, "cambio medido", "cambios medidos")}${p.midiendo ? ` · ${entero(p.midiendo)} midiéndose` : ""}`}>
           <Proporcion
             tramos={[
-              { etiqueta: "mejoraron", valor: p.mejoraron, tono: "bien", marca: "↓" },
+              { etiqueta: "mejoraron", valor: p.mejoraron, tono: "bien", marca: "✓" },
               { etiqueta: "igual", valor: p.igual, tono: "neutro", marca: "=" },
-              { etiqueta: "empeoraron", valor: p.empeoraron, tono: "critico", marca: "↑" },
+              { etiqueta: "empeoraron", valor: p.empeoraron, tono: "critico", marca: "✕" },
             ]}
           />
           <p className="mt-5 border-t border-l-linea pt-4 text-[12px] text-l-tinta-3">
@@ -51,29 +96,41 @@ export function ImpactoAgentes() {
           </p>
         </Panel>
         {d.web.semanas.length > 1 && (
-          <Panel titulo="Webs: clics desde Google" bajada="Las webs que tocaron los agentes contra las que no · base 100 = su promedio antes del primer cambio">
+          <Panel titulo="Webs: clics desde Google" bajada="Clics por semana de las webs que tocaron los agentes y de las que no, contra su promedio antes del primer cambio">
             <Lineas
               x={d.web.semanas.map((s) => s.semana)}
               series={[
                 { nombre: "Con agentes", valores: d.web.semanas.map((s) => s.conAgentes) },
                 { nombre: "Sin agentes", valores: d.web.semanas.map((s) => s.sinAgentes) },
               ]}
-              formato={(n) => String(Math.round(n))}
-              marca={d.web.primerCambio ? { x: d.web.primerCambio, etiqueta: `primer cambio (${fecha(d.web.primerCambio)})` } : undefined}
+              formato={contraAntes}
+              base={{ valor: 100, etiqueta: "como antes" }}
+              marca={d.web.primerCambio ? { x: d.web.primerCambio, etiqueta: `primer cambio (${fechaCorta(d.web.primerCambio)})` } : undefined}
             />
-            <p className="mt-3 text-[12px] text-l-tinta-3">Google tarda semanas en reflejar un cambio: se lee de verdad a las 4 semanas del primero.</p>
+            <p className="mt-3 text-[12px] text-l-tinta-3">Google tarda semanas en reflejar un cambio: miralo 4 semanas después del primero.</p>
           </Panel>
         )}
-        <Panel titulo="Webs arregladas" bajada={`${d.web.total} cambios en ${d.web.webs} ${d.web.webs === 1 ? "web" : "webs"}, aprobados por el equipo`}>
-          {d.web.porTipo.length > 0 ? <BarrasH filas={d.web.porTipo.map((t) => ({ etiqueta: t.tipo, valor: t.n }))} formato={(n) => String(n)} /> : <p className="text-[13px] text-l-tinta-3">Todavía ninguno.</p>}
+        <Panel titulo="Cambios en webs" bajada={`${plural(d.web.total, "cambio", "cambios")} en ${plural(d.web.webs, "web", "webs")}, aprobados por el equipo`}>
+          {d.web.porTipo.length > 0 ? <BarrasH filas={d.web.porTipo.map((t) => ({ etiqueta: t.tipo, valor: t.n }))} formato={entero} /> : <p className="text-[13px] text-l-tinta-3">Todavía ninguno.</p>}
+        </Panel>
+        <Panel titulo="Trabajo de los agentes" bajada="Cambios hechos en 30 días, por área">
+          {trabajo.isLoading ? (
+            <p className="text-[13px] text-l-tinta-3" role="status">Cargando…</p>
+          ) : trabajo.error ? (
+            <p className="text-[13px] text-l-critico-texto" role="alert">No se pudo leer: {trabajo.error instanceof Error ? trabajo.error.message : "error"}</p>
+          ) : areas.some((a) => a.valor > 0) ? (
+            <BarrasH filas={areas} formato={entero} />
+          ) : (
+            <p className="text-[13px] text-l-tinta-3">Nada en 30 días.</p>
+          )}
           <div className="mt-5 flex items-center justify-between gap-3 border-t border-l-linea pt-4">
             <Dato
-              grande={String(d.google.enCola)}
-              texto={`optimizaciones de Google Ads en cola: se hacen solas dentro de la hora${d.google.esperan ? ` · ${d.google.esperan} pausas de keywords esperan a una persona` : ""}`}
+              grande={entero(d.google.enCola)}
+              texto={`${d.google.enCola === 1 ? "cambio" : "cambios"} de keywords de Google Ads en cola: se aplican solos dentro de la hora${d.google.esperan ? ` · ${plural(d.google.esperan, "pausa de keywords espera", "pausas de keywords esperan")} aprobación` : ""}`}
             />
             {d.google.esperan > 0 && (
-              <Link to="/decisiones?vista=aprobar" className="shrink-0 text-[13px] font-semibold text-l-marca">
-                Ver
+              <Link to="/decisiones?vista=aprobar" className="inline-flex min-h-11 shrink-0 items-center text-[13px] font-semibold text-l-marca hover:underline">
+                Ver las pausas
               </Link>
             )}
           </div>
@@ -86,7 +143,7 @@ export function ImpactoAgentes() {
 function Dato({ grande, texto }: { grande: string; texto: string }) {
   return (
     <p className="text-[13px] leading-snug text-l-tinta-2">
-      <span className="block text-[22px] font-semibold tabular-nums text-l-tinta">{grande}</span>
+      <span className="mb-1 block text-[22px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-l-tinta">{grande}</span>
       {texto}
     </p>
   );

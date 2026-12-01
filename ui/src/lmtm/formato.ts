@@ -11,6 +11,11 @@ export function pesos(n: number): string {
   return `$${Math.round(n).toLocaleString("es-AR")}`;
 }
 
+/** "$11,3 M" desde un millón, para una tarjeta angosta (en el celular "$11.268.840" se cortaba); abajo de eso, `pesos`. */
+export function pesosCorto(n: number): string {
+  return Math.abs(n) >= 1_000_000 ? `$${(n / 1_000_000).toLocaleString("es-AR", { maximumFractionDigits: 1 })} M` : pesos(n);
+}
+
 /** Quién la tiene que mover, dicho como lo diría una persona. */
 export function etiquetaResponsable(r: Responsable): string {
   if (r === "cliente") return "Le toca al cliente";

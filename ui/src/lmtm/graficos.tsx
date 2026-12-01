@@ -3,7 +3,34 @@
 // serie), etiquetas directas, leyenda cuando hay dos series y un tooltip al pasar el mouse. Colores: --l-serie-1/2
 // (validados contra el fondo oscuro y el claro) y los de estado (--l-bien / --l-critico) solo para bien/mal.
 
-import { useId, useState } from "react";
+import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
+
+const FECHA = new Intl.DateTimeFormat("es-AR", { day: "numeric", month: "short", timeZone: "UTC" });
+/** "5 nov". En UTC a propósito: un "AAAA-MM-DD" es medianoche UTC y en hora argentina caería el día anterior. */
+export const fechaCorta = (s: string) => FECHA.format(new Date(s.slice(0, 10)));
+
+/** Qué punto se está mirando: con el puntero (mouse o dedo) o con las flechas del teclado. */
+function useRecorrido(n: number) {
+  const [hover, setHover] = useState<number | null>(null);
+  const mover = (e: PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setHover(Math.max(0, Math.min(n - 1, Math.round(((e.clientX - r.left) / r.width) * (n - 1)))));
+  };
+  const props = {
+    tabIndex: 0,
+    onPointerMove: mover,
+    onPointerDown: mover,
+    onPointerLeave: () => setHover(null),
+    onBlur: () => setHover(null),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === "Escape") return setHover(null);
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      setHover((h) => Math.max(0, Math.min(n - 1, (h ?? n - 1) + (e.key === "ArrowRight" ? 1 : -1))));
+    },
+  };
+  return [hover, props] as const;
+}
 
 /** Puro. Lleva un valor de [0, max] a [alto, 0] (y crece hacia arriba). max 0 → todo en la base. */
 export function escalaY(valor: number, max: number, alto: number): number {
@@ -23,17 +50,17 @@ export function topeRedondo(max: number): number {
  */
 export function Linea({ puntos, formato, etiqueta, alto = 140 }: { puntos: Array<{ x: string; y: number }>; formato: (n: number) => string; etiqueta: string; alto?: number }) {
   const id = useId();
-  const [hover, setHover] = useState<number | null>(null);
-  if (puntos.length < 2) return <p className="text-[13px] text-l-tinta-3">Sin datos suficientes.</p>;
+  const [hover, recorrido] = useRecorrido(puntos.length);
+  if (puntos.length < 2) return <p className="text-[13px] text-l-tinta-3">Menos de dos días con datos.</p>;
   const ancho = 600;
   const max = topeRedondo(Math.max(...puntos.map((p) => p.y)));
   const x = (i: number) => (i / (puntos.length - 1)) * ancho;
   const camino = puntos.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${escalaY(p.y, max, alto).toFixed(1)}`).join(" ");
   const actual = hover != null ? puntos[hover] : puntos[puntos.length - 1];
-  const fecha = (s: string) => `${Number(s.slice(8, 10))}/${Number(s.slice(5, 7))}`;
+  const fecha = fechaCorta;
   return (
     <figure className="m-0">
-      <figcaption className="mb-5 flex items-baseline justify-between gap-2 text-[12px] text-l-tinta-3">
+      <figcaption className="mb-5 flex items-baseline justify-between gap-2 text-[12px] text-l-tinta-3" aria-live="polite">
         <span>{hover != null ? fecha(actual.x) : "último día"}</span>
         <span className="text-[14px] font-semibold tabular-nums text-l-tinta">{formato(actual.y)}</span>
       </figcaption>
@@ -46,14 +73,10 @@ export function Linea({ puntos, formato, etiqueta, alto = 140 }: { puntos: Array
       <svg
         viewBox={`0 0 ${ancho} ${alto}`}
         preserveAspectRatio="none"
-        className="block h-[140px] w-full overflow-visible"
+        className="block h-[140px] w-full touch-pan-y overflow-visible"
         role="img"
-        aria-label={`${etiqueta}: de ${formato(puntos[0].y)} el ${fecha(puntos[0].x)} a ${formato(puntos[puntos.length - 1].y)} el ${fecha(puntos[puntos.length - 1].x)}`}
-        onMouseLeave={() => setHover(null)}
-        onMouseMove={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setHover(Math.max(0, Math.min(puntos.length - 1, Math.round(((e.clientX - r.left) / r.width) * (puntos.length - 1)))));
-        }}
+        aria-label={`${etiqueta}: de ${formato(puntos[0].y)} el ${fecha(puntos[0].x)} a ${formato(puntos[puntos.length - 1].y)} el ${fecha(puntos[puntos.length - 1].x)}. Con las flechas, día por día.`}
+        {...recorrido}
       >
         <defs>
           <linearGradient id={`${id}-area`} x1="0" x2="0" y1="0" y2="1">
@@ -84,8 +107,11 @@ export function Chispa({ valores }: { valores: number[] }) {
   if (valores.length < 2) return null;
   const ancho = 120;
   const alto = 32;
+  // Del mínimo al máximo, sin eje: desde 0, una serie que va de 900 mil a 1,1 M se veía plana.
   const max = Math.max(...valores);
-  const d = valores.map((v, i) => `${i === 0 ? "M" : "L"}${((i / (valores.length - 1)) * ancho).toFixed(1)},${(escalaY(v, max, alto - 4) + 2).toFixed(1)}`).join(" ");
+  const min = Math.min(...valores);
+  const y = (v: number) => 2 + (max > min ? 1 - (v - min) / (max - min) : 0.5) * (alto - 4);
+  const d = valores.map((v, i) => `${i === 0 ? "M" : "L"}${((i / (valores.length - 1)) * ancho).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   return (
     <svg viewBox={`0 0 ${ancho} ${alto}`} preserveAspectRatio="none" className="block h-8 w-full" aria-hidden>
       <path d={d} fill="none" stroke="var(--l-serie-1)" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
@@ -103,7 +129,10 @@ export function BarrasH({ filas, formato, referencia }: { filas: Array<{ etiquet
     <div className="flex flex-col gap-2.5">
       {filas.map((f) => (
         <div key={f.etiqueta} className="grid grid-cols-[minmax(90px,140px)_1fr_auto] items-center gap-3" title={f.detalle ? `${f.etiqueta}: ${formato(f.valor)} · ${f.detalle}` : `${f.etiqueta}: ${formato(f.valor)}`}>
-          <span className="truncate text-[13px] text-l-tinta-2">{f.etiqueta}</span>
+          <span className="min-w-0 text-[13px] text-l-tinta-2">
+            <span className="line-clamp-2 break-words">{f.etiqueta}</span>
+            {f.detalle && <span className="block text-[11px] text-l-tinta-3">{f.detalle}</span>}
+          </span>
           <span className="relative h-3 rounded-full bg-l-linea">
             <span className="absolute inset-y-0 left-0 rounded-full bg-[var(--l-serie-1)]" style={{ width: `${(f.valor / max) * 100}%` }} />
             {referencia && <span className="absolute -inset-y-1 w-px bg-l-tinta-2" style={{ left: `${(referencia.valor / max) * 100}%` }} aria-hidden />}
@@ -198,31 +227,49 @@ export function PuntosVsReferencia({ puntos, referencia, formato }: { puntos: Ar
  * Antes y después por fila (20/11, «comparativas de lo que era antes y después de pasar por los agentes»): un punto
  * gris para antes, uno de color para después, unidos por una línea; a la derecha el cambio, con flecha y palabra.
  */
-export function AntesDespues({ filas, formato, menorEsMejor }: { filas: Array<{ etiqueta: string; antes: number; despues: number; detalle?: string }>; formato: (n: number) => string; menorEsMejor?: boolean }) {
+export function AntesDespues({
+  filas,
+  formato,
+  menorEsMejor,
+  nombres = ["Antes", "Después"],
+  umbral = 0.05,
+}: {
+  filas: Array<{ etiqueta: string; antes: number; despues: number; detalle?: string }>;
+  formato: (n: number) => string;
+  menorEsMejor?: boolean;
+  /** La leyenda: «Antes/Después» de un cambio, o «Semana anterior/Esta semana». */
+  nombres?: [string, string];
+  /** Desde qué cambio deja de ser «igual» (el mismo corte que use el resto del panel). */
+  umbral?: number;
+}) {
   const max = Math.max(...filas.flatMap((f) => [f.antes, f.despues])) * 1.05 || 1;
   const pos = (v: number) => `${(v / max) * 100}%`;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-4 text-[12px] text-l-tinta-2" aria-hidden>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-l-tinta-3" /> Antes</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[var(--l-serie-1)]" /> Después</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-l-tinta-3" /> {nombres[0]}</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[var(--l-serie-1)]" /> {nombres[1]}</span>
       </div>
       {filas.map((f) => {
         const cambio = f.antes > 0 ? (f.despues - f.antes) / f.antes : 0;
-        const mejor = menorEsMejor ? cambio < -0.05 : cambio > 0.05;
-        const peor = menorEsMejor ? cambio > 0.05 : cambio < -0.05;
+        const mejor = menorEsMejor ? cambio < -umbral : cambio > umbral;
+        const peor = menorEsMejor ? cambio > umbral : cambio < -umbral;
         const [a, b] = [f.antes, f.despues].sort((x, y) => x - y);
         return (
-          <div key={f.etiqueta} className="grid grid-cols-[minmax(90px,150px)_1fr_auto] items-center gap-3" title={`${f.etiqueta}: ${formato(f.antes)} → ${formato(f.despues)}${f.detalle ? ` · ${f.detalle}` : ""}`}>
-            <span className="truncate text-[13px] text-l-tinta-2">{f.etiqueta}</span>
-            <span className="relative h-4" role="img" aria-label={`${f.etiqueta}: antes ${formato(f.antes)}, después ${formato(f.despues)}`}>
+          // En el celular el nombre va en su renglón: al lado, la pista quedaba en ~16 px y los puntos se pisaban.
+          <div key={f.etiqueta} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(90px,140px)_1fr_auto]" title={`${f.etiqueta}: ${formato(f.antes)} → ${formato(f.despues)}${f.detalle ? ` · ${f.detalle}` : ""}`}>
+            <span className="col-span-2 min-w-0 text-[13px] text-l-tinta-2 sm:col-span-1">
+              <span className="block truncate">{f.etiqueta}</span>
+              {f.detalle && <span className="block text-[11px] text-l-tinta-3">{f.detalle}</span>}
+            </span>
+            <span className="relative h-4" role="img" aria-label={`${f.etiqueta}: ${nombres[0].toLowerCase()} ${formato(f.antes)}, ${nombres[1].toLowerCase()} ${formato(f.despues)}`}>
               <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-l-linea" />
               <span className="absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-l-linea-2" style={{ left: pos(a), width: `calc(${pos(b)} - ${pos(a)})` }} />
               <span className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-l-tinta-3 ring-2 ring-l-sup" style={{ left: pos(f.antes) }} />
               <span className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--l-serie-1)] ring-2 ring-l-sup" style={{ left: pos(f.despues) }} />
             </span>
             <span className={`w-24 text-right text-[13px] font-semibold tabular-nums ${mejor ? "text-l-bien-texto" : peor ? "text-l-critico-texto" : "text-l-tinta-2"}`}>
-              {cambio < 0 ? "↓" : cambio > 0 ? "↑" : "="} {Math.abs(Math.round(cambio * 100))}% <span className="text-[11px] font-normal">{mejor ? "mejor" : peor ? "peor" : "igual"}</span>
+              <span aria-hidden>{cambio < 0 ? "↓" : cambio > 0 ? "↑" : "="}</span> {Math.abs(Math.round(cambio * 100))}% <span className="text-[11px] font-normal">{mejor ? "mejor" : peor ? "peor" : "igual"}</span>
             </span>
           </div>
         );
@@ -235,19 +282,34 @@ export function AntesDespues({ filas, formato, menorEsMejor }: { filas: Array<{ 
  * Varias líneas en el mismo eje (misma unidad), con leyenda y una marca vertical opcional («primer cambio»). Pasando el
  * mouse, la semana y el valor de cada serie.
  */
-export function Lineas({ x, series, formato, marca, alto = 150 }: { x: string[]; series: Array<{ nombre: string; valores: number[] }>; formato: (n: number) => string; marca?: { x: string; etiqueta: string }; alto?: number }) {
-  const [hover, setHover] = useState<number | null>(null);
-  if (x.length < 2) return <p className="text-[13px] text-l-tinta-3">Sin datos suficientes.</p>;
+export function Lineas({
+  x,
+  series,
+  formato,
+  marca,
+  base,
+  alto = 150,
+}: {
+  x: string[];
+  series: Array<{ nombre: string; valores: number[] }>;
+  formato: (n: number) => string;
+  marca?: { x: string; etiqueta: string };
+  /** Una línea de referencia horizontal (por ejemplo «100 = antes del primer cambio»). */
+  base?: { valor: number; etiqueta: string };
+  alto?: number;
+}) {
+  const [hover, recorrido] = useRecorrido(x.length);
+  if (x.length < 2) return <p className="text-[13px] text-l-tinta-3">Menos de dos semanas con datos.</p>;
   const ancho = 600;
-  const max = topeRedondo(Math.max(...series.flatMap((s) => s.valores)));
+  const max = topeRedondo(Math.max(...series.flatMap((s) => s.valores), base?.valor ?? 0));
   const px = (i: number) => (i / (x.length - 1)) * ancho;
   const colores = ["var(--l-serie-1)", "var(--l-serie-2)"];
-  const fecha = (s: string) => `${Number(s.slice(8, 10))}/${Number(s.slice(5, 7))}`;
+  const fecha = fechaCorta;
   const iMarca = marca ? x.findIndex((s) => s >= marca.x) : -1;
   const i = hover ?? x.length - 1;
   return (
     <figure className="m-0">
-      <figcaption className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[12px] text-l-tinta-2">
+      <figcaption className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[12px] text-l-tinta-2" aria-live="polite">
         <span className="text-l-tinta-3">{hover != null ? `semana del ${fecha(x[i])}` : "última semana"}</span>
         <span className="flex flex-wrap gap-4">
           {series.map((s, k) => (
@@ -260,20 +322,22 @@ export function Lineas({ x, series, formato, marca, alto = 150 }: { x: string[];
       </figcaption>
       <div className="relative">
         <span className="pointer-events-none absolute left-0 top-0 -translate-y-full pb-0.5 text-[11px] tabular-nums text-l-tinta-3">{formato(max)}</span>
+        {base && (
+          <span className="pointer-events-none absolute left-0 -translate-y-full pb-0.5 text-[11px] text-l-tinta-2" style={{ top: `${(escalaY(base.valor, max, alto) / alto) * 100}%` }}>
+            {base.etiqueta}
+          </span>
+        )}
         <svg
           viewBox={`0 0 ${ancho} ${alto}`}
           preserveAspectRatio="none"
-          className="block w-full overflow-visible"
+          className="block w-full touch-pan-y overflow-visible"
           style={{ height: alto }}
           role="img"
-          aria-label={series.map((s) => `${s.nombre}: de ${formato(s.valores[0])} a ${formato(s.valores[s.valores.length - 1])}`).join("; ")}
-          onMouseLeave={() => setHover(null)}
-          onMouseMove={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setHover(Math.max(0, Math.min(x.length - 1, Math.round(((e.clientX - r.left) / r.width) * (x.length - 1)))));
-          }}
+          aria-label={`${series.map((s) => `${s.nombre}: de ${formato(s.valores[0])} a ${formato(s.valores[s.valores.length - 1])}`).join("; ")}. Con las flechas, semana por semana.`}
+          {...recorrido}
         >
           <line x1="0" x2={ancho} y1={escalaY(max, max, alto)} y2={escalaY(max, max, alto)} stroke="var(--l-linea-2)" strokeWidth="1" vectorEffect="non-scaling-stroke" strokeDasharray="3 4" />
+          {base && <line x1="0" x2={ancho} y1={escalaY(base.valor, max, alto)} y2={escalaY(base.valor, max, alto)} stroke="var(--l-tinta-3)" strokeWidth="1" vectorEffect="non-scaling-stroke" strokeDasharray="4 3" />}
           {iMarca > 0 && <line x1={px(iMarca)} x2={px(iMarca)} y1="0" y2={alto} stroke="var(--l-tinta-3)" strokeWidth="1" vectorEffect="non-scaling-stroke" strokeDasharray="2 3" />}
           {series.map((s, k) => (
             <path
