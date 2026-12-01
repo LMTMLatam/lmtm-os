@@ -382,8 +382,8 @@ export async function trabajoDeAgentes(db: Db, f: { clientId?: string; dias?: nu
       porque: descartada ? texto(p.decisionNote) ?? texto(pl.justificacion) : texto(pl.justificacion),
       siguiente: null,
       resultado: null,
-      // Se deciden en Hoy (Propuestas de los agentes).
-      enlace: descartada ? null : "/hoy",
+      // Se deciden en Pendientes → Para aprobar (salieron de Hoy el 20/11).
+      enlace: descartada ? null : "/decisiones?vista=aprobar",
     });
   }
 

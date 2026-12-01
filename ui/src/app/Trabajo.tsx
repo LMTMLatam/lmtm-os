@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, TrendingUp, Zap } from "lucide-react";
-import { Link } from "@/lib/router";
+import { Link, useSearchParams } from "@/lib/router";
 import { novedadesApi, trabajoApi, type AreaTrabajo, type ItemTrabajo, type NovedadesCliente, type Plataforma, type Resultado } from "../api/trabajo";
 import { fechaLarga, horaCorta, pesos } from "../lmtm/formato";
 import { Tarjeta } from "./HoyApp";
@@ -87,7 +87,7 @@ function FilaTrabajo({ i, conCliente }: { i: ItemTrabajo; conCliente: boolean })
         </span>
         {i.automatico && (
           <span className="inline-flex items-center gap-0.5 rounded-full bg-l-marca-suave px-1.5 py-px text-[11px] font-semibold text-l-marca">
-            <Zap className="h-3 w-3" aria-hidden /> Solo
+            <Zap className="h-3 w-3" aria-hidden /> Automático
           </span>
         )}
         <span className="ml-auto tabular-nums">{horaCorta(i.fecha)}</span>
@@ -118,7 +118,7 @@ function FilaTrabajo({ i, conCliente }: { i: ItemTrabajo; conCliente: boolean })
       )}
       {i.enlace && (
         <Link to={i.enlace} className="mt-1 inline-block text-[12px] font-semibold text-l-marca">
-          {i.enlace.startsWith("/agentes") ? "Ver cómo lo averiguó" : "Decidir en Hoy"}
+          {i.enlace.startsWith("/agentes") ? "Ver cómo lo averiguó" : "Decidir en Pendientes"}
         </Link>
       )}
     </li>
@@ -208,7 +208,11 @@ function PanelTrabajo({
   vistas?: boolean;
   resumen?: boolean;
 }) {
-  const [vista, setVista] = useState<Vista>("todo");
+  // La vista va en la URL (?vista=): sobrevive al volver de un trabajo y se puede mandar por link.
+  const [params, setParams] = useSearchParams();
+  const vista: Vista = (vistas && VISTAS.find((v) => v.k === params.get("vista"))?.k) || "todo";
+  const setVista = (v: Vista) =>
+    setParams((prev) => { const n = new URLSearchParams(prev); if (v === "todo") n.delete("vista"); else n.set("vista", v); return n; }, { replace: true });
   const [cuantos, setCuantos] = useState(80);
   const lista = filtrar(items, vista);
   const dias: Array<{ dia: string; items: ItemTrabajo[] }> = [];
@@ -223,7 +227,7 @@ function PanelTrabajo({
     <div className="space-y-5">
       {resumen && <Resumen items={items} />}
       {vistas && (
-        <div className="flex gap-1.5 overflow-x-auto" role="tablist" aria-label="Filtrar">
+        <div className="flex gap-1.5 overflow-x-auto" role="group" aria-label="Filtrar">
           {VISTAS.map((v) => {
             const n = filtrar(items, v.k).length;
             if (v.k !== "todo" && n === 0) return null;
@@ -231,8 +235,7 @@ function PanelTrabajo({
               <button
                 key={v.k}
                 type="button"
-                role="tab"
-                aria-selected={vista === v.k}
+                aria-pressed={vista === v.k}
                 onClick={() => setVista(v.k)}
                 className={`min-h-9 shrink-0 rounded-full border px-3 text-[13px] ${vista === v.k ? "border-transparent bg-[image:var(--l-marca-grad)] font-semibold text-l-marca-tinta" : "border-l-linea-2 text-l-tinta-2"}`}
               >
@@ -341,7 +344,10 @@ export function BuenasNoticias({ clientId }: { clientId?: string }) {
 }
 
 export function TrabajoApp() {
-  const [dias, setDias] = useState(30);
+  const [params, setParams] = useSearchParams();
+  const dias = [7, 30, 90].includes(Number(params.get("dias"))) ? Number(params.get("dias")) : 30;
+  const setDias = (d: number) =>
+    setParams((prev) => { const n = new URLSearchParams(prev); if (d === 30) n.delete("dias"); else n.set("dias", String(d)); return n; }, { replace: true });
   const q = useQuery({ queryKey: ["lmtm", "trabajo", "agencia", dias], queryFn: () => trabajoApi.leer({ dias }), refetchInterval: 60_000 });
   return (
     <>

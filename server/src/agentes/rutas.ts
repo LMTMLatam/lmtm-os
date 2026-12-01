@@ -249,8 +249,13 @@ export function agentesRoutes(db: Db) {
   router.get("/agentes/motor", async (req, res) => {
     try {
       assertBoardOrgAccess(req);
-      const { estadoMotor, cuotaMotor } = await import("./motor.js");
-      res.json({ agentes: await estadoMotor(db), cuota: await cuotaMotor(db).catch(() => null) });
+      const { estadoMotor, cuotaMotor, TURNOS_MAX, MAX_CORRIDAS_POR_TAREA_DIA, CORTES_SEGUIDOS_MAX } = await import("./motor.js");
+      // Los topes viajan con el estado: el texto fijo de la pantalla quedó atrasado dos veces (30 → 45 turnos, 3 → 2 cortes).
+      res.json({
+        agentes: await estadoMotor(db),
+        cuota: await cuotaMotor(db).catch(() => null),
+        topes: { turnos: TURNOS_MAX, corridasPorDia: MAX_CORRIDAS_POR_TAREA_DIA, cortesSeguidos: CORTES_SEGUIDOS_MAX },
+      });
     } catch (e) { responderError(res, e); }
   });
 

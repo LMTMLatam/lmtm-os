@@ -5,9 +5,9 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, OctagonAlert, Send } from "lucide-react";
-import { Link, useParams } from "@/lib/router";
+import { Link, useParams, useSearchParams } from "@/lib/router";
 import { api } from "../api/client";
-import { carteraApi } from "../api/informes";
+import { clientsApi } from "../api/clients";
 import { cronLegible, haceCuanto } from "../lmtm/formato";
 import { agentesApi, nombreRol, ROLES, type EstadoTrabajo, type PasoAgente, type Trabajo } from "./api";
 import { EstadoPunto, HallazgoAgente, Tarjeta, TituloFranja } from "./HoyApp";
@@ -21,6 +21,11 @@ const ESTADOS: Array<{ k: EstadoTrabajo | "todos"; label: string }> = [
   { k: "fallo", label: "Fallaron" },
 ];
 
+const ESTADO_TEXTO: Record<EstadoTrabajo, string> = { hecho: "Hecho", corriendo: "Corriendo", pendiente: "En la cola", fallo: "Falló", cancelado: "Cancelado" };
+
+/** El mensaje de un error de la API: el `motivo` del cuerpo si lo trae (los 422 del motor), si no el texto. */
+const textoError = (e: unknown) => ((e as { body?: { motivo?: string } } | null)?.body?.motivo ?? (e instanceof Error ? e.message : "error"));
+
 const MOTIVO: Record<Trabajo["motivo"], string> = { decision: "por una decisión", horario: "por horario", pedido: "por un pedido" };
 
 export function AgentesApp() {
@@ -29,14 +34,21 @@ export function AgentesApp() {
 }
 
 function ListaTrabajos() {
-  const [estado, setEstado] = useState<EstadoTrabajo | "todos">("todos");
+  // El filtro va en la URL (?estado=fallo): se puede mandar «mirá lo que falló» y sobrevive al volver de un trabajo.
+  const [params, setParams] = useSearchParams();
+  const estado = ESTADOS.find((e) => e.k === params.get("estado"))?.k ?? "todos";
+  const setEstado = (k: EstadoTrabajo | "todos") => setParams(k === "todos" ? {} : { estado: k }, { replace: true });
+  const [cuantos, setCuantos] = useState(50);
   const q = useQuery({
     queryKey: ["lmtm", "agentes", "lista", estado],
     queryFn: () => agentesApi.trabajos({ estado: estado === "todos" ? undefined : estado, limite: 200 }),
     refetchInterval: 60_000, // el canal en vivo refresca al instante; esto es el respaldo (20/11)
   });
-  const cartera = useQuery({ queryKey: ["lmtm", "cartera"], queryFn: () => carteraApi.leer(), staleTime: 3 * 60_000 });
-  const nombres = new Map((cartera.data?.clientes ?? []).map((c) => [c.clientId, c.cliente]));
+  // Solo hacen falta los nombres: la lista de clientes, no la cartera con sus métricas.
+  const clientes = useQuery({ queryKey: ["clients", "agentes"], queryFn: () => clientsApi.list(), staleTime: 3 * 60_000 });
+  const nombres = new Map((clientes.data?.clients ?? []).map((c) => [c.id, c.name]));
+  const activos = (clientes.data?.clients ?? []).filter((c) => c.status === "active").sort((a, b) => a.name.localeCompare(b.name));
+  const sufijo = params.toString() ? `?${params}` : "";
   const ts = q.data?.trabajos ?? [];
   const tokens = ts.reduce((s, t) => s + (t.tokensEntrada ?? 0) + (t.tokensSalida ?? 0), 0);
 
@@ -44,15 +56,18 @@ function ListaTrabajos() {
     <>
       <Encabezado titulo="Agentes" bajada="Los roles del motor propio y la flota: cada trabajo deja su registro." />
       <Roles />
-      <div className="grid gap-8 px-4 md:px-8 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0">
-          <div className="mb-3 flex gap-1.5 overflow-x-auto" role="tablist">
+      {/* Debajo de 1280 px el pedido va arriba de la lista; la flota, después. En xl, los dos a la derecha. */}
+      <div className="grid gap-x-8 gap-y-6 px-4 md:px-8 xl:grid-cols-[minmax(0,1fr)_340px] xl:grid-rows-[auto_1fr]">
+        <div className="xl:col-start-2 xl:row-start-1">
+          <Pedir clientes={activos.map((c) => ({ id: c.id, nombre: c.name }))} cargandoClientes={clientes.isLoading} />
+        </div>
+        <div className="min-w-0 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+          <div className="mb-3 flex gap-1.5 overflow-x-auto" role="group" aria-label="Filtrar por estado">
             {ESTADOS.map((e) => (
               <button
                 key={e.k}
                 type="button"
-                role="tab"
-                aria-selected={estado === e.k}
+                aria-pressed={estado === e.k}
                 onClick={() => setEstado(e.k)}
                 className={`min-h-9 shrink-0 rounded-full border px-3 text-[13px] ${estado === e.k ? "border-transparent bg-[image:var(--l-marca-grad)] font-semibold text-l-marca-tinta" : "border-l-linea-2 text-l-tinta-2"}`}
               >
@@ -65,14 +80,15 @@ function ListaTrabajos() {
           {q.data && ts.length === 0 && <p className="text-[14px] text-l-tinta-2">No hay trabajos con ese filtro.</p>}
           {ts.length > 0 && (
             <ul className="overflow-hidden rounded-2xl border border-l-linea bg-l-sup">
-              {ts.map((t) => (
+              {ts.slice(0, cuantos).map((t) => (
                 <li key={t.id} className="border-b border-l-linea last:border-b-0">
-                  <Link to={`/agentes/${t.id}`} className="grid grid-cols-[1fr_auto] gap-x-3 px-4 py-3.5 text-inherit hover:bg-l-papel/60">
+                  <Link to={`/agentes/${t.id}${sufijo}`} className="grid grid-cols-[1fr_auto] gap-x-3 px-4 py-3.5 text-inherit hover:bg-l-papel/60">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-l-tinta-3">
                         <EstadoPunto estado={t.estado} />
-                        <span className="font-semibold uppercase tracking-[0.06em] text-l-tinta-2">{nombreRol(t.rol)}</span>
-                        {t.clientId && <span>· {nombres.get(t.clientId) ?? "cliente"}</span>}
+                        <span>{ESTADO_TEXTO[t.estado]} ·</span>
+                        <span className="font-semibold text-l-tinta-2">{nombreRol(t.rol)}</span>
+                        {t.clientId && nombres.has(t.clientId) && <span>· {nombres.get(t.clientId)}</span>}
                         <span>· {MOTIVO[t.motivo]}</span>
                       </div>
                       <div className="mt-0.5 line-clamp-2 text-[14px] leading-[1.45]">
@@ -85,10 +101,14 @@ function ListaTrabajos() {
               ))}
             </ul>
           )}
+          {ts.length > cuantos && (
+            <button type="button" onClick={() => setCuantos((c) => c + 50)} className="mt-3 min-h-10 rounded-[10px] border border-l-linea-2 px-4 text-[14px] text-l-tinta-2">
+              Ver más ({ts.length - cuantos})
+            </button>
+          )}
         </div>
 
-        <aside className="space-y-6">
-          <Pedir clientes={(cartera.data?.clientes ?? []).map((c) => ({ id: c.clientId, nombre: c.cliente }))} />
+        <aside className="space-y-6 xl:col-start-2 xl:row-start-2">
           <Tarjeta>
             <TituloFranja>Consumo de la lista</TituloFranja>
             <p className="text-[13px] text-l-tinta-2">
@@ -126,6 +146,8 @@ interface AgenteMotor {
 }
 /** La cuota del plan de MiniMax como la ve el motor (0 a 1). */
 interface CuotaMotor { semanaRestante: number; ventanaRestante: number; adelantado: number; finSemana: string; finVentana: string }
+/** Los topes del motor, como están en el código del server. */
+interface TopesMotor { turnos: number; corridasPorDia: number; cortesSeguidos: number }
 
 const MOTIVO_FRENO: Record<string, string> = {
   "llm.ritmo_semanal": "el gasto de la semana va adelantado",
@@ -138,8 +160,10 @@ const MOTIVO_FRENO: Record<string, string> = {
 function Flota() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["lmtm", "agentes", "flota"], queryFn: () => api.get<{ agentes: AgenteFlota[] }>("/agentes/flota"), staleTime: 5 * 60_000 });
-  const motor = useQuery({ queryKey: ["lmtm", "agentes", "motor"], queryFn: () => api.get<{ agentes: AgenteMotor[]; cuota?: CuotaMotor | null }>("/agentes/motor"), refetchInterval: 60_000 });
+  const motor = useQuery({ queryKey: ["lmtm", "agentes", "motor"], queryFn: () => api.get<{ agentes: AgenteMotor[]; cuota?: CuotaMotor | null; topes?: TopesMotor }>("/agentes/motor"), refetchInterval: 60_000 });
   const cuota = motor.data?.cuota ?? null;
+  const topes = motor.data?.topes;
+  const [confirmar, setConfirmar] = useState<string | null>(null);
   const migrar = useMutation({
     mutationFn: (b: { agentId: string; alMotor: boolean }) => api.post<{ ok: boolean; motivo?: string }>("/agentes/motor/migrar", b),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["lmtm", "agentes"] }),
@@ -149,9 +173,19 @@ function Flota() {
   return (
     <Tarjeta>
       <TituloFranja>La flota · 7 días</TituloFranja>
-      <p className="-mt-1.5 mb-2 text-[12px] leading-[1.45] text-l-tinta-3">
-        «Motor LMTM»: lo corre el motor propio (mismas herramientas y skills, tope de 30 turnos por corrida y de 3 corridas por tarea por día; al tercer corte seguido la tarea se frena para que la mire una persona). «Paperclip»: el heartbeat viejo. Las fallas no cuentan los cortes por el tope.
-      </p>
+      {topes && (
+        <details className="-mt-1.5 mb-2 text-[12px] leading-[1.45] text-l-tinta-3">
+          <summary className="cursor-pointer select-none">Cómo se lee la flota</summary>
+          <p className="mt-1">
+            «Motor LMTM»: lo corre el motor propio (mismas herramientas y skills, tope de {topes.turnos} turnos por corrida y de {topes.corridasPorDia} corridas por tarea por día; con {topes.cortesSeguidos} cortes seguidos la tarea se frena para que la mire una persona). «Paperclip»: el heartbeat viejo. Las fallas no cuentan los cortes por el tope.
+          </p>
+        </details>
+      )}
+      {(q.error || motor.error) && (
+        <p className="mb-2 text-[12px] text-l-critico-texto" role="alert">
+          No se pudo leer {q.error ? "la flota" : "el estado del motor"}: {textoError(q.error ?? motor.error)}
+        </p>
+      )}
       {cuota && (
         <p className="mb-2 text-[12px] leading-[1.45] text-l-tinta-2">
           Cuota del modelo: queda el <span className="font-semibold text-l-tinta">{Math.round(cuota.semanaRestante * 100)} %</span> de la semana y el {Math.round(cuota.ventanaRestante * 100)} % de la ventana de 5 horas.{" "}
@@ -162,7 +196,7 @@ function Flota() {
               : "El gasto va al ritmo de la semana: corre todo."}
         </p>
       )}
-      {migrar.data && !migrar.data.ok && <p className="mb-2 text-[12px] text-l-critico-texto" role="alert">{migrar.data.motivo}</p>}
+      {migrar.error && <p className="mb-2 text-[12px] text-l-critico-texto" role="alert">No se pudo cambiar: {textoError(migrar.error)}</p>}
       {as.some((a) => a.frenadas > 0) && (
         <p className="mb-2 text-[12px] leading-[1.45] text-l-tinta-2">
           «Frenado por cuota»: el sistema no lo despertó para no pasarse del ritmo semanal del modelo. Es a propósito; por eso algunos corren poco.
@@ -209,10 +243,24 @@ function Flota() {
                       {m.cortadas7d > 0 ? ` (${m.cortadas7d} cortadas por el tope y retomadas)` : ""}
                     </span>
                   )}
-                  <button type="button" disabled={migrar.isPending} onClick={() => migrar.mutate({ agentId: m.id, alMotor: !m.enMotorPropio })}
-                    className="min-h-7 rounded-[8px] border border-l-linea-2 px-2 text-l-tinta-2 hover:text-l-tinta disabled:opacity-50">
-                    {m.enMotorPropio ? "Volver a paperclip" : "Pasar al motor LMTM"}
-                  </button>
+                  {/* Cambia quién corre al agente: se confirma en la fila antes de mandarlo. */}
+                  {confirmar === m.id ? (
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <span className="text-l-tinta">{m.enMotorPropio ? `¿Volver ${a.name} a paperclip?` : `¿Pasar ${a.name} al motor LMTM?`}</span>
+                      <button type="button" disabled={migrar.isPending} onClick={() => migrar.mutate({ agentId: m.id, alMotor: !m.enMotorPropio }, { onSettled: () => setConfirmar(null) })}
+                        className="min-h-9 rounded-[8px] bg-[image:var(--l-marca-grad)] px-2.5 font-semibold text-l-marca-tinta disabled:opacity-50">
+                        {migrar.isPending ? "Cambiando…" : "Sí, cambiar"}
+                      </button>
+                      <button type="button" disabled={migrar.isPending} onClick={() => setConfirmar(null)} className="min-h-9 rounded-[8px] border border-l-linea-2 px-2.5 text-l-tinta-2">
+                        Cancelar
+                      </button>
+                    </span>
+                  ) : (
+                    <button type="button" disabled={migrar.isPending} onClick={() => { migrar.reset(); setConfirmar(m.id); }}
+                      className="min-h-9 rounded-[8px] border border-l-linea-2 px-2.5 text-l-tinta-2 hover:text-l-tinta disabled:opacity-50">
+                      {m.enMotorPropio ? "Volver a paperclip" : "Pasar al motor LMTM"}
+                    </button>
+                  )}
                 </div>
               );
             })()}
@@ -231,6 +279,7 @@ function Flota() {
 function Roles() {
   const q = useQuery({ queryKey: ["lmtm", "agentes", "resumen"], queryFn: () => agentesApi.resumen(), refetchInterval: 120_000 });
   const roles = q.data?.roles ?? [];
+  if (q.error) return <p className="mb-6 px-4 text-[13px] text-l-critico-texto md:px-8" role="alert">No se pudo leer el resumen de los roles: {textoError(q.error)}</p>;
   if (roles.length === 0) return null;
   const viejos = (q.data?.evaluador ?? []).filter((n) => !roles.some((r) => r.agente === n.agente));
   return (
@@ -278,11 +327,12 @@ function Roles() {
   );
 }
 
-function Pedir({ clientes }: { clientes: Array<{ id: string; nombre: string }> }) {
+function Pedir({ clientes, cargandoClientes }: { clientes: Array<{ id: string; nombre: string }>; cargandoClientes: boolean }) {
   const qc = useQueryClient();
   const [rol, setRol] = useState(Object.keys(ROLES)[0]);
   const [clientId, setClientId] = useState("");
   const [pedido, setPedido] = useState("");
+  const corto = pedido.trim().length < 5;
   const m = useMutation({
     mutationFn: () => agentesApi.pedir({ rol, clientId: clientId || null, pedido }),
     onSuccess: () => {
@@ -300,31 +350,46 @@ function Pedir({ clientes }: { clientes: Array<{ id: string; nombre: string }> }
           m.mutate();
         }}
       >
-        <select value={rol} onChange={(e) => setRol(e.target.value)} className="h-10 w-full rounded-[10px] border border-l-linea-2 bg-l-sup px-2 text-[14px]">
-          {Object.entries(ROLES).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-        <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="h-10 w-full rounded-[10px] border border-l-linea-2 bg-l-sup px-2 text-[14px]">
-          <option value="">Sin cliente (toda la cartera)</option>
-          {clientes.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.nombre}
-            </option>
-          ))}
-        </select>
-        <textarea
-          value={pedido}
-          onChange={(e) => setPedido(e.target.value)}
-          rows={3}
-          placeholder="Ej.: revisá por qué subió el costo por consulta esta semana"
-          className="w-full resize-y rounded-[10px] border border-l-linea-2 bg-l-sup px-3 py-2 text-[14px]"
-        />
+        <label className="block text-[12px] font-medium text-l-tinta-2">
+          A quién
+          <select value={rol} onChange={(e) => setRol(e.target.value)} className="mt-1 h-10 w-full rounded-[10px] border border-l-linea-2 bg-l-sup px-2 text-[14px] text-l-tinta">
+            {Object.entries(ROLES).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-[12px] font-medium text-l-tinta-2">
+          Cliente
+          <select value={clientId} onChange={(e) => setClientId(e.target.value)} disabled={cargandoClientes} className="mt-1 h-10 w-full rounded-[10px] border border-l-linea-2 bg-l-sup px-2 text-[14px] text-l-tinta disabled:opacity-60">
+            <option value="">{cargandoClientes ? "Cargando clientes…" : "Sin cliente (toda la cartera)"}</option>
+            {clientes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-[12px] font-medium text-l-tinta-2">
+          Qué necesitás
+          <textarea
+            value={pedido}
+            onChange={(e) => setPedido(e.target.value)}
+            rows={3}
+            placeholder="Ej.: revisá por qué subió el costo por consulta esta semana"
+            aria-describedby={pedido.length > 0 && corto ? "pedir-pista" : undefined}
+            className="mt-1 w-full resize-y rounded-[10px] border border-l-linea-2 bg-l-sup px-3 py-2 text-[14px] text-l-tinta"
+          />
+        </label>
+        {pedido.length > 0 && corto && (
+          <p id="pedir-pista" className="text-[12px] text-l-tinta-3">
+            Escribí al menos 5 letras.
+          </p>
+        )}
         <button
           type="submit"
-          disabled={pedido.trim().length < 5 || m.isPending}
+          disabled={corto || m.isPending || cargandoClientes}
           className="inline-flex min-h-10 items-center gap-1.5 rounded-[10px] bg-[image:var(--l-marca-grad)] px-3.5 text-[14px] font-semibold text-l-marca-tinta disabled:opacity-50"
         >
           <Send className="h-4 w-4" aria-hidden /> {m.isPending ? "Mandando…" : "Pedir"}
@@ -342,6 +407,7 @@ function DetalleTrabajo({ id }: { id: string }) {
     queryFn: () => agentesApi.trabajo(id),
     refetchInterval: (query) => (query.state.data?.trabajo.estado === "corriendo" || query.state.data?.trabajo.estado === "pendiente" ? 5_000 : false),
   });
+  const [params] = useSearchParams();
   const t = q.data?.trabajo;
   const e = t?.entrada as { cliente?: { nombre?: string }; decision?: { que?: string }; pedido?: string; procedimiento?: string } | undefined;
   const duracion = t?.startedAt && t.finishedAt ? Math.round((new Date(t.finishedAt).getTime() - new Date(t.startedAt).getTime()) / 1000) : null;
@@ -350,7 +416,7 @@ function DetalleTrabajo({ id }: { id: string }) {
       <Encabezado
         titulo={t ? nombreRol(t.rol) : "Trabajo"}
         bajada={
-          <Link to="/agentes" className="inline-flex items-center gap-1 text-l-marca">
+          <Link to={`/agentes${params.toString() ? `?${params}` : ""}`} className="inline-flex items-center gap-1 text-l-marca">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Todos los trabajos
           </Link>
         }
@@ -366,12 +432,12 @@ function DetalleTrabajo({ id }: { id: string }) {
           <div className="space-y-5">
             <Tarjeta>
               <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-l-tinta-3">
-                <EstadoPunto estado={t.estado} /> {t.estado} · {MOTIVO[t.motivo]} · {haceCuanto(t.createdAt)}
+                <EstadoPunto estado={t.estado} /> {ESTADO_TEXTO[t.estado]} · {MOTIVO[t.motivo]} · {haceCuanto(t.createdAt)}
                 {duracion != null && ` · ${duracion} s`}
                 {t.turnos != null && ` · ${t.turnos} turnos`}
                 {t.tokensEntrada != null && ` · ${Math.round(((t.tokensEntrada ?? 0) + (t.tokensSalida ?? 0)) / 1000)} mil tokens`}
               </div>
-              {e?.cliente?.nombre && <div className="mt-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-l-tinta-2">{e.cliente.nombre}</div>}
+              {e?.cliente?.nombre && <div className="mt-2 text-[13px] font-semibold text-l-tinta-2">{e.cliente.nombre}</div>}
               <div className="mt-0.5 text-[16px] font-medium leading-[1.4]">{e?.decision?.que ?? e?.pedido ?? e?.procedimiento}</div>
               <HallazgoAgente t={t} />
             </Tarjeta>
@@ -411,11 +477,11 @@ function PasoTarjeta({ p, n }: { p: PasoAgente; n: number }) {
       {abierto && (
         <div className="space-y-2 border-t border-l-linea px-3.5 py-3">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-l-tinta-3">Pidió</div>
+            <div className="text-[12px] font-semibold text-l-tinta-3">Pidió</div>
             <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-l-papel p-2 text-[12px]">{JSON.stringify(p.entrada, null, 2)}</pre>
           </div>
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-l-tinta-3">Volvió</div>
+            <div className="text-[12px] font-semibold text-l-tinta-3">Volvió</div>
             <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-l-papel p-2 text-[12px]">{p.salida}</pre>
           </div>
         </div>

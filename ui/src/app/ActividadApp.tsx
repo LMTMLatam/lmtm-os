@@ -3,9 +3,9 @@
 // publicados, por cliente y período. Es la capa «actividad» del cerebro, la misma
 // que lee Claude con lmtmActividad.
 
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
+import { useSearchParams } from "@/lib/router";
 import { api } from "../api/client";
 import { clientsApi } from "../api/clients";
 import { Encabezado } from "./Shell";
@@ -23,9 +23,16 @@ const ETIQUETA: Record<string, string> = Object.fromEntries(GRUPOS);
 const num = (n: unknown) => (typeof n === "number" ? n.toLocaleString("es-AR") : "—");
 
 export function ActividadApp() {
-  const [cliente, setCliente] = useState("");
-  const [dias, setDias] = useState(7);
-  const [tipo, setTipo] = useState("");
+  // Los filtros van en la URL: se pueden mandar por link y sobreviven al volver atrás.
+  const [params, setParams] = useSearchParams();
+  const cliente = params.get("cliente") ?? "";
+  const dias = [1, 7, 30].includes(Number(params.get("dias"))) ? Number(params.get("dias")) : 7;
+  const tipo = GRUPOS.find(([k]) => k === params.get("tipo"))?.[0] ?? "";
+  const poner = (k: string, v: string) =>
+    setParams((prev) => { const n = new URLSearchParams(prev); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
+  const setCliente = (v: string) => poner("cliente", v);
+  const setDias = (d: number) => poner("dias", d === 7 ? "" : String(d));
+  const setTipo = (v: string) => poner("tipo", v);
   const clientes = useQuery({ queryKey: ["clients", "actividad"], queryFn: () => clientsApi.list("active") });
   const p = new URLSearchParams({ dias: String(dias), limite: "150" });
   if (cliente) p.set("cliente", cliente);
@@ -74,13 +81,13 @@ export function ActividadApp() {
           <ul>
             {q.data?.hechos.map((h, i) => (
               <li key={`${h.fecha}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-l-linea px-4 py-2.5 text-[13px] last:border-0">
-                <span className="w-[92px] shrink-0 tabular-nums text-l-tinta-3">{h.fecha.slice(5, 16).replace("-", "/")}</span>
+                <span className="w-[92px] shrink-0 tabular-nums text-l-tinta-3">{`${h.fecha.slice(8, 10)}/${h.fecha.slice(5, 7)} ${h.fecha.slice(11, 16)}`}</span>
                 <span className="w-[120px] shrink-0 text-[12px] text-l-tinta-2">{ETIQUETA[h.tipo.split(":")[0]!] ?? h.tipo}</span>
                 <span className="min-w-0 flex-1">
                   {h.cliente && <span className="font-medium">{h.cliente} · </span>}{h.que}
                   {(h.quien || h.resultado) && <span className="block text-[12px] text-l-tinta-3">{[h.quien, h.resultado].filter(Boolean).join(" · ")}</span>}
                 </span>
-                {h.link && <a href={h.link} target="_blank" rel="noreferrer noopener" className="text-l-tinta-2 hover:text-l-tinta" aria-label="Abrir"><ExternalLink className="h-3.5 w-3.5" /></a>}
+                {h.link && <a href={h.link} target="_blank" rel="noreferrer noopener" className="text-l-tinta-2 hover:text-l-tinta" aria-label={h.tipo.startsWith("publicacion") ? "Abrir el post" : "Abrir la pieza"}><ExternalLink className="h-3.5 w-3.5" aria-hidden /></a>}
               </li>
             ))}
           </ul>

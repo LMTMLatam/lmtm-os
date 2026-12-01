@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cobertura, curarMemoria } from "../cerebro.js";
+import { cobertura, curarMemoria, horaBA } from "../cerebro.js";
 
 const ahora = new Date("2026-11-15T12:00:00Z");
 const hace = (d: number) => new Date(ahora.getTime() - d * 86_400_000).toISOString();
@@ -32,5 +32,15 @@ describe("cobertura", () => {
     const c = cobertura({ ...base, logo: false, productos: 0, memoria: 2 });
     expect(c.falta).toEqual(["logo", "productos o servicios cargados", "memoria (5 notas o más)"]);
     expect(c.porcentaje).toBe(73);
+  });
+});
+
+describe("horaBA", () => {
+  it("pasa la hora de la base a Buenos Aires, también cuando cambia el día", () => {
+    expect(horaBA("2026-11-30 22:47:12.123+00")).toBe("2026-11-30 19:47");
+    expect(horaBA("2026-12-01T01:10:00.000Z")).toBe("2026-11-30 22:10");
+  });
+  it("si no la entiende, la deja como venía", () => {
+    expect(horaBA("sin fecha")).toBe("sin fecha");
   });
 });

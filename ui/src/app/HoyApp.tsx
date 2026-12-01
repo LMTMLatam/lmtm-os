@@ -598,5 +598,5 @@ export function HallazgoAgente({ t }: { t: Trabajo }) {
 
 export function EstadoPunto({ estado }: { estado: Trabajo["estado"] }) {
   const color = estado === "hecho" ? "var(--l-bien)" : estado === "fallo" ? "var(--l-critico)" : estado === "corriendo" ? "var(--l-marca)" : "var(--l-neutro)";
-  return <span className={`inline-block h-2 w-2 rounded-full ${estado === "corriendo" ? "animate-pulse" : ""}`} style={{ background: color }} aria-hidden />;
+  return <span className={`inline-block h-2 w-2 rounded-full ${estado === "corriendo" ? "motion-safe:animate-pulse" : ""}`} style={{ background: color }} aria-hidden />;
 }

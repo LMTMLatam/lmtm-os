@@ -25,6 +25,9 @@ const filas = (r: unknown): Fila[] => (Array.isArray(r) ? r : ((r as { rows?: un
 const s = (v: unknown) => (v == null ? "" : String(v));
 const dia = (v: unknown) => (v ? new Date(String(v)).toISOString().slice(0, 10) : null);
 const corto = (t: unknown, n: number) => { const x = s(t).replace(/\s+/g, " ").trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+const HORA_BA = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** "2026-11-30 19:47" en Buenos Aires. En UTC la actividad adelantaba 3 h y caía en el día siguiente (30/11). */
+export const horaBA = (f: string) => { const d = new Date(f); return Number.isNaN(d.getTime()) ? f.slice(0, 16).replace("T", " ") : HORA_BA.format(d); };
 
 // ── cliente: resolución ─────────────────────────────────────────────────────
 
@@ -280,8 +283,8 @@ export async function actividad(db: Db, o: { dias?: number; desde?: string; clie
       // Llamadas al conector de Claude por persona (desde los links por persona, 15/11).
       usoDelConector: c ? undefined : (n?.conector ?? {}),
     },
-    nota: "El resumen cuenta todo el período; la lista trae lo más reciente (tope por fuente). Publicaciones = posts reales de Instagram y Facebook sincronizados; pueden llegar con horas de atraso.",
-    hechos: hechos.slice(0, limite).map((h) => ({ ...h, fecha: h.fecha.slice(0, 16).replace("T", " ") })),
+    nota: "El resumen cuenta todo el período; la lista trae lo más reciente (tope por fuente). Las fechas están en hora de Buenos Aires. Publicaciones = posts reales de Instagram y Facebook sincronizados; pueden llegar con horas de atraso.",
+    hechos: hechos.slice(0, limite).map((h) => ({ ...h, fecha: horaBA(h.fecha) })),
   };
 }
 
