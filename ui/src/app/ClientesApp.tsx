@@ -5,16 +5,16 @@
 // los posts que no salieron.
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowDown, Hourglass, OctagonAlert, Search, Unplug, X } from "lucide-react";
-import { Link, useSearchParams } from "@/lib/router";
+import { Link, useNavigate, useSearchParams } from "@/lib/router";
 import { api } from "../api/client";
 import { carteraApi, type FilaCartera } from "../api/informes";
 import { EstadoObjetivoMarca, Panel } from "../lmtm/componentes";
 import { Proporcion } from "../lmtm/graficos";
 import { movimientoCartera } from "../lmtm/alertas";
 import { etiquetaResponsable, pesos } from "../lmtm/formato";
-import { Encabezado } from "./Shell";
+import { Encabezado, useEsAdmin } from "./Shell";
 
 const NOMBRE_FUENTE = { meta_ads: "Meta", google_ads: "Google", organico: "Redes" } as const;
 const ESTADO_FUENTE = { fallando: "fallando", atrasada: "atrasada", sin_conexion: "se desconectó", sin_entrega: "sin pauta", ok: "al día" } as const;
@@ -56,7 +56,29 @@ export function contenidoPorCliente(
   return m;
 }
 
+/** Alta sin ClickUp (etapa 5): el cliente nace acá y su calendario se carga en LMTM-OS. */
+function NuevoCliente() {
+  const ir = useNavigate();
+  const [abierto, setAbierto] = useState(false);
+  const [nombre, setNombre] = useState("");
+  const alta = useMutation({
+    mutationFn: () => api.post<{ slug: string }>("/clients/alta", { name: nombre }),
+    onSuccess: (r) => ir(`/clientes/${r.slug}/carga`),
+  });
+  if (!abierto) return <button type="button" onClick={() => setAbierto(true)} className="min-h-10 rounded-[10px] border border-l-linea-2 px-3.5 text-[14px] font-medium text-l-tinta-2 hover:text-l-tinta">Nuevo cliente</button>;
+  return (
+    <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); alta.mutate(); }}>
+      <input autoFocus value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={80} placeholder="Nombre del cliente" aria-label="Nombre del cliente nuevo"
+        className="min-h-10 w-[220px] rounded-[10px] border border-l-linea-2 bg-l-sup px-3 text-[14px] text-l-tinta outline-none focus:border-l-marca" />
+      <button type="submit" disabled={alta.isPending || nombre.trim().length < 2} className="min-h-10 rounded-[10px] bg-[image:var(--l-marca-grad)] px-3.5 text-[14px] font-semibold text-l-marca-tinta disabled:opacity-50">Crear</button>
+      <button type="button" onClick={() => setAbierto(false)} className="min-h-10 px-2 text-[13px] text-l-tinta-3">Cancelar</button>
+      {alta.isError && <span className="w-full text-[12px] text-l-critico-texto" role="alert">{alta.error instanceof Error ? alta.error.message : "No se pudo crear."}</span>}
+    </form>
+  );
+}
+
 export function ClientesApp() {
+  const esAdmin = useEsAdmin();
   const { data, isLoading, error } = useQuery({ queryKey: ["lmtm", "cartera"], queryFn: () => carteraApi.leer(), staleTime: 3 * 60_000 });
   const tablero = useQuery({
     queryKey: ["lmtm", "contenido", "tablero"],
@@ -107,7 +129,8 @@ export function ClientesApp() {
       <Encabezado
         titulo="Clientes"
         bajada={data ? `Semana del ${fechaCorta(data.semana.desde)} al ${fechaCorta(data.semana.hasta)} · ${data.clientes.length} activos` : undefined}
-        derecha={
+        derecha={<>
+          {esAdmin && <NuevoCliente />}
           <div className="inline-flex gap-1 rounded-[14px] bg-l-sup p-1" role="tablist" aria-label="Vista">
             {(["todo", "pauta", "contenido"] as const).map((v) => (
               <button
@@ -126,7 +149,7 @@ export function ClientesApp() {
               </button>
             ))}
           </div>
-        }
+        </>}
       />
       <div className="px-4 md:px-8">
         {isLoading && <p className="text-[14px] text-l-tinta-3" role="status">Leyendo las métricas de cada cliente…</p>}

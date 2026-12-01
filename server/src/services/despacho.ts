@@ -53,7 +53,7 @@ const MAKE: Record<string, Forma[]> = {
  * Puro. Qué sale y qué no, con el motivo de cada descarte. Las compuertas son las del despachador (aprobado, copy,
  * pieza) más las que Make aplicaba sin avisar: red sin rama, tipo sin rama.
  */
-export function decidirDespacho(p: { redes: string[]; formato: string | null; aprobacion: string | null; copy: string | null; piezaLink: string | null }, modo: Modo): Decision {
+export function decidirDespacho(p: { redes: string[]; formato: string | null; aprobacion: string | null; copy: string | null; piezaLink: string | null; tareaId?: string }, modo: Modo): Decision {
   const todo = (motivo: string): Decision => ({ destinos: [], descartes: [{ red: null, motivo }] });
   if (!/aprobad/i.test(p.aprobacion ?? "")) return todo("No estaba aprobado a la hora de salir.");
   const forma = formaDe(p.formato);
@@ -65,6 +65,8 @@ export function decidirDespacho(p: { redes: string[]; formato: string | null; ap
   for (const red of p.redes) {
     const k = red.toLowerCase();
     if (modo === "directo" && DIRECTO[k]?.includes(forma)) d.destinos.push({ red, forma, via: "meta" });
+    // Make saca el copy de la tarea de ClickUp: un posteo que solo vive acá (id «os-…») no puede ir por Make.
+    else if (MAKE[k]?.includes(forma) && p.tareaId?.startsWith("os-")) d.descartes.push({ red, motivo: `${red} sale por Make, y Make necesita la tarea en ClickUp: este posteo no está allá.` });
     else if (MAKE[k]?.includes(forma)) d.destinos.push({ red, forma, via: "make" });
     else d.descartes.push({ red, motivo: MAKE[k] || DIRECTO[k] ? `${red} no publica ese tipo (${p.formato}) por este camino.` : `${red} no tiene un camino de publicación armado.` });
   }
@@ -151,6 +153,8 @@ export async function despacharPendientes(db: Db, ahora = Date.now()): Promise<{
     if (!reserva) continue;
     const r = await ejecutar(db, c, p, modo, ahora - sale > TOLERANCIA).catch((e) => ({ decision: { destinos: [], descartes: [] } as Decision, estado: "fallo", resultado: { error: e instanceof Error ? e.message : String(e) } }));
     await db.update(despachos).set({ estado: r.estado, decision: r.decision as unknown as Record<string, unknown>, resultado: r.resultado }).where(eq(despachos.id, reserva.id));
+    // Lo que despachó LMTM-OS se marca acá: ClickUp ya no se entera (la etiqueta la ponía el despachador de Make).
+    if (["enviado", "publicado", "parcial"].includes(r.estado)) await db.update(calendarioPosteos).set({ publicado: true }).where(eq(calendarioPosteos.id, p.id));
     const texto = process.env.LMTM_DESPACHO_AVISOS === "on" ? avisoDeDescarte(c.name.trim(), p.nombre, new Date(sale), r.decision, r.resultado) : null;
     if (texto) {
       const { avisarAlEquipo } = await import("./wa-embudo.js");

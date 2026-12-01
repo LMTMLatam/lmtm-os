@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { cambiosDe, estadoParaCliente, filaDeTarea, idDePieza, limitesDelMes, tipadosDe } from "../calendario-propio.js";
 import { valorDeCampo } from "../clickup-sync.js";
 
+it("las columnas de un cliente sin ClickUp son columnas de la planilla y traen lo que el despacho necesita", async () => {
+  const { COLUMNAS_PROPIAS, tipadosDe } = await import("../calendario-propio.js");
+  const { CAMPOS_REDES } = await import("../apps-script-config.js");
+  for (const c of COLUMNAS_PROPIAS) expect(Object.keys(CAMPOS_REDES)).toContain(c.clave);
+  const claves = COLUMNAS_PROPIAS.map((c) => c.clave);
+  const t = tipadosDe(Object.fromEntries(claves.map((k) => [k, "x"])));
+  expect([t.redes.length, t.formato, t.aprobacion, t.copy, t.piezaLink]).toEqual([1, "x", "x", "x", "x"]);
+});
+
 describe("calendario propio", () => {
   it("el estado que ve el cliente sale de la aprobación que marca el equipo", () => {
     expect(estadoParaCliente({ publicado: true, aprobacion: "PENDIENTE" })).toBe("publicado");

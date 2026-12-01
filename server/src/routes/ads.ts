@@ -937,6 +937,15 @@ export function adsRoutes(db: Db): Router {
     res.json({ clients: rows });
   });
 
+  // POST /clients/alta { name } — cliente nuevo creado en LMTM-OS, sin pasar por ClickUp (plan 30/11, etapa 5).
+  router.post("/clients/alta", async (req, res) => {
+    assertAdminEmpresa(req);
+    const { altaDeCliente } = await import("../services/clickup-provisioning.js");
+    const r = await altaDeCliente(db, typeof req.body?.name === "string" ? req.body.name : "");
+    if (!r.ok) return res.status(400).json({ error: r.motivo });
+    res.status(201).json(r);
+  });
+
   router.post("/clients", async (req, res) => {
     const body = req.body ?? {};
     if (!body.name || !body.slug) {

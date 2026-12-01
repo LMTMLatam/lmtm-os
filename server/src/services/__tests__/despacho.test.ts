@@ -45,6 +45,15 @@ describe("despacho propio", () => {
     expect(d.destinos.map((x) => `${x.red}:${x.via}`)).toEqual(["Instagram:meta", "Facebook:meta", "LinkedIn:make"]);
   });
 
+  it("un posteo que solo vive en LMTM-OS no va por Make: Meta directo sí, el resto se avisa", () => {
+    const d = decidirDespacho({ ...base, tareaId: "os-123", redes: ["Instagram", "LinkedIn"] }, "directo");
+    expect(d.destinos).toEqual([{ red: "Instagram", forma: "foto", via: "meta" }]);
+    expect(d.descartes[0]).toMatchObject({ red: "LinkedIn" });
+    expect(d.descartes[0]!.motivo).toMatch(/ClickUp/);
+    expect(decidirDespacho({ ...base, tareaId: "os-123" }, "make").destinos).toEqual([]);
+    expect(decidirDespacho({ ...base, tareaId: "86abc" }, "make").destinos).toHaveLength(2);
+  });
+
   it("un posteo sin horario (04:00) sale a las 09:00 de Buenos Aires", () => {
     expect(horaDeSalida(new Date("2026-12-01T07:00:00Z")).toISOString()).toBe("2026-12-01T12:00:00.000Z");
     expect(horaDeSalida(new Date("2026-12-01T21:30:00Z")).toISOString()).toBe("2026-12-01T21:30:00.000Z");

@@ -249,6 +249,24 @@ function slugify(name: string): string {
     .slice(0, 60);
 }
 
+/**
+ * Alta de un cliente desde LMTM-OS, sin ClickUp, planilla ni script (plan 30/11, etapa 5): el calendario se carga
+ * acá y vive solo acá. Lo que no se crea: escenario de Make (un posteo sin tarea de ClickUp no puede ir por Make).
+ */
+export async function altaDeCliente(db: Db, nombre: string): Promise<{ ok: true; id: string; slug: string; avisos: string[] } | { ok: false; motivo: string }> {
+  const name = nombre.trim().replace(/\s+/g, " ").slice(0, 80);
+  const slug = slugify(name);
+  if (name.length < 2 || !slug) return { ok: false, motivo: "Falta el nombre del cliente." };
+  const [ya] = await db.select({ status: clients.status }).from(clients).where(eq(clients.slug, slug)).limit(1);
+  if (ya) return { ok: false, motivo: `Ya hay un cliente con ese nombre${ya.status === "active" ? "" : " (está archivado)"}.` };
+  const [row] = await db.insert(clients)
+    .values({ slug, name, status: "active", tier: "standard", currency: "ARS", monthlyRetainerCents: 0, onboardedAt: new Date(), metadata: { cargaPropia: true } } as never)
+    .returning({ id: clients.id });
+  const avisos: string[] = [];
+  await carpetasDe(db, row!.id, name, ["PLACAS", "VIDEOS", "PRODUCTOS"]).catch((e) => avisos.push(`No pude crear su carpeta de contenido en Drive: ${e instanceof Error ? e.message : String(e)}`));
+  return { ok: true, id: row!.id, slug, avisos };
+}
+
 async function defaultCompanyId(db: Db): Promise<string | null> {
   const [c] = await db.select({ id: companies.id }).from(companies).limit(1);
   return c?.id ?? null;

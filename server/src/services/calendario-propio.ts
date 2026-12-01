@@ -3,7 +3,7 @@
 // cliente con metadata.calendarioPorLink). Sigue mandando ClickUp: acá no se escribe nada hacia afuera.
 import { and, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { calendarioCambios, calendarioPosteos, clients, organicPosts } from "@paperclipai/db";
+import { calendarioCambios, calendarioPosteos, clients, despachos, organicPosts } from "@paperclipai/db";
 import { archivarTarea, columnasDeRedes, escribirPosteoRedes, getRedesCalendar, type RedesCalendarItem } from "./clickup-sync.js";
 import { posteoDeLaTarea } from "./pieza-metricas.js";
 
@@ -34,6 +34,20 @@ export function filaDeTarea(clientId: string, t: RedesCalendarItem, sincronizado
 
 /** Puro. El cliente carga su calendario en LMTM-OS (etapa 3): ahí manda LMTM-OS y ClickUp recibe. */
 export const cargaPropia = (metadata: unknown) => (metadata as { cargaPropia?: unknown } | null)?.cargaPropia === true;
+
+/**
+ * Las columnas de la grilla para un cliente SIN lista en ClickUp (alta desde LMTM-OS, etapa 5): su calendario vive
+ * solo acá. Las opciones son las que el equipo ya usa en las listas de Redes (leídas de la copia el 01/12).
+ */
+export const COLUMNAS_PROPIAS: Array<{ clave: string; nombre: string; tipo: string; opciones: string[] }> = [
+  { clave: "APROBACION_DE_CLIENTE", nombre: "Aprobación de cliente", tipo: "drop_down", opciones: ["PENDIENTE", "REVISION", "APROBADO"] },
+  { clave: "TIPO_DE_CONTENIDO", nombre: "Tipo de Contenido", tipo: "labels", opciones: ["Post", "Carrusel", "Clip corto", "Reel", "Video Largo", "Story", "Articulo"] },
+  { clave: "PLATAFORMAS", nombre: "Plataformas", tipo: "labels", opciones: ["Instagram", "Facebook", "LinkedIn", "Google", "YouTube", "Tiktok", "Pinterest"] },
+  { clave: "COPY_OY_SUBTITULO", nombre: "Copy o/y Subtitulo", tipo: "text", opciones: [] },
+  { clave: "ENLACE_DE_PUBLICACION", nombre: "Enlace de publicación", tipo: "text", opciones: [] },
+  { clave: "ESTADO_DE_PRODUCCION", nombre: "Estado de producción", tipo: "drop_down", opciones: ["IDEA", "PRODUCCION DE CONTENIDO", "PROGRAMACION"] },
+  { clave: "COMENTARIO_DE_CLIENTE", nombre: "Comentario de cliente", tipo: "text", opciones: [] },
+];
 
 /** Puro. Las columnas con nombre propio en la tabla, sacadas de las de la planilla. */
 export function tipadosDe(campos: Record<string, string>) {
@@ -86,7 +100,7 @@ export async function sincronizarCalendario(db: Db, clientId: string, ahora = Da
     // No se pisa ni se borra nada de lo cargado.
     for (const t of items) {
       await db.insert(calendarioPosteos).values(filaDeTarea(clientId, t, marca))
-        .onConflictDoUpdate({ target: [calendarioPosteos.clientId, calendarioPosteos.tareaId], set: { publicado: t.published, sincronizadoAt: marca } });
+        .onConflictDoUpdate({ target: [calendarioPosteos.clientId, calendarioPosteos.tareaId], set: { publicado: sql`${calendarioPosteos.publicado} or excluded.publicado`, sincronizadoAt: marca } });
     }
     await subirPendientes(db, clientId);
     return { posteos: items.length, borrados: 0, vinculados: await vincularPosteos(db, clientId, ahora) };
@@ -98,7 +112,7 @@ export async function sincronizarCalendario(db: Db, clientId: string, ahora = Da
         set: {
           nombre: sql`excluded.nombre`, fecha: sql`excluded.fecha`, redes: sql`excluded.redes`, formato: sql`excluded.formato`, objetivo: sql`excluded.objetivo`,
           estado: sql`excluded.estado`, aprobacion: sql`excluded.aprobacion`, copy: sql`excluded.copy`, piezaLink: sql`excluded.pieza_link`, campos: sql`excluded.campos`,
-          publicado: sql`excluded.publicado`, sincronizadoAt: marca,
+          publicado: sql`${calendarioPosteos.publicado} or excluded.publicado`, sincronizadoAt: marca,
         },
       });
   }
@@ -208,10 +222,18 @@ export async function miniaturaDelPosteo(db: Db, clientId: string, posteoId: str
 
 /** Manda a ClickUp un posteo editado acá. Si falla queda pendiente con el motivo, y se reintenta en la próxima vuelta. */
 async function subir(db: Db, f: typeof calendarioPosteos.$inferSelect, soloCampos?: string[]): Promise<string | null> {
+  const [c] = await db.select({ lista: clients.clickupListRedesId }).from(clients).where(eq(clients.id, f.clientId)).limit(1);
+  if (!c?.lista) {
+    // Cliente sin ClickUp: el posteo vive solo acá, no hay nada que subir.
+    await db.update(calendarioPosteos).set({ pendienteSubir: false, errorSubir: null }).where(eq(calendarioPosteos.id, f.id));
+    return null;
+  }
   try {
     const campos = soloCampos && !f.tareaId.startsWith("os-") ? Object.fromEntries(soloCampos.map((k) => [k, f.campos[k] ?? ""])) : f.campos;
     const r = await escribirPosteoRedes(db, f.clientId, f.tareaId.startsWith("os-") ? null : f.tareaId, { nombre: f.nombre, fechaMs: f.fecha.getTime(), estado: f.estado, campos });
     await db.update(calendarioPosteos).set({ tareaId: r.tareaId, pendienteSubir: false, errorSubir: r.avisos.length ? r.avisos.join(" · ") : null }).where(eq(calendarioPosteos.id, f.id));
+    // Si ya se había despachado con el id provisorio, el registro sigue al id nuevo: si no, saldría dos veces.
+    if (r.tareaId !== f.tareaId) await db.update(despachos).set({ tareaId: r.tareaId }).where(and(eq(despachos.clientId, f.clientId), eq(despachos.tareaId, f.tareaId)));
     return r.avisos.length ? r.avisos.join(" · ") : null;
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
@@ -280,7 +302,7 @@ export async function calendarioParaCargar(db: Db, clientId: string, mes: string
     columnasDeRedes(db, clientId).catch(() => null),
   ]);
   return {
-    editable: cargaPropia(c?.metadata), mes, columnas: columnas ?? [],
+    editable: cargaPropia(c?.metadata), mes, columnas: columnas ?? COLUMNAS_PROPIAS,
     posteos: filas.map((f) => ({ id: f.id, nombre: f.nombre, fecha: f.fecha.toISOString(), estado: f.estado, campos: f.campos, publicado: f.publicado, pendienteSubir: f.pendienteSubir, errorSubir: f.errorSubir })),
   };
 }
