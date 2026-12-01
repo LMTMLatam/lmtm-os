@@ -131,7 +131,7 @@ export { videoTipos, videoVirales, videoPlantillas } from "./video_tipos.js";
 export type { ContenidoPlantilla, ReglaDeVideo, PerfilVtool, FormaDeVideo } from "./video_tipos.js";
 export type { Competitor, NewCompetitor, ContentIdea, NewContentIdea } from "./competitors.js";
 export { publicDashboards } from "./public_dashboards.js";
-export { calendarioPosteos } from "./calendario_posteos.js";
+export { calendarioPosteos, calendarioCambios } from "./calendario_posteos.js";
 export { despachos } from "./despachos.js";
 export type { PublicDashboard, NewPublicDashboard } from "./public_dashboards.js";
 export { adsConnections } from "./ads_connections.js";

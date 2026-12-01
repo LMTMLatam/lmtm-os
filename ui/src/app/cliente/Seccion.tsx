@@ -13,6 +13,7 @@ const CuentaTab = de(() => import("./Cuenta"), "CuentaTab");
 const PaidMediaTab = de(() => import("./Pauta"), "PaidMediaTab");
 const WebTab = de(() => import("@/components/WebTab"), "WebTab");
 const CalendarTab = de(() => import("./Calendario"), "CalendarTab");
+const CargaTab = de(() => import("./Carga"), "CargaTab");
 const SuperRedesTab = de(() => import("./SuperRedes"), "SuperRedesTab");
 const GanchosTab = de(() => import("./Ganchos"), "GanchosTab");
 const TendenciasTab = de(() => import("./Tendencias"), "TendenciasTab");
@@ -22,7 +23,7 @@ const CompetidoresTab = de(() => import("./Competencia"), "CompetidoresTab");
 const TasksTab = de(() => import("./Tareas"), "TasksTab");
 
 /** Las secciones que vienen de la ficha vieja; «agentes» y «que-funciona» las arma ClienteApp. */
-export type Tab = "resumen" | "plan-accion" | "cuenta" | "tasks" | "calendario" | "dashboard" | "productos" | "ideas" | "ganchos" | "tendencias" | "memoria" | "competidores" | "web";
+export type Tab = "resumen" | "plan-accion" | "cuenta" | "tasks" | "calendario" | "carga" | "dashboard" | "productos" | "ideas" | "ganchos" | "tendencias" | "memoria" | "competidores" | "web";
 
 export function TabContent({ tab, client, ads }: { tab: Tab; client: Client; ads?: ClientAdsSummary }) {
   const navigate = useNavigate();
@@ -39,6 +40,8 @@ export function TabContent({ tab, client, ads }: { tab: Tab; client: Client; ads
       return <WebTab clientSlug={client.slug} clientId={client.id} />;
     case "calendario":
       return <CalendarTab client={client} />;
+    case "carga":
+      return <CargaTab client={client} />;
     case "ideas":
       return <SuperRedesTab client={client} />;
     case "ganchos":

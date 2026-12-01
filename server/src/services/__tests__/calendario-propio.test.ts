@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { estadoParaCliente, filaDeTarea, idDePieza, limitesDelMes } from "../calendario-propio.js";
+import { cambiosDe, estadoParaCliente, filaDeTarea, idDePieza, limitesDelMes, tipadosDe } from "../calendario-propio.js";
+import { valorDeCampo } from "../clickup-sync.js";
 
 describe("calendario propio", () => {
   it("el estado que ve el cliente sale de la aprobación que marca el equipo", () => {
@@ -32,12 +33,37 @@ describe("calendario propio", () => {
     const f = filaDeTarea("c1", {
       id: "86abc", name: " Placa lunes ", status: "programado", published: false, sentToMake: false, date: "2026-12-07T12:00:00.000Z",
       networks: ["Instagram", "Facebook"], format: "Post", objective: "Valor", url: "https://app.clickup.com/t/86abc", readyToPublish: false,
-      copyLargo: 4, copy: "hola", aprobacion: "PENDIENTE", pieza: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view", missing: ["aprobación"],
+      copyLargo: 4, copy: "hola", aprobacion: "PENDIENTE", pieza: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view", campos: { HORARIO: "09:00" }, missing: ["aprobación"],
     }, marca);
     expect(f).toEqual({
       clientId: "c1", tareaId: "86abc", nombre: "Placa lunes", fecha: new Date("2026-12-07T12:00:00.000Z"), redes: ["Instagram", "Facebook"],
       formato: "Post", objetivo: "Valor", estado: "programado", aprobacion: "PENDIENTE", copy: "hola",
-      piezaLink: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view", publicado: false, sincronizadoAt: marca,
+      piezaLink: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view", publicado: false, campos: { HORARIO: "09:00" }, sincronizadoAt: marca,
     });
+  });
+
+  it("de las columnas de la planilla salen las que tienen nombre propio", () => {
+    expect(tipadosDe({ PLATAFORMAS: "Instagram, Facebook", TIPO_DE_CONTENIDO: "Carrusel", APROBACION_DE_CLIENTE: "APROBADO", COPY_OY_SUBTITULO: " hola " }))
+      .toEqual({ redes: ["Instagram", "Facebook"], formato: "Carrusel", objetivo: null, aprobacion: "APROBADO", copy: "hola", piezaLink: null });
+  });
+
+  it("el historial anota solo lo que cambió", () => {
+    const antes = { nombre: "Placa", fecha: new Date("2026-12-07T12:00:00Z"), estado: "programado", campos: { HORARIO: "09:00", OKR: "x" } };
+    expect(cambiosDe(antes, { ...antes, campos: { HORARIO: "09:00 ", OKR: "x" } })).toEqual([]);
+    expect(cambiosDe(antes, { ...antes, nombre: "Placa lunes", campos: { HORARIO: "10:00" } })).toEqual([
+      { campo: "NOMBRE", antes: "Placa", despues: "Placa lunes" }, { campo: "HORARIO", antes: "09:00", despues: "10:00" }, { campo: "OKR", antes: "x", despues: null },
+    ]);
+    expect(cambiosDe(null, antes).map((c) => c.campo)).toEqual(["NOMBRE", "FECHA", "ESTADO", "HORARIO", "OKR"]);
+  });
+
+  it("traduce el texto de la grilla al valor de ClickUp, y no escribe una opción que no existe", () => {
+    const dd = { type: "drop_down", type_config: { options: [{ id: "a1", name: "PENDIENTE" }, { id: "a2", name: "APROBADO" }] } };
+    const et = { type: "labels", type_config: { options: [{ id: "i", label: "Instagram" }, { id: "f", label: "Facebook" }] } };
+    expect(valorDeCampo(dd, "aprobado")).toEqual({ valor: "a2" });
+    expect(valorDeCampo(dd, "Listo")).toEqual({ error: "«Listo» no es una opción" });
+    expect(valorDeCampo(et, "Instagram, facebook")).toEqual({ valor: ["i", "f"] });
+    expect(valorDeCampo(et, "Instagram, Tiktok")).toEqual({ error: "no es una opción: Tiktok" });
+    expect(valorDeCampo({ type: "date" }, "2026-12-07")).toEqual({ valor: Date.parse("2026-12-07T15:00:00Z") });
+    expect(valorDeCampo({ type: "text" }, "   ")).toEqual({ valor: null });
   });
 });

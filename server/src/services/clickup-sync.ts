@@ -35,6 +35,7 @@
 import type { Db } from "@paperclipai/db";
 import { clients, clientContextCache } from "@paperclipai/db";
 import { eq, and } from "drizzle-orm";
+import { CAMPOS_REDES } from "./apps-script-config.js";
 
 const CU_API = "https://api.clickup.com/api/v2";
 const CU_API_V3 = "https://api.clickup.com/api/v3";
@@ -299,6 +300,8 @@ export interface RedesCalendarItem {
   aprobacion: string | null;
   /** «Enlace de publicacion»: el link de Drive a la pieza, si está cargado. */
   pieza: string | null;
+  /** Todas las columnas de la planilla que la tarea tiene cargadas, por clave (CAMPOS_REDES), como texto. */
+  campos: Record<string, string>;
   /** Qué le falta, para poder avisarlo sin que nadie abra la tarea. */
   missing: string[];
 }
@@ -436,11 +439,105 @@ export async function getRedesCalendar(
       copy: tieneTexto(cfs.find((c) => COPY_RE.test(c.name ?? ""))) ? String(cfs.find((c) => COPY_RE.test(c.name ?? ""))!.value).trim() : null,
       aprobacion,
       pieza: tieneTexto(cfs.find((c) => PIEZA_RE.test(c.name ?? ""))) ? String(cfs.find((c) => PIEZA_RE.test(c.name ?? ""))!.value).trim() : null,
+      campos: camposComoTexto(cfs),
       missing,
     });
   }
   out.sort((a, b) => a.date.localeCompare(b.date));
   return out;
+}
+
+// ── Carga propia (plan 30/11, etapa 3): leer y escribir todas las columnas ──
+
+const sinTildes = (s: unknown) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
+type CampoLista = CuLabelField & { id?: string; type?: string };
+const campoDeClave = <T extends CuLabelField>(cfs: T[], clave: string): T | undefined => {
+  const nombres = (CAMPOS_REDES[clave]?.names ?? []).map(sinTildes);
+  const candidatos = cfs.filter((c) => nombres.includes(sinTildes(c.name)));
+  return candidatos.find((c) => (c.type_config?.options ?? []).length > 0) ?? candidatos[0];
+};
+
+/** Las columnas de la planilla que la tarea tiene con valor, como texto: etiquetas separadas por coma, fechas AAAA-MM-DD. */
+function camposComoTexto(cfs: CampoLista[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const clave of Object.keys(CAMPOS_REDES)) {
+    const cf = campoDeClave(cfs, clave);
+    if (!cf || cf.value == null || cf.value === "") continue;
+    const texto = cf.type === "labels" ? labelsFromField(cf).join(", ")
+      : cf.type === "drop_down" ? dropdownLabel(cf) ?? ""
+        : cf.type === "date" ? new Date(Number(cf.value) - 3 * 3_600_000).toISOString().slice(0, 10)
+          : String(cf.value).trim();
+    if (texto) out[clave] = texto;
+  }
+  return out;
+}
+
+/**
+ * Puro. El valor que ClickUp espera para un campo, a partir del texto de la grilla. `null` = vaciar el campo.
+ * Una opción que la lista no tiene es un error: no se escribe a medias.
+ */
+export function valorDeCampo(campo: { type?: string; type_config?: { options?: Array<{ id?: string; label?: string; name?: string }> } }, texto: string): { valor: unknown } | { error: string } {
+  const t = texto.trim();
+  if (!t) return { valor: null };
+  const opcion = (x: string) => (campo.type_config?.options ?? []).find((o) => sinTildes(o.label ?? o.name) === sinTildes(x))?.id;
+  if (campo.type === "drop_down") { const id = opcion(t); return id ? { valor: id } : { error: `«${t}» no es una opción` }; }
+  if (campo.type === "labels") {
+    const pedidas = t.split(",").map((x) => x.trim()).filter(Boolean);
+    const ids = pedidas.map(opcion);
+    const mal = pedidas.filter((_, i) => !ids[i]);
+    return mal.length ? { error: `no es una opción: ${mal.join(", ")}` } : { valor: ids };
+  }
+  if (campo.type === "date") { const ms = Date.parse(`${t.slice(0, 10)}T12:00:00-03:00`); return Number.isNaN(ms) ? { error: `«${t}» no es una fecha` } : { valor: ms }; }
+  return { valor: t };
+}
+
+/** Las columnas que la lista del cliente tiene, con sus opciones: con esto se arma la grilla de carga. */
+export async function columnasDeRedes(db: Db, clientId: string): Promise<Array<{ clave: string; nombre: string; tipo: string; opciones: string[] }> | null> {
+  const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
+  if (!client?.clickupListRedesId) return null;
+  const { fields = [] } = await cu<{ fields?: CampoLista[] }>(`/list/${encodeURIComponent(client.clickupListRedesId)}/field`);
+  return Object.keys(CAMPOS_REDES).flatMap((clave) => {
+    const c = campoDeClave(fields, clave);
+    return c ? [{ clave, nombre: c.name ?? clave, tipo: c.type ?? "text", opciones: (c.type_config?.options ?? []).map((o) => (o.label ?? o.name ?? "").trim()).filter(Boolean) }] : [];
+  });
+}
+
+/**
+ * Crea (tareaId null) o actualiza la tarea de un posteo en la lista de Redes del cliente, con las columnas dadas.
+ * Es lo que hacía el script de la planilla. «Enlace de publicacion» no se vacía nunca: lo puede haber escrito otro.
+ * OJO: una tarea aprobada con fecha la toma el despachador de Make y se publica.
+ */
+export async function escribirPosteoRedes(
+  db: Db, clientId: string, tareaId: string | null,
+  p: { nombre: string; fechaMs: number; estado?: string | null; campos: Record<string, string> },
+): Promise<{ tareaId: string; avisos: string[] }> {
+  const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
+  if (!client?.clickupListRedesId) throw new Error("El cliente no tiene la lista Redes Sociales mapeada.");
+  const { fields = [] } = await cu<{ fields?: CampoLista[] }>(`/list/${encodeURIComponent(client.clickupListRedesId)}/field`);
+  const avisos: string[] = [];
+  const escrituras: Array<{ id: string; valor: unknown }> = [];
+  for (const [clave, texto] of Object.entries(p.campos)) {
+    const campo = campoDeClave(fields, clave);
+    if (!campo?.id) { if (texto.trim()) avisos.push(`${clave}: la lista no tiene ese campo`); continue; }
+    const v = valorDeCampo(campo, texto);
+    if ("error" in v) { avisos.push(`${campo.name}: ${v.error}`); continue; }
+    if (v.valor === null && clave === "ENLACE_DE_PUBLICACION") continue;
+    escrituras.push({ id: campo.id, valor: v.valor });
+  }
+  const base = { name: p.nombre, start_date: p.fechaMs, start_date_time: true, due_date: p.fechaMs, due_date_time: true };
+  if (!tareaId) {
+    const r = await cu<{ id: string }>(`/list/${encodeURIComponent(client.clickupListRedesId)}/task`, {
+      method: "POST", body: { ...base, ...(p.estado ? { status: p.estado } : {}), custom_fields: escrituras.filter((e) => e.valor !== null).map((e) => ({ id: e.id, value: e.valor })) },
+    });
+    return { tareaId: r.id, avisos };
+  }
+  const id = encodeURIComponent(tareaId);
+  await cu(`/task/${id}`, { method: "PUT", body: { ...base, ...(p.estado ? { status: p.estado } : {}) } });
+  for (const e of escrituras) {
+    if (e.valor === null) await cu(`/task/${id}/field/${e.id}`, { method: "DELETE" });
+    else await cu(`/task/${id}/field/${e.id}`, { method: "POST", body: { value: e.valor } });
+  }
+  return { tareaId, avisos };
 }
 
 // ── Aprobación del cliente desde su link (plan 21/11) ───────────────────────

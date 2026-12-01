@@ -26,7 +26,7 @@ interface Cuenta {
     calidadPauta: number | null; seguidores: Record<string, Array<{ mes: string; n: number }>>; mejoras30: number; oportunidades: number;
   };
   cotizado: { metaMes: number | null; googleMes: number | null; avisosMes: number | null };
-  abonoMes: number | null; margen?: Margen | null; aprobacionPorLink?: boolean; calendarioPorLink?: boolean; moneda: string; puedeEditar: boolean; informe: string;
+  abonoMes: number | null; margen?: Margen | null; aprobacionPorLink?: boolean; calendarioPorLink?: boolean; cargaPropia?: boolean; despacho?: "sombra" | "make" | "directo"; moneda: string; puedeEditar: boolean; informe: string;
 }
 
 export const SENALES: Record<Senal, { texto: string; clase: string }> = {
@@ -67,6 +67,10 @@ function Vendido({ client, d }: { client: Client; d: Cuenta }) {
   });
   const calendario = useMutation({
     mutationFn: (prender: boolean) => api.patch(`/clients/${client.id}`, { calendarioPorLink: prender }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["client", client.slug, "cuenta"] }),
+  });
+  const publicacion = useMutation({
+    mutationFn: (cambio: { cargaPropia?: boolean; despacho?: string }) => api.patch(`/clients/${client.id}`, cambio),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["client", client.slug, "cuenta"] }),
   });
   const mg = d.margen;
@@ -117,6 +121,23 @@ function Vendido({ client, d }: { client: Client; d: Cuenta }) {
           (la aprobación la sigue marcando el equipo). Se copia de ClickUp cada hora. Está apagado hasta que lo prendas.
           {calendario.isError && <span className="text-l-critico-texto"> No se pudo cambiar.</span>}
         </span>
+      </label>
+      <label className="mt-3 flex items-start gap-2 text-[13px] text-l-tinta-2">
+        <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!d.cargaPropia} disabled={publicacion.isPending} onChange={(e) => publicacion.mutate({ cargaPropia: e.target.checked })} />
+        <span>
+          <span className="font-semibold text-l-tinta">Cargar el calendario en LMTM-OS.</span> El equipo carga en la sección «Cargar calendario» y LMTM-OS escribe en ClickUp. Antes de prenderlo
+          hay que apagar el script de la planilla de este cliente: si quedan los dos, la planilla pisa lo cargado acá.
+        </span>
+      </label>
+      <label className="mt-3 block text-[13px] text-l-tinta-2">
+        <span className="font-semibold text-l-tinta">Quién despacha los posteos.</span>
+        <select value={d.despacho ?? "sombra"} disabled={publicacion.isPending} onChange={(e) => publicacion.mutate({ despacho: e.target.value })} className="ml-2 rounded-[8px] border border-l-linea-2 bg-l-sup px-2 py-1 text-[13px] text-l-tinta">
+          <option value="sombra">Make, como hoy (LMTM-OS solo anota)</option>
+          <option value="make">LMTM-OS decide y le pide a Make que publique</option>
+          <option value="directo">LMTM-OS publica en Facebook e Instagram; el resto por Make</option>
+        </select>
+        <span className="mt-1 block">Antes de sacarlo de «Make, como hoy» hay que quitar a este cliente del despachador de Make: si quedan los dos, cada posteo sale dos veces.</span>
+        {publicacion.isError && <span className="text-l-critico-texto"> No se pudo cambiar.</span>}
       </label>
     </Tarjeta>
   );

@@ -984,11 +984,13 @@ export function adsRoutes(db: Db): Router {
     const tocaCalendario = "calendarioPorLink" in body;
     // 30/11: quién despacha los posteos de este cliente: "sombra" (nadie: solo se anota), "make" o "directo".
     const tocaDespacho = "despacho" in body;
+    // 30/11: el equipo carga el calendario de este cliente en LMTM-OS y LMTM-OS escribe en ClickUp (antes: la planilla).
+    const tocaCarga = "cargaPropia" in body;
     if (tocaDespacho && !["sombra", "make", "directo"].includes(body.despacho)) return res.status(400).json({ error: "despacho tiene que ser «sombra», «make» o «directo»" });
     // 27/11: la página de Meta de un cliente SIN cuenta de anuncios (el mapeo exige una): con esto el sync diario trae su orgánico.
     const tocaPagina = "paginaMeta" in body;
-    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaCalendario && !tocaDespacho && !tocaPagina) return res.status(400).json({ error: "nothing to update" });
-    if (tocaCotizado || tocaAbono || tocaAprobacion || tocaCalendario || tocaDespacho || tocaPagina) assertAdminEmpresa(req);
+    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaCalendario && !tocaDespacho && !tocaCarga && !tocaPagina) return res.status(400).json({ error: "nothing to update" });
+    if (tocaCotizado || tocaAbono || tocaAprobacion || tocaCalendario || tocaDespacho || tocaCarga || tocaPagina) assertAdminEmpresa(req);
     // Como texto: un id de 18 dígitos mandado como número JSON llega redondeado y pasaría la validación.
     if (tocaPagina && body.paginaMeta !== null && !(typeof body.paginaMeta === "string" && /^\d{5,25}$/.test(body.paginaMeta))) return res.status(400).json({ error: "paginaMeta tiene que ser el id de la página como texto (\"123…\") o null" });
 
@@ -1007,11 +1009,12 @@ export function adsRoutes(db: Db): Router {
       if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: "abonoMes tiene que ser un número" });
       cambios.monthlyRetainerCents = Math.round(n * 100);
     }
-    if (tocaCotizado || tocaAprobacion || tocaCalendario || tocaDespacho || tocaPagina) {
+    if (tocaCotizado || tocaAprobacion || tocaCalendario || tocaDespacho || tocaCarga || tocaPagina) {
       const [actual] = await db.select({ metadata: clients.metadata }).from(clients).where(condition).limit(1);
       if (!actual) return res.status(404).json({ error: "client not found" });
       const meta = { ...((actual.metadata as Record<string, unknown> | null) ?? {}) };
       if (tocaAprobacion) { if (body.aprobacionPorLink === true) meta.aprobacionPorLink = true; else delete meta.aprobacionPorLink; }
+      if (tocaCarga) { if (body.cargaPropia === true) meta.cargaPropia = true; else delete meta.cargaPropia; }
       if (tocaDespacho) { if (body.despacho === "sombra") delete meta.despacho; else meta.despacho = body.despacho; }
       if (tocaCalendario) { if (body.calendarioPorLink === true) meta.calendarioPorLink = true; else delete meta.calendarioPorLink; }
       if (tocaPagina) { if (body.paginaMeta) meta.paginaMeta = String(body.paginaMeta); else delete meta.paginaMeta; }
@@ -3638,6 +3641,41 @@ export function adsRoutes(db: Db): Router {
       res.status(502).json({ error: "No se pudo armar la cuenta", detail: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
     }
   });
+  // ── La carga del calendario en LMTM-OS (plan 30/11, etapa 3) ──────────────
+  // GET: el mes con todas las columnas. POST/PATCH: guarda un posteo, anota quién cambió qué y lo manda a ClickUp;
+  // solo si el cliente tiene la carga propia prendida (services/calendario-propio.ts lo verifica).
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const idDeCliente = async (id: string) => (await db.select({ id: clients.id }).from(clients).where(UUID.test(id) ? eq(clients.id, id) : eq(clients.slug, id)).limit(1))[0]?.id ?? null;
+  router.get("/clients/:id/calendario-propio", async (req, res) => {
+    const clientId = await idDeCliente(req.params.id);
+    if (!clientId) return res.status(404).json({ error: "client not found" });
+    const { calendarioParaCargar } = await import("../services/calendario-propio.js");
+    const d = await calendarioParaCargar(db, clientId, String(req.query.mes ?? ""));
+    if (!d) return res.status(400).json({ error: "Mes inválido: usá AAAA-MM." });
+    res.json(d);
+  });
+  router.get("/clients/:id/calendario-propio/:posteoId/cambios", async (req, res) => {
+    const clientId = await idDeCliente(req.params.id);
+    if (!clientId || !UUID.test(req.params.posteoId)) return res.status(404).json({ error: "not found" });
+    const { historialDePosteo } = await import("../services/calendario-propio.js");
+    res.json({ cambios: await historialDePosteo(db, clientId, req.params.posteoId) });
+  });
+  const guardarPosteoDe = async (req: Request, res: Response, posteoId: string | null) => {
+    const clientId = await idDeCliente(String(req.params.id));
+    if (!clientId || (posteoId && !UUID.test(posteoId))) return res.status(404).json({ error: "not found" });
+    const actor = getActorInfo(req);
+    const { guardarPosteo } = await import("../services/calendario-propio.js");
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const r = await guardarPosteo(db, clientId, posteoId, {
+      ...(typeof b.nombre === "string" ? { nombre: b.nombre } : {}), ...(typeof b.fecha === "string" ? { fecha: b.fecha } : {}),
+      ...(b.campos && typeof b.campos === "object" ? { campos: Object.fromEntries(Object.entries(b.campos as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")])) } : {}),
+    }, actor.actorType === "agent" ? `agente:${actor.actorId}` : `tablero:${actor.actorId}`);
+    if (!r.ok) return res.status(400).json({ error: r.motivo });
+    res.json(r);
+  };
+  router.post("/clients/:id/calendario-propio", (req, res) => guardarPosteoDe(req, res, null));
+  router.patch("/clients/:id/calendario-propio/:posteoId", (req, res) => guardarPosteoDe(req, res, req.params.posteoId));
+
   router.get("/clients/:id/cuenta", async (req, res) => {
     try {
       const { id } = req.params;

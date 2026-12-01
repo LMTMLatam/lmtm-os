@@ -3,8 +3,8 @@
 // cliente con metadata.calendarioPorLink). Sigue mandando ClickUp: acá no se escribe nada hacia afuera.
 import { and, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { calendarioPosteos, clients, organicPosts } from "@paperclipai/db";
-import { getRedesCalendar, type RedesCalendarItem } from "./clickup-sync.js";
+import { calendarioCambios, calendarioPosteos, clients, organicPosts } from "@paperclipai/db";
+import { columnasDeRedes, escribirPosteoRedes, getRedesCalendar, type RedesCalendarItem } from "./clickup-sync.js";
 import { posteoDeLaTarea } from "./pieza-metricas.js";
 
 const DIA = 86_400_000;
@@ -28,8 +28,36 @@ export function estadoParaCliente(p: { publicado: boolean; aprobacion: string | 
 export function filaDeTarea(clientId: string, t: RedesCalendarItem, sincronizadoAt: Date) {
   return {
     clientId, tareaId: t.id, nombre: t.name.trim(), fecha: new Date(t.date), redes: t.networks, formato: t.format, objetivo: t.objective,
-    estado: t.status, aprobacion: t.aprobacion, copy: t.copy, piezaLink: t.pieza, publicado: t.published, sincronizadoAt,
+    estado: t.status, aprobacion: t.aprobacion, copy: t.copy, piezaLink: t.pieza, publicado: t.published, campos: t.campos, sincronizadoAt,
   };
+}
+
+/** Puro. El cliente carga su calendario en LMTM-OS (etapa 3): ahí manda LMTM-OS y ClickUp recibe. */
+export const cargaPropia = (metadata: unknown) => (metadata as { cargaPropia?: unknown } | null)?.cargaPropia === true;
+
+/** Puro. Las columnas con nombre propio en la tabla, sacadas de las de la planilla. */
+export function tipadosDe(campos: Record<string, string>) {
+  const lista = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  return {
+    redes: lista(campos.PLATAFORMAS), formato: lista(campos.TIPO_DE_CONTENIDO)[0] ?? null, objetivo: campos.OBJETIVO_DE_CONTENIDO?.trim() || null,
+    aprobacion: campos.APROBACION_DE_CLIENTE?.trim() || null, copy: campos.COPY_OY_SUBTITULO?.trim() || null, piezaLink: campos.ENLACE_DE_PUBLICACION?.trim() || null,
+  };
+}
+
+/** Puro. Qué cambió entre lo guardado y lo que llega: una entrada por campo, para el historial. */
+export function cambiosDe(
+  antes: { nombre: string; fecha: Date; estado: string | null; campos: Record<string, string> } | null,
+  despues: { nombre: string; fecha: Date; estado: string | null; campos: Record<string, string> },
+): Array<{ campo: string; antes: string | null; despues: string | null }> {
+  const out: Array<{ campo: string; antes: string | null; despues: string | null }> = [];
+  const ver = (campo: string, a: string | null | undefined, d: string | null | undefined) => {
+    if ((a ?? "").trim() !== (d ?? "").trim()) out.push({ campo, antes: a?.trim() || null, despues: d?.trim() || null });
+  };
+  ver("NOMBRE", antes?.nombre, despues.nombre);
+  ver("FECHA", antes?.fecha.toISOString(), despues.fecha.toISOString());
+  ver("ESTADO", antes?.estado, despues.estado);
+  for (const k of new Set([...Object.keys(antes?.campos ?? {}), ...Object.keys(despues.campos)])) ver(k, antes?.campos[k], despues.campos[k]);
+  return out;
 }
 
 /** Puro. Los límites de un mes «AAAA-MM» en hora de Buenos Aires (UTC-3, sin horario de verano). null si está mal escrito. */
@@ -52,13 +80,24 @@ export async function sincronizarCalendario(db: Db, clientId: string, ahora = Da
   const items = await getRedesCalendar(db, clientId, desde.getTime(), hasta.getTime(), { todas: true });
   if (!items) return null;
   const marca = new Date(ahora);
+  const [cliente] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1);
+  if (cargaPropia(cliente?.metadata)) {
+    // Acá manda LMTM-OS: de ClickUp solo se trae si la tarea ya se mandó a publicar y las tareas que alguien creó allá.
+    // No se pisa ni se borra nada de lo cargado.
+    for (const t of items) {
+      await db.insert(calendarioPosteos).values(filaDeTarea(clientId, t, marca))
+        .onConflictDoUpdate({ target: [calendarioPosteos.clientId, calendarioPosteos.tareaId], set: { publicado: t.published, sincronizadoAt: marca } });
+    }
+    await subirPendientes(db, clientId);
+    return { posteos: items.length, borrados: 0, vinculados: await vincularPosteos(db, clientId, ahora) };
+  }
   for (let i = 0; i < items.length; i += 200) {
     await db.insert(calendarioPosteos).values(items.slice(i, i + 200).map((t) => filaDeTarea(clientId, t, marca)))
       .onConflictDoUpdate({
         target: [calendarioPosteos.clientId, calendarioPosteos.tareaId],
         set: {
           nombre: sql`excluded.nombre`, fecha: sql`excluded.fecha`, redes: sql`excluded.redes`, formato: sql`excluded.formato`, objetivo: sql`excluded.objetivo`,
-          estado: sql`excluded.estado`, aprobacion: sql`excluded.aprobacion`, copy: sql`excluded.copy`, piezaLink: sql`excluded.pieza_link`,
+          estado: sql`excluded.estado`, aprobacion: sql`excluded.aprobacion`, copy: sql`excluded.copy`, piezaLink: sql`excluded.pieza_link`, campos: sql`excluded.campos`,
           publicado: sql`excluded.publicado`, sincronizadoAt: marca,
         },
       });
@@ -161,6 +200,79 @@ export async function miniaturaDelPosteo(db: Db, clientId: string, posteoId: str
     fileId = r.files[0].id;
   }
   return miniaturaDeDrive(fileId, 640);
+}
+
+// ── Carga desde LMTM-OS (etapa 3) ───────────────────────────────────────────
+
+/** Manda a ClickUp un posteo editado acá. Si falla queda pendiente con el motivo, y se reintenta en la próxima vuelta. */
+async function subir(db: Db, f: typeof calendarioPosteos.$inferSelect, soloCampos?: string[]): Promise<string | null> {
+  try {
+    const campos = soloCampos && !f.tareaId.startsWith("os-") ? Object.fromEntries(soloCampos.map((k) => [k, f.campos[k] ?? ""])) : f.campos;
+    const r = await escribirPosteoRedes(db, f.clientId, f.tareaId.startsWith("os-") ? null : f.tareaId, { nombre: f.nombre, fechaMs: f.fecha.getTime(), estado: f.estado, campos });
+    await db.update(calendarioPosteos).set({ tareaId: r.tareaId, pendienteSubir: false, errorSubir: r.avisos.length ? r.avisos.join(" · ") : null }).where(eq(calendarioPosteos.id, f.id));
+    return r.avisos.length ? r.avisos.join(" · ") : null;
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    await db.update(calendarioPosteos).set({ pendienteSubir: true, errorSubir: error.slice(0, 500) }).where(eq(calendarioPosteos.id, f.id));
+    return error;
+  }
+}
+
+async function subirPendientes(db: Db, clientId: string): Promise<void> {
+  const filas = await db.select().from(calendarioPosteos).where(and(eq(calendarioPosteos.clientId, clientId), eq(calendarioPosteos.pendienteSubir, true)));
+  for (const f of filas) await subir(db, f);
+}
+
+export interface EntradaPosteo { nombre?: string; fecha?: string; estado?: string | null; campos?: Record<string, string> }
+
+/**
+ * Guarda un posteo cargado en LMTM-OS (id null = nuevo), anota quién cambió qué y lo manda a ClickUp.
+ * Solo para clientes con la carga propia prendida: en los demás sigue mandando la planilla.
+ */
+export async function guardarPosteo(db: Db, clientId: string, id: string | null, e: EntradaPosteo, quien: string): Promise<{ ok: true; id: string; aviso: string | null } | { ok: false; motivo: string }> {
+  const [c] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1);
+  if (!cargaPropia(c?.metadata)) return { ok: false, motivo: "Este cliente todavía carga su calendario en la planilla. Prendé la carga en LMTM-OS desde su ficha." };
+  const [actual] = id ? await db.select().from(calendarioPosteos).where(and(eq(calendarioPosteos.id, id), eq(calendarioPosteos.clientId, clientId))).limit(1) : [];
+  if (id && !actual) return { ok: false, motivo: "No encuentro ese posteo." };
+  const nombre = (e.nombre ?? actual?.nombre ?? "").trim();
+  const fecha = e.fecha ? new Date(e.fecha) : actual?.fecha;
+  if (!nombre) return { ok: false, motivo: "Falta el nombre." };
+  if (!fecha || Number.isNaN(fecha.getTime())) return { ok: false, motivo: "Falta la fecha y la hora de publicación." };
+  const campos = { ...(actual?.campos ?? {}), ...Object.fromEntries(Object.entries(e.campos ?? {}).map(([k, v]) => [k, String(v ?? "").trim()])) };
+  for (const k of Object.keys(campos)) if (!campos[k]) delete campos[k];
+  const nuevo = { nombre, fecha, estado: e.estado === undefined ? actual?.estado ?? null : e.estado, campos };
+  const cambios = cambiosDe(actual ?? null, nuevo);
+  if (actual && !cambios.length) return { ok: true, id: actual.id, aviso: null };
+  const valores = { ...nuevo, ...tipadosDe(campos), pendienteSubir: true, errorSubir: null };
+  const [fila] = actual
+    ? await db.update(calendarioPosteos).set(valores).where(eq(calendarioPosteos.id, actual.id)).returning()
+    : await db.insert(calendarioPosteos).values({ ...valores, clientId, tareaId: `os-${crypto.randomUUID()}` }).returning();
+  await db.insert(calendarioCambios).values(cambios.map((x) => ({ ...x, posteoId: fila!.id, quien })));
+  // A ClickUp va solo lo que cambió (un posteo nuevo, todo).
+  const aviso = await subir(db, fila!, actual ? cambios.map((x) => x.campo).filter((k) => !["NOMBRE", "FECHA", "ESTADO"].includes(k)) : undefined);
+  return { ok: true, id: fila!.id, aviso };
+}
+
+/** El mes de un cliente para la grilla de carga: todas las columnas, lo pendiente de subir y las opciones de cada campo. */
+export async function calendarioParaCargar(db: Db, clientId: string, mes: string) {
+  const l = limitesDelMes(mes);
+  if (!l) return null;
+  const [c] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1);
+  const [filas, columnas] = await Promise.all([
+    db.select().from(calendarioPosteos).where(and(eq(calendarioPosteos.clientId, clientId), gte(calendarioPosteos.fecha, l.desde), lt(calendarioPosteos.fecha, l.hasta))).orderBy(calendarioPosteos.fecha),
+    columnasDeRedes(db, clientId).catch(() => null),
+  ]);
+  return {
+    editable: cargaPropia(c?.metadata), mes, columnas: columnas ?? [],
+    posteos: filas.map((f) => ({ id: f.id, nombre: f.nombre, fecha: f.fecha.toISOString(), estado: f.estado, campos: f.campos, publicado: f.publicado, pendienteSubir: f.pendienteSubir, errorSubir: f.errorSubir })),
+  };
+}
+
+/** El historial de un posteo, lo más nuevo primero. */
+export async function historialDePosteo(db: Db, clientId: string, id: string) {
+  return db.select({ quien: calendarioCambios.quien, campo: calendarioCambios.campo, antes: calendarioCambios.antes, despues: calendarioCambios.despues, at: calendarioCambios.at })
+    .from(calendarioCambios).innerJoin(calendarioPosteos, eq(calendarioPosteos.id, calendarioCambios.posteoId))
+    .where(and(eq(calendarioCambios.posteoId, id), eq(calendarioPosteos.clientId, clientId))).orderBy(sql`${calendarioCambios.at} desc`).limit(200);
 }
 
 let reloj: ReturnType<typeof setInterval> | null = null;

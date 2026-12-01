@@ -99,6 +99,7 @@ export const GRUPOS_CLIENTE: Array<{ grupo: string; secciones: SeccionCliente[] 
     grupo: "Contenido",
     secciones: [
       { id: "calendario", label: "Calendario" },
+      { id: "carga", label: "Cargar calendario" },
       { id: "ideas", label: "Ideas (Super Redes)" },
       { id: "ganchos", label: "Ganchos" },
       { id: "tendencias", label: "Tendencias" },

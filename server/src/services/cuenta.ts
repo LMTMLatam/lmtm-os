@@ -241,6 +241,8 @@ export async function cuentaDeCliente(db: Db, clientId: string, ahora = new Date
     margen: await margenDe(db, clientId, abonoMes ?? 0, c?.moneda ?? "ARS", cartera) as Margen | null,
     aprobacionPorLink: (c?.metadata as Record<string, unknown> | null)?.aprobacionPorLink === true,
     calendarioPorLink: (c?.metadata as Record<string, unknown> | null)?.calendarioPorLink === true,
+    cargaPropia: (c?.metadata as Record<string, unknown> | null)?.cargaPropia === true,
+    despacho: ((c?.metadata as Record<string, unknown> | null)?.despacho === "make" ? "make" : (c?.metadata as Record<string, unknown> | null)?.despacho === "directo" ? "directo" : "sombra") as "sombra" | "make" | "directo",
     moneda: c?.moneda ?? "ARS",
     nombre: c?.name ?? "",
   };

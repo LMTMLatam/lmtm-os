@@ -43,6 +43,9 @@ const REDES: Spec = {
   DIA_DE_PUBLICACION: { kind: "date", names: ["Dia de publicacion", "Día de publicación"] },
 };
 
+/** Las columnas de la planilla de Redes y su campo de ClickUp: las usa también la carga propia (etapa 3). */
+export const CAMPOS_REDES = REDES;
+
 const VIDEO: Spec = {
   GANCHO: { kind: "text", names: ["Gancho"] },
   CIERRE_VIDEO: { kind: "text", names: ["Cierre de video"] },
