@@ -43,7 +43,7 @@ export function ImpactoAgentes() {
   const titulo = <h2 className="mb-1 text-[20px] font-semibold tracking-[-0.01em]">Antes y después de los agentes</h2>;
   const d = q.data;
   if (!d) {
-    // Mientras carga, el lugar queda reservado: si no, la sección aparecía de golpe y empujaba las alertas.
+    // Mientras carga, el lugar queda reservado: si no, la sección aparecía de golpe y empujaba lo de abajo.
     return (
       <section>
         {titulo}

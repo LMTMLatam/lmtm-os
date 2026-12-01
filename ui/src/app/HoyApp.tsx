@@ -176,8 +176,6 @@ export function HoyApp() {
           </div>
         </div>
 
-        <ImpactoAgentes />
-
         <section>
           <h2 className="mb-3 text-[20px] font-semibold tracking-[-0.01em]">Alertas</h2>
           {sinFuente.length > 0 && <p className="mb-3 text-[13px] text-l-critico-texto" role="alert">Pueden faltar alertas: no se pudo leer {sinFuente.join(", ")}.</p>}
@@ -193,6 +191,8 @@ export function HoyApp() {
             sinFuente.length === 0 && <p className="text-[14px] text-l-tinta-2">Sin alertas: los nichos, la competencia y los objetivos de la cartera están dentro de lo normal.</p>
           )}
         </section>
+
+        <ImpactoAgentes />
 
         <section>
           <h2 className="mb-3 text-[20px] font-semibold tracking-[-0.01em]">Pauta y redes</h2>
