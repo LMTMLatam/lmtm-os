@@ -387,6 +387,11 @@ export async function createApp(
     const { initCalendarioPropio } = await import("./services/calendario-propio.js");
     initCalendarioPropio(db);
   } catch (e) { console.warn("[calendario-propio] init failed:", e); }
+  // Despacho propio (plan 30/11, etapas 4 y 6): en sombra para todos hasta cambiar el modo de un cliente. Se apaga con LMTM_DESPACHO=off.
+  try {
+    const { initDespacho } = await import("./services/despacho.js");
+    initDespacho(db);
+  } catch (e) { console.warn("[despacho] init failed:", e); }
   // Motor de decisiones (rediseño B1): una corrida por día a las 8:30, antes
   // del resumen de las 9:00. Se apaga con LMTM_MOTOR_DECISIONES=off.
   try {

@@ -982,10 +982,13 @@ export function adsRoutes(db: Db): Router {
     const tocaAprobacion = "aprobacionPorLink" in body;
     // 30/11: el cliente ve su calendario de posteos desde su link (solo lectura). Toca a clientes: lo prende un admin.
     const tocaCalendario = "calendarioPorLink" in body;
+    // 30/11: quién despacha los posteos de este cliente: "sombra" (nadie: solo se anota), "make" o "directo".
+    const tocaDespacho = "despacho" in body;
+    if (tocaDespacho && !["sombra", "make", "directo"].includes(body.despacho)) return res.status(400).json({ error: "despacho tiene que ser «sombra», «make» o «directo»" });
     // 27/11: la página de Meta de un cliente SIN cuenta de anuncios (el mapeo exige una): con esto el sync diario trae su orgánico.
     const tocaPagina = "paginaMeta" in body;
-    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaCalendario && !tocaPagina) return res.status(400).json({ error: "nothing to update" });
-    if (tocaCotizado || tocaAbono || tocaAprobacion || tocaCalendario || tocaPagina) assertAdminEmpresa(req);
+    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaCalendario && !tocaDespacho && !tocaPagina) return res.status(400).json({ error: "nothing to update" });
+    if (tocaCotizado || tocaAbono || tocaAprobacion || tocaCalendario || tocaDespacho || tocaPagina) assertAdminEmpresa(req);
     // Como texto: un id de 18 dígitos mandado como número JSON llega redondeado y pasaría la validación.
     if (tocaPagina && body.paginaMeta !== null && !(typeof body.paginaMeta === "string" && /^\d{5,25}$/.test(body.paginaMeta))) return res.status(400).json({ error: "paginaMeta tiene que ser el id de la página como texto (\"123…\") o null" });
 
@@ -1004,11 +1007,12 @@ export function adsRoutes(db: Db): Router {
       if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: "abonoMes tiene que ser un número" });
       cambios.monthlyRetainerCents = Math.round(n * 100);
     }
-    if (tocaCotizado || tocaAprobacion || tocaCalendario || tocaPagina) {
+    if (tocaCotizado || tocaAprobacion || tocaCalendario || tocaDespacho || tocaPagina) {
       const [actual] = await db.select({ metadata: clients.metadata }).from(clients).where(condition).limit(1);
       if (!actual) return res.status(404).json({ error: "client not found" });
       const meta = { ...((actual.metadata as Record<string, unknown> | null) ?? {}) };
       if (tocaAprobacion) { if (body.aprobacionPorLink === true) meta.aprobacionPorLink = true; else delete meta.aprobacionPorLink; }
+      if (tocaDespacho) { if (body.despacho === "sombra") delete meta.despacho; else meta.despacho = body.despacho; }
       if (tocaCalendario) { if (body.calendarioPorLink === true) meta.calendarioPorLink = true; else delete meta.calendarioPorLink; }
       if (tocaPagina) { if (body.paginaMeta) meta.paginaMeta = String(body.paginaMeta); else delete meta.paginaMeta; }
       cambios.metadata = meta;
@@ -4441,6 +4445,15 @@ export function adsRoutes(db: Db): Router {
   router.post("/ops/content/push-ideas/run", async (_req, res) => {
     const { backfillIdeasToSuperRedes } = await import("../services/competitor-content.js");
     res.json(await backfillIdeasToSuperRedes(db));
+  });
+
+  // GET /ops/despacho?dias=14 — lo que decidió el despacho propio con cada posteo, al lado de lo que hizo Make
+  // (plan 30/11, etapa 4). `difiere` marca dónde no coinciden: es lo que se mira antes de sacar a un cliente de la sombra.
+  router.get("/ops/despacho", async (req, res) => {
+    assertAdminEmpresa(req);
+    const { compararSombra } = await import("../services/despacho.js");
+    const filas = await compararSombra(db, Math.min(90, Math.max(1, Number(req.query.dias) || 14)));
+    res.json({ total: filas.length, difieren: filas.filter((f) => f.difiere).length, filas });
   });
 
   // POST /ops/content/feedback/run — Super Redes feedback pass now (what the

@@ -121,6 +121,31 @@ export function publicDashboardRoutes(db: Db): Router {
     }
   });
 
+  // ── La pieza de un posteo, para que Meta la baje (plan 30/11, etapa 6) ─────
+  // Drive es privado y Meta necesita una dirección pública: este link va firmado, dura una hora y sirve un solo
+  // archivo. Lo arma services/publicar-meta.ts en el momento de publicar.
+  router.get("/pieza/:firma", async (req, res) => {
+    try {
+      const { leerLinkDePieza } = await import("../services/publicar-meta.js");
+      const p = leerLinkDePieza(String(req.params.firma));
+      if (!p) return res.status(404).end();
+      const { token } = await import("../services/contenido-drive.js");
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(p.fileId)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${await token()}` } });
+      if (!r.ok || !r.body) return res.status(404).end();
+      if (p.jpg) {
+        const { default: sharp } = await import("sharp");
+        const jpg = await sharp(Buffer.from(await r.arrayBuffer())).rotate().flatten({ background: "#ffffff" }).jpeg({ quality: 92 }).toBuffer();
+        return res.set({ "Content-Type": "image/jpeg", "Content-Length": String(jpg.length) }).end(jpg);
+      }
+      // Un video puede pesar cientos de MB: se pasa de largo, sin cargarlo en memoria.
+      res.set({ "Content-Type": r.headers.get("content-type") ?? "application/octet-stream", ...(r.headers.get("content-length") ? { "Content-Length": r.headers.get("content-length")! } : {}) });
+      const { Readable } = await import("node:stream");
+      Readable.fromWeb(r.body as never).on("error", () => res.destroy()).pipe(res);
+    } catch {
+      if (!res.headersSent) res.status(404).end();
+    }
+  });
+
   // Termina AYER: el dia en curso esta a medio sincronizar y arrastra hacia
   // abajo el ultimo punto de las series y los deltas contra el periodo
   // anterior (que si esta completo). Mismo criterio que balance-monitor.ts y

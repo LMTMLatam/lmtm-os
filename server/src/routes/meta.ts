@@ -50,6 +50,9 @@ const insightsQuerySchema = z.object({
     .optional(),
 });
 
+/** Los permisos para publicar en Facebook e Instagram (services/publicar-meta.ts). */
+const PERMISOS_PUBLICAR = ["pages_manage_posts", "instagram_content_publish", "publish_video"];
+
 const oauthStartSchema = z.object({
   companyId: z.string().uuid(),
   label: z.string().trim().min(1).max(80).optional(),
@@ -183,11 +186,15 @@ export function metaRoutes(db: Db) {
       // (agency model) — /me/accounts only returns Pages with a direct role,
       // so client Pages like DUNOD were invisible without this.
       "business_management",
+      // Publicar (plan 30/11, etapa 6). Solo con ?publicar=1: si la app todavía no tiene estos permisos
+      // agregados en Meta, el login entero falla por «scopes inválidos» y la reconexión de siempre no puede romperse.
+      ...(req.query.publicar === "1" ? PERMISOS_PUBLICAR : []),
     ].join(",");
 
     const state = Buffer.from(
       JSON.stringify({
         companyId: parsed.data.companyId,
+        publicar: req.query.publicar === "1",
         label: parsed.data.label ?? "Meta Ads",
         ts: Date.now(),
       }),
@@ -225,7 +232,7 @@ export function metaRoutes(db: Db) {
     if (fbError) return oauthFail(res, fbErrorDesc || fbError);
     if (!code) return oauthFail(res, "No se recibió el código de autorización de Meta. Reintentá la conexión.");
 
-    let state: { companyId?: string; label?: string } = {};
+    let state: { companyId?: string; label?: string; publicar?: boolean } = {};
     try {
       state = JSON.parse(Buffer.from(stateRaw, "base64url").toString());
     } catch {
@@ -273,6 +280,7 @@ export function metaRoutes(db: Db) {
       "ads_read",
       "ads_management",
       "business_management",
+      ...(state.publicar === true ? PERMISOS_PUBLICAR : []),
     ];
     // CRITICAL: filter by platform. metaConnections is an alias of the shared
     // ads_connections table (ALL platforms), so filtering only by companyId would

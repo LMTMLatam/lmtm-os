@@ -132,6 +132,7 @@ export type { ContenidoPlantilla, ReglaDeVideo, PerfilVtool, FormaDeVideo } from
 export type { Competitor, NewCompetitor, ContentIdea, NewContentIdea } from "./competitors.js";
 export { publicDashboards } from "./public_dashboards.js";
 export { calendarioPosteos } from "./calendario_posteos.js";
+export { despachos } from "./despachos.js";
 export type { PublicDashboard, NewPublicDashboard } from "./public_dashboards.js";
 export { adsConnections } from "./ads_connections.js";
 export type { AdsConnection, NewAdsConnection } from "./ads_connections.js";
