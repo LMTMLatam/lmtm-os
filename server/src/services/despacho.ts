@@ -44,6 +44,9 @@ const MAKE: Record<string, Forma[]> = {
   linkedin: ["texto", "foto", "video"],
   pinterest: ["foto", "video"],
   youtube: ["video"],
+  // La plantilla no tiene rama de Google, pero hay escenarios de clientes que publican en Google Business (24 activos
+  // al 30/11): se le pasa a Make y decide el escenario. shortcut: no se sabe cliente por cliente; revisar al leer los escenarios reales.
+  google: ["texto", "foto"],
 };
 
 /**
@@ -106,8 +109,8 @@ async function enviarAMake(cliente: string, tareaId: string, destinos: Destino[]
 /** Decide y, según el modo, ejecuta un posteo. Devuelve el estado y el resultado por red. */
 async function ejecutar(db: Db, c: { id: string; name: string }, p: typeof calendarioPosteos.$inferSelect, modo: Modo, vencido: boolean) {
   const decision = decidirDespacho(p, modo);
-  if (vencido) return { decision, estado: "descartado", resultado: { motivo: "Se pasó la hora sin despacharse (el servidor no estaba corriendo o el posteo se cargó tarde)." } };
   if (modo === "sombra") return { decision, estado: "sombra", resultado: null };
+  if (vencido) return { decision, estado: "descartado", resultado: { motivo: "Se pasó la hora sin despacharse (el servidor no estaba corriendo o el posteo se cargó tarde)." } };
   if (!decision.destinos.length) return { decision, estado: "descartado", resultado: null };
   const resultado: Record<string, unknown> = {};
   const aMake = decision.destinos.filter((d) => d.via === "make");
