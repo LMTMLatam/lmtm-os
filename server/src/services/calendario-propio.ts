@@ -142,6 +142,8 @@ export async function sincronizarCalendarios(db: Db): Promise<{ clientes: number
       out.fallaron.push(c.name.trim());
       console.warn(`[calendario-propio] ${c.name.trim()}:`, e instanceof Error ? e.message : e);
     }
+    // ClickUp corta a las 100 llamadas por minuto, y ese cupo lo comparten los agentes: de a un cliente por segundo.
+    await new Promise((ok) => setTimeout(ok, 1000));
   }
   return out;
 }

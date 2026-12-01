@@ -515,7 +515,9 @@ export async function deprovisionClientFromClickUp(
  */
 export async function reconcileClientsWithClickUp(db: Db): Promise<{ archived: number; names: string[] } | null> {
   const token = process.env.CLICKUP_API_TOKEN;
-  if (!token) return null;
+  // LMTM_CLICKUP_RECONCILIAR=off: ClickUp deja de decidir qué clientes están activos (plan 30/11, etapa 5).
+  // Hay que ponerlo ANTES de vaciar o suspender ClickUp: si no, una carpeta que falta archiva al cliente.
+  if (!token || process.env.LMTM_CLICKUP_RECONCILIAR === "off") return null;
   let folderIds: Set<string>;
   try {
     const r = await fetch(`${CU_API}/space/${CLIENTES_SPACE_ID}/folder?archived=false`, { headers: { Authorization: token } });

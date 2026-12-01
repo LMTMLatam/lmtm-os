@@ -144,6 +144,29 @@ export function videoRoutes(db: Db): Router {
     }
   });
 
+  // POST /api/contenido/super-redes/:clientId/:taskId/revisar — aprobar, puntuar y dejar la devolución de una idea
+  // desde el panel (plan 30/11, etapa 5): se escribe en los campos de la tarea, que es de donde aprende el agente.
+  router.post("/contenido/super-redes/:clientId/:taskId/revisar", async (req, res) => {
+    assertBoard(req);
+    const { clientId, taskId } = req.params;
+    if (!/^[0-9a-f-]{36}$/i.test(clientId) || !/^[a-z0-9]{4,20}$/i.test(taskId)) return res.status(400).json({ error: "Pedido inválido." });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const puntaje = b.puntaje === null ? null : Number(b.puntaje);
+    if (b.puntaje !== undefined && puntaje !== null && !(Number.isInteger(puntaje) && puntaje >= 1 && puntaje <= 5)) return res.status(400).json({ error: "El puntaje va de 1 a 5." });
+    try {
+      const { revisarIdea } = await import("../services/clickup-sync.js");
+      const r = await revisarIdea(db, clientId, taskId, {
+        ...(typeof b.aprobacion === "string" ? { aprobacion: b.aprobacion.slice(0, 40) } : {}),
+        ...(b.puntaje !== undefined ? { puntaje } : {}),
+        ...(typeof b.devolucion === "string" ? { devolucion: b.devolucion.slice(0, 2000) } : {}),
+      });
+      if (!r.ok) return res.status(400).json({ error: r.motivo });
+      res.json(r);
+    } catch (e) {
+      res.status(502).json({ error: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    }
+  });
+
   // GET /api/contenido/generado?dias=30&clientId= — todo lo generado con su
   // link de Drive y lo que gastó cada herramienta. Solo lectura.
   router.get("/contenido/generado", async (req, res) => {

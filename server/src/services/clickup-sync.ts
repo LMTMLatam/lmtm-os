@@ -540,6 +540,40 @@ export async function escribirPosteoRedes(
   return { tareaId, avisos };
 }
 
+// ── Revisión de ideas desde el panel (plan 30/11, etapa 5) ──────────────────
+
+export interface RevisionIdea { aprobacion?: string; puntaje?: number | null; devolucion?: string }
+
+/** Puro. El valor de «Puntuación» según cómo esté armado el campo en esa lista: número, estrellas o desplegable. */
+export function valorDePuntaje(campo: { type?: string; type_config?: { options?: Array<{ id?: string; label?: string; name?: string }> } }, n: number): { valor: unknown } | { error: string } {
+  if (campo.type === "drop_down") return valorDeCampo(campo, String(n));
+  return { valor: campo.type === "short_text" || campo.type === "text" ? String(n) : n };
+}
+
+/**
+ * El equipo revisa una idea de Super Redes sin abrir ClickUp: aprobación, puntaje y devolución se escriben en los
+ * campos de esa tarea (los que después lee el circuito de aprendizaje). Solo tareas de la carpeta de ESE cliente.
+ */
+export async function revisarIdea(db: Db, clientId: string, taskId: string, r: RevisionIdea): Promise<{ ok: true; avisos: string[] } | { ok: false; motivo: string }> {
+  const [client] = await db.select({ folder: clients.clickupFolderId }).from(clients).where(eq(clients.id, clientId));
+  if (!client?.folder) return { ok: false, motivo: "El cliente no tiene carpeta de ClickUp." };
+  const id = encodeURIComponent(taskId);
+  const t = await cu<{ folder?: { id?: string }; custom_fields?: CampoLista[] }>(`/task/${id}`);
+  if (String(t.folder?.id ?? "") !== String(client.folder)) return { ok: false, motivo: "Esa idea no es de este cliente." };
+  const campo = (re: RegExp) => { const c = (t.custom_fields ?? []).filter((x) => re.test(x.name ?? "")); return c.find((x) => (x.type_config?.options ?? []).length > 0) ?? c[0]; };
+  const avisos: string[] = [];
+  const escribir = async (nombre: string, c: CampoLista | undefined, v: { valor: unknown } | { error: string }) => {
+    if (!c?.id) { avisos.push(`la lista no tiene el campo «${nombre}»`); return; }
+    if ("error" in v) { avisos.push(`${nombre}: ${v.error}`); return; }
+    if (v.valor === null) await cu(`/task/${id}/field/${c.id}`, { method: "DELETE" });
+    else await cu(`/task/${id}/field/${c.id}`, { method: "POST", body: { value: v.valor } });
+  };
+  if (r.aprobacion !== undefined) { const c = campo(/aprobaci[oó]n/i); await escribir("Aprobación", c, valorDeCampo(c ?? {}, r.aprobacion)); }
+  if (r.puntaje !== undefined) { const c = campo(/puntuaci[oó]n|puntaje/i); await escribir("Puntuación", c, r.puntaje === null ? { valor: null } : valorDePuntaje(c ?? {}, r.puntaje)); }
+  if (r.devolucion !== undefined) { const c = campo(/devoluci[oó]n/i); await escribir("Devolución", c, valorDeCampo(c ?? {}, r.devolucion)); }
+  return { ok: true, avisos };
+}
+
 /** Archiva la tarea de un posteo (no la borra: en ClickUp se puede recuperar). */
 export async function archivarTarea(tareaId: string): Promise<void> {
   await cu(`/task/${encodeURIComponent(tareaId)}`, { method: "PUT", body: { archived: true } });

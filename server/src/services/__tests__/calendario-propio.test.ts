@@ -67,3 +67,14 @@ describe("calendario propio", () => {
     expect(valorDeCampo({ type: "text" }, "   ")).toEqual({ valor: null });
   });
 });
+
+describe("revisión de ideas", () => {
+  it("el puntaje se escribe según cómo esté armado el campo en la lista", async () => {
+    const { valorDePuntaje } = await import("../clickup-sync.js");
+    expect(valorDePuntaje({ type: "number" }, 4)).toEqual({ valor: 4 });
+    expect(valorDePuntaje({ type: "emoji" }, 4)).toEqual({ valor: 4 });
+    expect(valorDePuntaje({ type: "short_text" }, 4)).toEqual({ valor: "4" });
+    expect(valorDePuntaje({ type: "drop_down", type_config: { options: [{ id: "x3", name: "3" }, { id: "x4", name: "4" }] } }, 4)).toEqual({ valor: "x4" });
+    expect(valorDePuntaje({ type: "drop_down", type_config: { options: [{ id: "x3", name: "3" }] } }, 5)).toEqual({ error: "«5» no es una opción" });
+  });
+});

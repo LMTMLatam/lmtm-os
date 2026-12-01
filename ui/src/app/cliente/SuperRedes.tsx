@@ -152,6 +152,12 @@ function FilaIdea({ i, clientId }: { i: IdeaSuperRedes; clientId: string }) {
     },
   });
   const aprob = i.aprobacion ?? "";
+  // La revisión del equipo, sin abrir ClickUp (etapa 5): se guarda en los campos de la tarea.
+  const [devolucion, setDevolucion] = useState("");
+  const revisar = useMutation({
+    mutationFn: (r: { aprobacion?: string; puntaje?: number; devolucion?: string }) => api.post<{ ok: boolean; avisos: string[] }>(`/contenido/super-redes/${clientId}/${i.id}/revisar`, r),
+    onSuccess: (_d, r) => { if (r.devolucion !== undefined) setDevolucion(""); void qc.invalidateQueries({ queryKey: ["lmtm", "super-redes", clientId] }); },
+  });
   return (
     <li className="rounded-[16px] border border-l-linea bg-l-sup px-4 py-3.5">
       <div className="flex flex-wrap items-start gap-3">
@@ -166,6 +172,27 @@ function FilaIdea({ i, clientId }: { i: IdeaSuperRedes; clientId: string }) {
             {i.creada && <span className="text-[12px] text-l-tinta-3">{fecha(i.creada)}</span>}
           </div>
           {i.copy && <p className={`mt-2 whitespace-pre-line text-[13px] leading-[1.5] text-l-tinta-2 ${abierta ? "" : "line-clamp-2"}`}>{i.copy}</p>}
+          {abierta && (
+            <div className="mt-3 flex flex-col gap-2 border-t border-l-linea pt-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" disabled={revisar.isPending} onClick={() => revisar.mutate({ aprobacion: "APROBADO" })} className="min-h-10 rounded-[10px] bg-[image:var(--l-marca-grad)] px-3.5 text-[13px] font-semibold text-l-marca-tinta disabled:opacity-50">Aprobar</button>
+                <button type="button" disabled={revisar.isPending} onClick={() => revisar.mutate({ aprobacion: "REVISION" })} className="min-h-10 rounded-[10px] border border-l-linea-2 px-3.5 text-[13px] text-l-tinta-2 disabled:opacity-50">Pedir cambios</button>
+                <span className="ml-1 flex items-center gap-1" role="group" aria-label="Puntaje de 1 a 5">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button key={n} type="button" disabled={revisar.isPending} onClick={() => revisar.mutate({ puntaje: n })} aria-label={`Puntaje ${n}`} className="grid h-10 w-10 place-items-center rounded-[10px] border border-l-linea-2 text-[13px] font-semibold text-l-tinta-2 hover:border-l-marca hover:text-l-marca disabled:opacity-50">{n}</button>
+                  ))}
+                </span>
+                {revisar.isPending && <Loader2 className="h-4 w-4 animate-spin text-l-tinta-3" aria-label="Guardando" />}
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <textarea value={devolucion} onChange={(e) => setDevolucion(e.target.value)} rows={2} maxLength={2000} placeholder="Devolución para el agente: qué sirve y qué no" aria-label="Devolución"
+                  className="min-w-[240px] flex-1 rounded-[10px] border border-l-linea-2 bg-l-sup p-2.5 text-[13px] text-l-tinta outline-none focus:border-l-marca" />
+                <button type="button" disabled={revisar.isPending || devolucion.trim().length < 3} onClick={() => revisar.mutate({ devolucion: devolucion.trim() })} className="min-h-10 rounded-[10px] border border-l-linea-2 px-3.5 text-[13px] text-l-tinta-2 disabled:opacity-50">Guardar devolución</button>
+              </div>
+              {revisar.isSuccess && <span className="text-[12px] text-l-bien-texto" role="status">Guardado{revisar.data.avisos.length ? `, con avisos: ${revisar.data.avisos.join(" · ")}` : "."}</span>}
+              {revisar.isError && <span className="text-[12px] text-l-critico-texto" role="alert">{revisar.error instanceof Error ? revisar.error.message : "No se pudo guardar."}</span>}
+            </div>
+          )}
         </div>
         <div className="flex flex-[1_1_220px] flex-col items-end gap-1.5 text-right">
           {i.generada ? (
