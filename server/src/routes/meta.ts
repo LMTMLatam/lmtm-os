@@ -216,6 +216,8 @@ export function metaRoutes(db: Db) {
       "email",
       "pages_show_list",
       "pages_read_engagement",
+      // Sin esto Meta da (#10) al leer las publicaciones de algunas páginas de clientes (DUNOD).
+      "pages_read_user_content",
       // Instagram organic reads: the meta-organic sweep hits /{ig-user}/media
       // (needs instagram_basic) and per-media insights (instagram_manage_insights).
       // Without these the IG sync fails with "(#10) does not have permission".
@@ -318,6 +320,7 @@ export function metaRoutes(db: Db) {
       "email",
       "pages_show_list",
       "pages_read_engagement",
+      "pages_read_user_content",
       "instagram_basic",
       "instagram_manage_insights",
       "leads_retrieval",
