@@ -707,6 +707,7 @@ export async function generateDailyIdeaForClient(
   let idea: GeneratedIdea | null = null;
   const aiRaw = await aiNarrative(system, user).catch(() => null);
   if (aiRaw) idea = parseIdeas(aiRaw)[0] ?? null;
+  if (opts.prueba && !idea) notas.push(aiRaw ? `la primera respuesta del modelo no se pudo leer (${aiRaw.length} caracteres)` : "el modelo no contestó el primer pedido");
   // Gate binario "idea cerrada" (curso reliable-agents 26/7): si el juez dice
   // que la idea NO está lista para un diseñador, se regenera UNA vez con el
   // motivo inyectado; el segundo intento queda (el equipo revisa igual).
@@ -729,7 +730,7 @@ export async function generateDailyIdeaForClient(
   }
   // Ideas v2: lo que el equipo critica se controla antes de mostrarle la idea. Un reintento con el motivo; si sigue
   // fallando no sale nada hoy (mejor ninguna que una repetida o con un dato que no es del cliente).
-  if (v2 && idea) {
+  if (v2) {
     const revisar = async (i: GeneratedIdea): Promise<string[]> => {
       const fallas = fallasDeIdea(i, v2);
       if (fallas.length === 0 && brain) {
@@ -739,18 +740,20 @@ export async function generateDailyIdeaForClient(
       }
       return fallas;
     };
-    let fallas = await revisar(idea);
-    if (fallas.length > 0) {
-      notas.push(`primer intento rechazado: ${fallas.join("; ")}`);
-      const otraRaw = await aiNarrative(system + `\nOJO: tu intento anterior («${idea.title}») se rechazó por esto: ${fallas.join("; ")}. Hacé OTRA idea, con otro tema, que lo cumpla.`, user).catch(() => null);
-      const otra = otraRaw ? parseIdeas(otraRaw)[0] ?? null : null;
-      fallas = otra ? await revisar(otra) : ["el segundo intento no devolvió una idea"];
-      if (fallas.length > 0) {
-        notas.push(`segundo intento rechazado: ${fallas.join("; ")}`);
+    // Hasta tres intentos: en la prueba del 02/12 con dos no pasó ninguna de 5 (dato inventado, tema repetido o el
+    // copy fuera de forma), y la tercera suele salir bien porque ya recibió los dos motivos.
+    const rechazos: string[] = [];
+    for (let intento = 1; ; intento++) {
+      const fallas: string[] = idea ? await revisar(idea) : ["el modelo no devolvió una idea que se pueda leer"];
+      if (fallas.length === 0) break;
+      notas.push(`intento ${intento} rechazado${idea ? ` («${idea.title.slice(0, 70)}»)` : ""}: ${fallas.join("; ")}`);
+      rechazos.push(`«${idea?.title ?? "sin título"}»: ${fallas.join("; ")}`);
+      if (intento === 3) {
         console.warn(`[ideas-v2] ${client.name}: sin idea hoy (${fallas.join("; ")})`);
-        return { created: false, ...(opts.prueba ? { idea: otra ?? idea, notas } : {}) };
+        return { created: false, ...(opts.prueba ? { idea: idea ?? undefined, notas } : {}) };
       }
-      idea = otra;
+      const otraRaw: string | null = await aiNarrative(system + `\nOJO: tus intentos anteriores se rechazaron:\n${rechazos.map((r) => `- ${r}`).join("\n")}\nHacé OTRA idea, con otro tema, que cumpla todo. Respetá el formato de respuesta: el array JSON y, dentro de "copy", los bloques IDEA, COPY DEL POSTEO y los que correspondan al formato.`, user).catch(() => null);
+      idea = otraRaw ? parseIdeas(otraRaw)[0] ?? null : null;
     }
     if (idea) idea.caption = copyDelPosteo(idea.copy) ?? undefined;
   }
