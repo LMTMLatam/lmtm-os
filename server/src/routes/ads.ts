@@ -4503,6 +4503,7 @@ export function adsRoutes(db: Db): Router {
     res.json(await backfillIdeasToSuperRedes(db));
   });
 
+  const pruebasDeIdeas = new Map<string, Record<string, unknown>>();
   // POST /ops/ideas-v2/prueba { clientId } — genera UNA idea con las reglas nuevas (02/12) para verla, sin guardarla ni
   // mandarla a ClickUp. Es la forma de probar antes de prender LMTM_IDEAS_V2 para un cliente.
   router.post("/ops/ideas-v2/prueba", async (req, res) => {
@@ -4511,9 +4512,21 @@ export function adsRoutes(db: Db): Router {
     const [c] = await db.select({ id: clients.id, name: clients.name }).from(clients)
       .where(/^[0-9a-f-]{36}$/i.test(id) ? eq(clients.id, id) : eq(clients.slug, id)).limit(1);
     if (!c) return res.status(404).json({ error: "client not found" });
-    const { generateDailyIdeaForClient } = await import("../services/competitor-content.js");
-    const r = await generateDailyIdeaForClient(db, c.id, { prueba: true });
-    res.json({ cliente: c.name, paso: Boolean(r.idea) && !(r.notas ?? []).some((n) => n.startsWith("segundo intento rechazado")), idea: r.idea ?? null, notas: r.notas ?? [] });
+    // Son varias llamadas al modelo (2 a 5 minutos): corre de fondo y el resultado se lee con el GET de abajo.
+    pruebasDeIdeas.set(c.id, { cliente: c.name, estado: "corriendo", desde: new Date().toISOString() });
+    void import("../services/competitor-content.js")
+      .then(({ generateDailyIdeaForClient }) => generateDailyIdeaForClient(db, c.id, { prueba: true }))
+      .then((r) => pruebasDeIdeas.set(c.id, {
+        cliente: c.name, estado: "lista", paso: Boolean(r.idea) && !(r.notas ?? []).some((n) => n.startsWith("segundo intento rechazado")),
+        idea: r.idea ?? null, notas: r.notas ?? [],
+      }))
+      .catch((e) => pruebasDeIdeas.set(c.id, { cliente: c.name, estado: "falló", error: e instanceof Error ? e.message : String(e) }));
+    res.status(202).json({ cliente: c.name, estado: "corriendo" });
+  });
+  // GET /ops/ideas-v2/prueba — los resultados de las pruebas en seco de este arranque (se pierden con un deploy).
+  router.get("/ops/ideas-v2/prueba", (req, res) => {
+    assertAdminEmpresa(req);
+    res.json({ pruebas: [...pruebasDeIdeas.values()] });
   });
 
   // GET /ops/despacho?dias=14 — lo que decidió el despacho propio con cada posteo, al lado de lo que hizo Make
