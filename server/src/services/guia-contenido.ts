@@ -25,6 +25,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Db } from "@paperclipai/db";
 import { clientBrand, clientContextCache, clientProducts, clients, hooks } from "@paperclipai/db";
 import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { bloqueDelKit, esDelKit, kitDeMarca } from "./assets-marca.js";
 
 // ── texto ────────────────────────────────────────────────────────────────────
 
@@ -184,17 +185,18 @@ async function nombresDe(ids: string[]): Promise<Map<string, string>> {
   return out;
 }
 
-/** Saca las copias (mismo nombre y mismo peso) y ordena de lo más nuevo a lo más viejo. Pura. */
+/** Saca las copias (mismo nombre y mismo peso; si una está en el kit de marca, queda esa) y ordena de lo más nuevo a lo más viejo. Pura. */
 export function sinCopias(archivos: ArchivoDrive[]): ArchivoDrive[] {
   const vistos = new Set<string>();
   return [...archivos]
-    .sort((a, b) => b.fecha.localeCompare(a.fecha))
+    .sort((a, b) => Number(esDelKit(b.ruta)) - Number(esDelKit(a.ruta)) || b.fecha.localeCompare(a.fecha))
     .filter((a) => {
       const k = a.mb != null ? `${norm(a.n)}|${a.mb}` : a.id;
       if (vistos.has(k)) return false;
       vistos.add(k);
       return true;
-    });
+    })
+    .sort((a, b) => b.fecha.localeCompare(a.fecha));
 }
 
 /** Recorre Drive y arma el índice del cliente (no lo guarda). */
@@ -230,25 +232,34 @@ export async function indexarDrive(db: Db, clientId: string): Promise<IndiceDriv
   const superRedes = (meta.superRedes as { carpeta?: string } | undefined)?.carpeta;
   const carpetas: Array<{ id: string; ruta: string }> = semillas.map((s) => ({ id: s.id, ruta: conPadre(s, s.name) }));
   if (superRedes && !carpetas.some((x) => x.id === superRedes)) carpetas.push({ id: superRedes, ruta: `super redes/${c.name}` });
+  // El kit de marca cuando su carpeta no lleva el nombre del cliente («Assets_Cosa», «Assets_Luz_y_Fuerza_SB»).
+  const delKit = typeof meta.assetsCarpeta === "string" ? meta.assetsCarpeta : null;
+  if (delKit && !carpetas.some((x) => x.id === delKit)) carpetas.push({ id: delKit, ruta: `Assets/Assets_${c.name.trim().replace(/\//g, " ")}` });
 
   // 2) Todo lo que cuelga de esas carpetas.
   const visto = new Set(carpetas.map((x) => x.id));
-  let nivel = [...carpetas];
-  for (let prof = 0; prof < PROFUNDIDAD && nivel.length && archivos.size < MAX_ARCHIVOS; prof++) {
-    const siguiente: Array<{ id: string; ruta: string }> = [];
-    for (let i = 0; i < nivel.length && archivos.size < MAX_ARCHIVOS; i += 15) {
-      const lote = nivel.slice(i, i + 15);
-      const hijos = await listar(`(${lote.map((x) => `'${x.id}' in parents`).join(" or ")}) and trashed = false`, 2);
-      for (const h of hijos) {
-        const padre = lote.find((x) => h.parents?.includes(x.id));
-        const ruta = padre?.ruta ?? "";
-        if (h.mimeType === CARPETA) {
-          if (!visto.has(h.id)) { visto.add(h.id); siguiente.push({ id: h.id, ruta: `${ruta}/${h.name}` }); }
-        } else sumar(h, ruta);
+  let nivel: typeof carpetas = [];
+  const recorrer = async (semillasDe: typeof carpetas) => {
+    nivel = [...semillasDe];
+    for (let prof = 0; prof < PROFUNDIDAD && nivel.length && archivos.size < MAX_ARCHIVOS; prof++) {
+      const siguiente: Array<{ id: string; ruta: string }> = [];
+      for (let i = 0; i < nivel.length && archivos.size < MAX_ARCHIVOS; i += 15) {
+        const lote = nivel.slice(i, i + 15);
+        const hijos = await listar(`(${lote.map((x) => `'${x.id}' in parents`).join(" or ")}) and trashed = false`, 2);
+        for (const h of hijos) {
+          const padre = lote.find((x) => h.parents?.includes(x.id));
+          const ruta = padre?.ruta ?? "";
+          if (h.mimeType === CARPETA) {
+            if (!visto.has(h.id)) { visto.add(h.id); siguiente.push({ id: h.id, ruta: `${ruta}/${h.name}` }); }
+          } else sumar(h, ruta);
+        }
       }
+      nivel = siguiente;
     }
-    nivel = siguiente;
-  }
+  };
+  // El kit va primero y entero: en un cliente con miles de archivos el tope lo dejaba a medias.
+  await recorrer(carpetas.filter((x) => esDelKit(x.ruta)));
+  await recorrer(carpetas.filter((x) => !esDelKit(x.ruta)));
 
   // Copias: mismo nombre y mismo peso en otra carpeta. Queda la más reciente.
   const lista = sinCopias([...archivos.values()]);
@@ -674,6 +685,10 @@ export async function guiaContenido(db: Db, p: PedidoGuia): Promise<string> {
     const cal = await getRedesCalendar(db, r.id, Date.now() - 60 * 86_400_000, Date.now()).catch(() => null);
     if (cal?.some((t) => t.networks.some((n) => /youtube/i.test(n)))) L.push("", "Publica en YouTube: cargá en guion.json `youtube` { titulo (hasta 60 letras), descripcion, consultas }: título y descripción aparte, pensados para lo que la gente busca.");
   }
+
+  // Kit de marca armado por el equipo. Apagado hasta LMTM_ASSETS=on (regla del 01/12: lo nuevo no se implementa sin probar).
+  const kit = process.env.LMTM_ASSETS === "on" ? kitDeMarca(drive.indice) : null;
+  if (kit) L.push(...bloqueDelKit(kit, etiquetaArchivo));
 
   // Material de Drive
   L.push("");

@@ -18,6 +18,7 @@ const SuperRedesTab = de(() => import("./SuperRedes"), "SuperRedesTab");
 const GanchosTab = de(() => import("./Ganchos"), "GanchosTab");
 const TendenciasTab = de(() => import("./Tendencias"), "TendenciasTab");
 const ProductosTab = de(() => import("@/components/ProductosTab"), "ProductosTab");
+const KitDeMarca = de(() => import("./KitDeMarca"), "KitDeMarca");
 const MemoriaTab = de(() => import("./Memoria"), "MemoriaTab");
 const CompetidoresTab = de(() => import("./Competencia"), "CompetidoresTab");
 const TasksTab = de(() => import("./Tareas"), "TasksTab");
@@ -49,7 +50,7 @@ export function TabContent({ tab, client, ads }: { tab: Tab; client: Client; ads
     case "tendencias":
       return <TendenciasTab client={client} />;
     case "productos":
-      return <ProductosTab clientSlug={client.slug} />;
+      return <div className="space-y-6"><ProductosTab clientSlug={client.slug} /><KitDeMarca client={client} /></div>;
     case "memoria":
       return <MemoriaTab client={client} />;
     case "competidores":

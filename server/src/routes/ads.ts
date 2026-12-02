@@ -1024,8 +1024,11 @@ export function adsRoutes(db: Db): Router {
     if (tocaDespacho && !["sombra", "make", "directo"].includes(body.despacho)) return res.status(400).json({ error: "despacho tiene que ser «sombra», «make» o «directo»" });
     // 27/11: la página de Meta de un cliente SIN cuenta de anuncios (el mapeo exige una): con esto el sync diario trae su orgánico.
     const tocaPagina = "paginaMeta" in body;
-    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaCalendario && !tocaDespacho && !tocaCarga && !tocaPagina) return res.status(400).json({ error: "nothing to update" });
-    if (tocaCotizado || tocaAbono || tocaAprobacion || tocaCalendario || tocaDespacho || tocaCarga || tocaPagina) assertAdminEmpresa(req);
+    // 02/12: la carpeta de Drive con el kit de marca, cuando su nombre no alcanza para encontrarla.
+    const tocaAssets = "assetsCarpeta" in body;
+    if (!tocaIndustry && !tocaDecisor && !tocaCotizado && !tocaAbono && !tocaAprobacion && !tocaCalendario && !tocaDespacho && !tocaCarga && !tocaPagina && !tocaAssets) return res.status(400).json({ error: "nothing to update" });
+    if (tocaAssets && body.assetsCarpeta !== null && !(typeof body.assetsCarpeta === "string" && /^[A-Za-z0-9_-]{15,60}$/.test(body.assetsCarpeta))) return res.status(400).json({ error: "assetsCarpeta tiene que ser el id de la carpeta de Drive o null" });
+    if (tocaCotizado || tocaAbono || tocaAprobacion || tocaCalendario || tocaDespacho || tocaCarga || tocaPagina || tocaAssets) assertAdminEmpresa(req);
     // Como texto: un id de 18 dígitos mandado como número JSON llega redondeado y pasaría la validación.
     if (tocaPagina && body.paginaMeta !== null && !(typeof body.paginaMeta === "string" && /^\d{5,25}$/.test(body.paginaMeta))) return res.status(400).json({ error: "paginaMeta tiene que ser el id de la página como texto (\"123…\") o null" });
 
@@ -1044,7 +1047,7 @@ export function adsRoutes(db: Db): Router {
       if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: "abonoMes tiene que ser un número" });
       cambios.monthlyRetainerCents = Math.round(n * 100);
     }
-    if (tocaCotizado || tocaAprobacion || tocaCalendario || tocaDespacho || tocaCarga || tocaPagina) {
+    if (tocaCotizado || tocaAprobacion || tocaCalendario || tocaDespacho || tocaCarga || tocaPagina || tocaAssets) {
       const [actual] = await db.select({ metadata: clients.metadata }).from(clients).where(condition).limit(1);
       if (!actual) return res.status(404).json({ error: "client not found" });
       const meta = { ...((actual.metadata as Record<string, unknown> | null) ?? {}) };
@@ -1052,6 +1055,7 @@ export function adsRoutes(db: Db): Router {
       if (tocaCarga) { if (body.cargaPropia === true) meta.cargaPropia = true; else delete meta.cargaPropia; }
       if (tocaDespacho) { if (body.despacho === "sombra") delete meta.despacho; else meta.despacho = body.despacho; }
       if (tocaCalendario) { if (body.calendarioPorLink === true) meta.calendarioPorLink = true; else delete meta.calendarioPorLink; }
+      if (tocaAssets) { if (body.assetsCarpeta) meta.assetsCarpeta = body.assetsCarpeta; else delete meta.assetsCarpeta; }
       if (tocaPagina) { if (body.paginaMeta) meta.paginaMeta = String(body.paginaMeta); else delete meta.paginaMeta; }
       cambios.metadata = meta;
     }
@@ -3102,6 +3106,28 @@ export function adsRoutes(db: Db): Router {
       console.error("[clickup-enfoque-get]", row.id, msg);
       res.status(500).json({ error: msg });
     }
+  });
+
+  // GET /api/clients/:id/assets?refrescar=1 — el kit de marca que el equipo arma en Drive (carpetas «Assets_<cliente>»), por grupo.
+  router.get("/clients/:id/assets", async (req, res) => {
+    const c = await resolveClient(String(req.params.id), db);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    const { indiceDrive } = await import("../services/guia-contenido.js");
+    const { kitDeMarca } = await import("../services/assets-marca.js");
+    const { indice, error } = await indiceDrive(db, c.id, req.query.refrescar === "1");
+    if (!indice) return res.status(502).json({ error: `No se pudo leer Drive: ${error ?? "sin datos"}` });
+    res.json({ kit: kitDeMarca(indice), leidoAt: indice.generadoAt, aviso: error ?? null });
+  });
+  // La miniatura de un archivo de ESE cliente (tipografías y algunos SVG no tienen: 404).
+  router.get("/clients/:id/assets/:fileId/miniatura", async (req, res) => {
+    const c = await resolveClient(String(req.params.id), db);
+    const fileId = String(req.params.fileId);
+    const { archivoDelCliente } = await import("../services/guia-contenido.js");
+    if (!c || !/^[A-Za-z0-9_-]{10,80}$/.test(fileId) || !(await archivoDelCliente(db, c.id, fileId))) return res.status(404).json({ error: "not found" });
+    const { miniaturaDeDrive } = await import("../services/contenido-drive.js");
+    const m = await miniaturaDeDrive(fileId, 320).catch(() => null);
+    if (!m) return res.status(404).json({ error: "sin miniatura" });
+    res.set({ "Content-Type": m.mime, "Cache-Control": "private, max-age=86400" }).send(m.bytes);
   });
 
   // PUT /api/clients/:id/enfoque { markdown } — el Enfoque Técnico editado en LMTM-OS (plan 30/11, etapa 5). Desde ahí
