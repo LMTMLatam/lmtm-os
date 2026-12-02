@@ -12,8 +12,9 @@
 // Triggered by the ClickUp webhook (routes/clickup-webhook.ts).
 
 import type { Db } from "@paperclipai/db";
-import { clients, companies } from "@paperclipai/db";
-import { eq } from "drizzle-orm";
+import { calendarioPosteos, clientContextCache, clientMemory, clients, companies } from "@paperclipai/db";
+import { and, eq, like, not, sql } from "drizzle-orm";
+import { metadataSinClickUp, sinClickUp } from "./clickup-copia.js";
 import {
   driveCopy,
   driveMove,
@@ -260,11 +261,41 @@ export async function altaDeCliente(db: Db, nombre: string): Promise<{ ok: true;
   const [ya] = await db.select({ status: clients.status }).from(clients).where(eq(clients.slug, slug)).limit(1);
   if (ya) return { ok: false, motivo: `Ya hay un cliente con ese nombre${ya.status === "active" ? "" : " (está archivado)"}.` };
   const [row] = await db.insert(clients)
-    .values({ slug, name, status: "active", tier: "standard", currency: "ARS", monthlyRetainerCents: 0, onboardedAt: new Date(), metadata: { cargaPropia: true } } as never)
+    .values({ slug, name, status: "active", tier: "standard", currency: "ARS", monthlyRetainerCents: 0, onboardedAt: new Date(), metadata: { cargaPropia: true, sinClickUp: true } } as never)
     .returning({ id: clients.id });
   const avisos: string[] = [];
   await carpetasDe(db, row!.id, name, ["PLACAS", "VIDEOS", "PRODUCTOS"]).catch((e) => avisos.push(`No pude crear su carpeta de contenido en Drive: ${e instanceof Error ? e.message : String(e)}`));
   return { ok: true, id: row!.id, slug, avisos };
+}
+
+/**
+ * Un cliente deja de usar ClickUp (etapa 5). `conservar`: se queda con todo lo copiado (calendario, ideas, video, plan y
+ * Enfoque Técnico) y desde ahí manda LMTM-OS. Sin conservar: se borra lo que vino de ClickUp, para un cliente que quedó
+ * pegado a la carpeta de otro. En ClickUp no se toca nada, y la carpeta anterior queda anotada en la metadata.
+ */
+export async function desvincularClickUp(db: Db, clientId: string, conservar: boolean): Promise<{ ok: true; carpetaAnterior: string | null } | { ok: false; motivo: string }> {
+  const [c] = await db.select().from(clients).where(eq(clients.id, clientId)).limit(1);
+  if (!c) return { ok: false, motivo: "No encuentro ese cliente." };
+  const deClickUp = and(eq(clientContextCache.clientId, clientId), like(clientContextCache.source, "clickup-%"));
+  await db.transaction(async (tx) => {
+    await tx.update(clients).set({
+      clickupFolderId: null, clickupListRedesId: null, clickupListVideoId: null, clickupListEnfoqueTecnicoId: null, clickupListsSyncedAt: null,
+      planillaSource: null, planillaExternalId: null, crmExternalId: null, updatedAt: new Date(),
+      ...(conservar ? {} : { sheetsSpreadsheetId: null, sheetsDetectedAt: null }),
+      metadata: metadataSinClickUp(c.metadata as Record<string, unknown> | null, {
+        folderId: c.clickupFolderId, redes: c.clickupListRedesId, video: c.clickupListVideoId, enfoque: c.clickupListEnfoqueTecnicoId, crmExternalId: c.crmExternalId,
+      }),
+    }).where(eq(clients.id, clientId));
+    if (conservar) {
+      await tx.update(clientContextCache).set({ payload: sql`${clientContextCache.payload} || '{"propio":true}'::jsonb` })
+        .where(and(eq(clientContextCache.clientId, clientId), eq(clientContextCache.source, "clickup-enfoque-tecnico")));
+    } else {
+      await tx.delete(clientContextCache).where(deClickUp);
+      await tx.delete(clientMemory).where(and(eq(clientMemory.clientId, clientId), eq(clientMemory.key, "enfoque-tecnico"), eq(clientMemory.source, "clickup")));
+      await tx.delete(calendarioPosteos).where(and(eq(calendarioPosteos.clientId, clientId), not(like(calendarioPosteos.tareaId, "os-%"))));
+    }
+  });
+  return { ok: true, carpetaAnterior: c.clickupFolderId };
 }
 
 async function defaultCompanyId(db: Db): Promise<string | null> {
@@ -296,6 +327,11 @@ export async function provisionClientFromClickUp(
   }
   const year = new Date().getFullYear();
   const slug = slugify(name);
+  const [propio] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.slug, slug)).limit(1);
+  if (propio && sinClickUp(propio.metadata)) {
+    out.errors.push("ya existe en LMTM-OS y no usa ClickUp: no se le crea planilla ni script");
+    return out;
+  }
 
   // 1. Copy the Redes (Cronopost) Sheet template into the Redes folder.
   let sheetId: string | null = null;
@@ -507,6 +543,8 @@ export async function deprovisionClientFromClickUp(
   if (!row) {
     return { client: null, deactivated: false, note: "no se encontró cliente LMTM para ese folder" };
   }
+  // Ya no usa ClickUp: borrar su carpeta vieja no lo da de baja (la baja se hace desde su ficha).
+  if (sinClickUp(row.metadata)) return { client: { id: row.id, slug: row.slug, name: row.name }, deactivated: false, note: "el cliente no usa ClickUp: no se toca" };
   await db
     .update(clients)
     .set({ status: "archived", updatedAt: new Date() })

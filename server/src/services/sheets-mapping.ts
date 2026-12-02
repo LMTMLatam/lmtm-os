@@ -17,6 +17,7 @@
 import type { Db } from "@paperclipai/db";
 import { clients } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
+import { sinClickUp } from "./clickup-copia.js";
 
 // ── Google OAuth + Drive API (small self-contained client) ──────────────────
 //
@@ -127,6 +128,8 @@ export async function autoDetectClientSheet(
 ): Promise<SheetsMappingResult> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) throw new Error(`client ${clientId} not found`);
+  // No tiene planilla: buscarla por nombre le pegaría la de otro cliente.
+  if (sinClickUp(client.metadata)) return { clientId, spreadsheetId: client.sheetsSpreadsheetId, source: "auto", candidates: [] };
 
   // Search Drive: any spreadsheet whose name contains the client name.
   const escapedName = client.name.replace(/'/g, "\\'");

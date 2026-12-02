@@ -11,6 +11,18 @@ const HORA = 3_600_000;
 /** Puro. Con LMTM_CLICKUP_LEER=off nada se lee de ClickUp: todo sale de lo que LMTM-OS ya tiene. */
 export const leeDeClickUp = (env: string | undefined = process.env.LMTM_CLICKUP_LEER): boolean => env !== "off";
 
+/**
+ * Puro. Un cliente que no usa ClickUp (creado en LMTM-OS, o desvinculado). A estos no se les busca carpeta ni planilla por
+ * nombre: el 02/12 un alta de prueba llamada «… LMTM …» quedó con la carpeta, la lista y el Enfoque Técnico de LMTM.
+ */
+export const sinClickUp = (metadata: unknown): boolean => (metadata as { sinClickUp?: unknown } | null)?.sinClickUp === true;
+
+/** Puro. La metadata de un cliente que deja ClickUp: guarda de qué carpeta venía y saca lo que apuntaba allá. */
+export function metadataSinClickUp(metadata: Record<string, unknown> | null, ids: Record<string, string | null>): Record<string, unknown> {
+  const { superRedesListId, clickupTeamId, clickupSpaceId, ...resto } = metadata ?? {};
+  return { ...resto, sinClickUp: true, cargaPropia: true, clickupAnterior: { ...ids, superRedesListId, clickupTeamId, clickupSpaceId } };
+}
+
 export interface TareaCopiada {
   id: string; nombre: string; estado: string; cerrada: boolean;
   creada: string | null; actualizada: string | null; vence: string | null;
@@ -36,7 +48,11 @@ async function guardarCopia(db: Db, clientId: string, fuente: Fuente, listaId: s
 export async function deClickUpOCopia<T>(db: Db, clientId: string, fuente: Fuente, leer: () => Promise<T[] | null>, deCopia: (t: TareaCopiada[]) => T[]): Promise<T[] | null> {
   if (!leeDeClickUp()) return deCopia((await leerCopia(db, clientId, fuente)) ?? []);
   try {
-    return await leer();
+    const r = await leer();
+    if (r) return r;
+    // Sin lista en ClickUp: un cliente desvinculado sigue teniendo lo que se copió.
+    const guardada = await leerCopia(db, clientId, fuente);
+    return guardada ? deCopia(guardada) : null;
   } catch (e) {
     const copia = await leerCopia(db, clientId, fuente).catch(() => null);
     if (!copia) throw e;

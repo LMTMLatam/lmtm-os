@@ -946,6 +946,19 @@ export function adsRoutes(db: Db): Router {
     res.status(201).json(r);
   });
 
+  // POST /clients/:id/clickup/desvincular { conservar: boolean } — el cliente deja de usar ClickUp (etapa 5). En ClickUp no
+  // se toca nada. `conservar: false` borra acá lo que vino de ClickUp. Hay que decirlo explícito. Solo admin.
+  router.post("/clients/:id/clickup/desvincular", async (req, res) => {
+    assertAdminEmpresa(req);
+    if (typeof req.body?.conservar !== "boolean") return res.status(400).json({ error: "Falta «conservar»: true (se queda con lo copiado) o false (se borra lo que vino de ClickUp)." });
+    const c = await resolveClient(String(req.params.id), db);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    const { desvincularClickUp } = await import("../services/clickup-provisioning.js");
+    const r = await desvincularClickUp(db, c.id, req.body.conservar);
+    if (!r.ok) return res.status(400).json({ error: r.motivo });
+    res.json(r);
+  });
+
   // POST /clients/:id/archivar { activo?: true } — baja (o vuelta) de un cliente creado en LMTM-OS. No borra nada. Los que
   // tienen carpeta en ClickUp se siguen dando de baja allá: si no, los dos lados dirían cosas distintas.
   router.post("/clients/:id/archivar", async (req, res) => {

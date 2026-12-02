@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leeDeClickUp, listasParaCopiar } from "../clickup-copia.js";
+import { leeDeClickUp, listasParaCopiar, metadataSinClickUp, sinClickUp } from "../clickup-copia.js";
 import { planDeCopia, videoDeCopia } from "../clickup-sync.js";
 
 const tarea = {
@@ -12,6 +12,14 @@ describe("copia de ClickUp", () => {
     expect(leeDeClickUp(undefined)).toBe(true);
     expect(leeDeClickUp("on")).toBe(true);
     expect(leeDeClickUp("off")).toBe(false);
+  });
+
+  it("un cliente que deja ClickUp queda marcado, carga acá y recuerda de dónde venía", () => {
+    const m = metadataSinClickUp({ nas: ["/x"], superRedesListId: "9", clickupTeamId: "t", despacho: "directo" }, { folderId: "f1", redes: "r1" });
+    expect(m).toEqual({ nas: ["/x"], despacho: "directo", sinClickUp: true, cargaPropia: true, clickupAnterior: { folderId: "f1", redes: "r1", superRedesListId: "9", clickupTeamId: "t", clickupSpaceId: undefined } });
+    expect(sinClickUp(m)).toBe(true);
+    expect(sinClickUp({ sinClickUp: "si" })).toBe(false);
+    expect(sinClickUp(null)).toBe(false);
   });
 
   it("reconoce las listas de la carpeta de un cliente", () => {

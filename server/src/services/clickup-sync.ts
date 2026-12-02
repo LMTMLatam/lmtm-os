@@ -36,7 +36,7 @@ import type { Db } from "@paperclipai/db";
 import { calendarioPosteos, clients, clientContextCache } from "@paperclipai/db";
 import { eq, and, gte, lte, sql } from "drizzle-orm";
 import { CAMPOS_REDES } from "./apps-script-config.js";
-import { deClickUpOCopia, leeDeClickUp, type TareaCopiada } from "./clickup-copia.js";
+import { deClickUpOCopia, leeDeClickUp, sinClickUp, type TareaCopiada } from "./clickup-copia.js";
 
 const CU_API = "https://api.clickup.com/api/v2";
 const CU_API_V3 = "https://api.clickup.com/api/v3";
@@ -955,6 +955,10 @@ export async function detectClientClickUpLists(
   if (!client) throw new Error(`Client ${clientId} not found`);
 
   const warnings: string[] = [];
+  if (sinClickUp(client.metadata) || !leeDeClickUp()) {
+    warnings.push("Este cliente no usa ClickUp: no se le busca carpeta.");
+    return { folderId: null, redes: null, video: null, enfoqueTecnico: null, teamId: null, warnings };
+  }
   const workspace = await resolveWorkspace();
 
   const match = await findClientFolder(workspace.id, client.name);
