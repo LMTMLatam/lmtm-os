@@ -16,12 +16,29 @@ const BUSCAR_POSTEO = 45 * DIA;
 
 export type EstadoCliente = "publicado" | "aprobado" | "en revisión" | "pendiente";
 
-/** Puro. El estado que ve el cliente: sale de «Aprobación de cliente» (lo marca el equipo) y de si ya se publicó. */
-export function estadoParaCliente(p: { publicado: boolean; aprobacion: string | null }): EstadoCliente {
-  if (p.publicado) return "publicado";
-  if (/aprobad/i.test(p.aprobacion ?? "")) return "aprobado";
+/**
+ * Puro. El estado que ve el cliente: sale de «Aprobación de cliente» (lo marca el equipo) y de si ya se publicó.
+ * La etiqueta «mandado a make» sola no alcanza: ClickUp la pone aunque el despachador descarte el posteo. Medido el
+ * 02/12: de 5 sin aprobar con la etiqueta puesta, ninguno había salido. Vale si está aprobado o si hay posteo real.
+ */
+export function estadoParaCliente(p: { publicado: boolean; aprobacion: string | null; postId?: string | null }): EstadoCliente {
+  const aprobado = /aprobad/i.test(p.aprobacion ?? "");
+  if (p.postId || (p.publicado && aprobado)) return "publicado";
+  if (aprobado) return "aprobado";
   if (/revisi/i.test(p.aprobacion ?? "")) return "en revisión";
   return "pendiente";
+}
+
+/**
+ * Puro. El título que ve el cliente. «post 108» o «N86» son nombres de trabajo: se muestra cómo empieza el copy. Y los
+ * corchetes del principio («[Caro · 2026-08-17] …») son notas internas.
+ */
+export function tituloParaCliente(nombre: string, copy: string | null): string {
+  const limpio = nombre.replace(/^\s*(\[[^\]]*\]\s*)+/, "").trim();
+  if (limpio && !/^(posteo|post|placa|reel|carrusel|clip|video|historia|story|n)?\s*[#º°.-]*\s*\d*$/i.test(limpio)) return limpio;
+  const primera = (copy ?? "").split("\n").map((l) => l.trim()).find((l) => l.length > 3) ?? "";
+  if (!primera) return "Publicación";
+  return primera.length <= 80 ? primera : `${primera.slice(0, 80).replace(/\s+\S*$/, "")}…`;
 }
 
 /** Puro. La fila que se guarda por cada tarea del calendario de ClickUp. */
@@ -184,7 +201,7 @@ export async function calendarioDelMes(db: Db, clientId: string, mes: string): P
   return filas.map((f) => {
     const post = f.postId ? porId.get(f.postId) : undefined;
     return {
-      id: f.id, nombre: f.nombre, fecha: f.fecha.toISOString(), redes: f.redes, formato: f.formato, estado: estadoParaCliente(f),
+      id: f.id, nombre: tituloParaCliente(f.nombre, f.copy), fecha: f.fecha.toISOString(), redes: f.redes, formato: f.formato, estado: estadoParaCliente(f),
       copy: f.copy, postUrl: post?.url ?? null,
       imagen: post?.foto ? { tipo: "post", url: post.foto } : idDePieza(f.piezaLink) ? { tipo: "pieza" } : null,
     };

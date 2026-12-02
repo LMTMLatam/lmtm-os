@@ -8,6 +8,9 @@ import { ChevronLeft, ChevronRight, ExternalLink, Film, Image as ImageIcon, Imag
 import { diaDe, horaDe, moverMes, nombreDelMes, porDia, semanasDelMes } from "../lmtm/calendario";
 
 type Estado = "publicado" | "aprobado" | "en revisión" | "pendiente";
+
+/** 04:00 es como la planilla guarda «sin horario»: no se muestra una hora que nadie eligió. */
+const conHora = (iso: string) => (horaDe(iso) === "04:00" ? "" : `${horaDe(iso)} h`);
 interface Posteo {
   id: string; nombre: string; fecha: string; redes: string[]; formato: string | null; estado: Estado;
   copy: string | null; postUrl: string | null; imagen: { tipo: "post"; url: string } | { tipo: "pieza" } | null;
@@ -72,7 +75,7 @@ function Detalle({ slug, p, onCerrar }: { slug: string; p: Posteo; onCerrar: () 
             </button>
           </div>
           <h2 id="posteo-titulo" className="mt-3 text-[22px] font-semibold leading-tight tracking-[-0.02em]">{p.nombre}</h2>
-          <p className="mt-1.5 text-[14px] text-l-tinta-2">{diaLargo(diaDe(p.fecha))} · {horaDe(p.fecha)} h</p>
+          <p className="mt-1.5 text-[14px] text-l-tinta-2">{[diaLargo(diaDe(p.fecha)), conHora(p.fecha)].filter(Boolean).join(" · ")}</p>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {p.formato && <span className="inline-flex items-center gap-1.5 rounded-full border border-l-linea-2 px-2.5 py-1 text-[12px] font-medium text-l-tinta-2"><IconoFormato formato={p.formato} className="h-3.5 w-3.5" /> {p.formato}</span>}
             {p.redes.map((r) => <span key={r} className="rounded-full border border-l-linea-2 px-2.5 py-1 text-[12px] font-medium text-l-tinta-2">{r}</span>)}
@@ -181,7 +184,7 @@ export function CalendarioPublic() {
                                   <span className="line-clamp-2 text-[12.5px] font-semibold leading-[1.3] text-l-tinta">{p.nombre}</span>
                                   <span className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-l-tinta-3">
                                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ESTADO[p.estado].punto}`} aria-hidden />
-                                    <span className="truncate">{horaDe(p.fecha)} · {ESTADO[p.estado].nombre}</span>
+                                    <span className="truncate">{[conHora(p.fecha), ESTADO[p.estado].nombre].filter(Boolean).join(" · ")}</span>
                                   </span>
                                 </span>
                               </button>
@@ -207,7 +210,7 @@ export function CalendarioPublic() {
                           <Miniatura slug={slug} p={p} className="h-[72px] w-[72px] shrink-0 rounded-[10px]" />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[15px] font-semibold text-l-tinta">{p.nombre}</span>
-                            <span className="mt-0.5 block truncate text-[13px] text-l-tinta-3">{[`${horaDe(p.fecha)} h`, p.formato, ...p.redes].filter(Boolean).join(" · ")}</span>
+                            <span className="mt-0.5 block truncate text-[13px] text-l-tinta-3">{[conHora(p.fecha), p.formato, ...p.redes].filter(Boolean).join(" · ")}</span>
                             <span className="mt-1.5 block"><Pastilla e={p.estado} /></span>
                           </span>
                         </button>

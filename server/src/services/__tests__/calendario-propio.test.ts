@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cambiosDe, estadoParaCliente, filaDeTarea, idDePieza, limitesDelMes, tipadosDe } from "../calendario-propio.js";
+import { cambiosDe, estadoParaCliente, filaDeTarea, idDePieza, limitesDelMes, tipadosDe, tituloParaCliente } from "../calendario-propio.js";
 import { valorDeCampo } from "../clickup-sync.js";
 
 it("las columnas de un cliente sin ClickUp son columnas de la planilla y traen lo que el despacho necesita", async () => {
@@ -13,11 +13,23 @@ it("las columnas de un cliente sin ClickUp son columnas de la planilla y traen l
 
 describe("calendario propio", () => {
   it("el estado que ve el cliente sale de la aprobación que marca el equipo", () => {
-    expect(estadoParaCliente({ publicado: true, aprobacion: "PENDIENTE" })).toBe("publicado");
+    expect(estadoParaCliente({ publicado: true, aprobacion: "APROBADO" })).toBe("publicado");
+    // La etiqueta de ClickUp puesta sin aprobación no es una publicación, salvo que exista el posteo real.
+    expect(estadoParaCliente({ publicado: true, aprobacion: "PENDIENTE" })).toBe("pendiente");
+    expect(estadoParaCliente({ publicado: true, aprobacion: null, postId: "1_2" })).toBe("publicado");
     expect(estadoParaCliente({ publicado: false, aprobacion: "APROBADO" })).toBe("aprobado");
     expect(estadoParaCliente({ publicado: false, aprobacion: "REVISION" })).toBe("en revisión");
     expect(estadoParaCliente({ publicado: false, aprobacion: "Revisión" })).toBe("en revisión");
     expect(estadoParaCliente({ publicado: false, aprobacion: null })).toBe("pendiente");
+  });
+
+  it("el cliente ve de qué trata el posteo, no el nombre de trabajo", () => {
+    expect(tituloParaCliente("post 108", "¡Recordatorio!: invertir no es solo elegir\n#bitti")).toBe("¡Recordatorio!: invertir no es solo elegir");
+    expect(tituloParaCliente("N86", null)).toBe("Publicación");
+    expect(tituloParaCliente("70", "Hola a todos")).toBe("Hola a todos");
+    expect(tituloParaCliente("[Caro · 2026-08-17] REEL — Cómo bajamos el CPL", null)).toBe("REEL — Cómo bajamos el CPL");
+    expect(tituloParaCliente("DORREGO 200", "Departamento")).toBe("DORREGO 200");
+    expect(tituloParaCliente("posteo 1", "palabra ".repeat(20))).toMatch(/^(palabra )+palabra…$/);
   });
 
   it("el mes va de medianoche a medianoche de Buenos Aires", () => {
