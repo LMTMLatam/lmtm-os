@@ -4517,7 +4517,7 @@ export function adsRoutes(db: Db): Router {
     void import("../services/competitor-content.js")
       .then(({ generateDailyIdeaForClient }) => generateDailyIdeaForClient(db, c.id, { prueba: true }))
       .then((r) => pruebasDeIdeas.set(c.id, {
-        cliente: c.name, estado: "lista", paso: Boolean(r.idea) && !(r.notas ?? []).some((n) => n.startsWith("segundo intento rechazado")),
+        cliente: c.name, estado: "lista", paso: r.paso === true,
         idea: r.idea ?? null, notas: r.notas ?? [],
       }))
       .catch((e) => pruebasDeIdeas.set(c.id, { cliente: c.name, estado: "falló", error: e instanceof Error ? e.message : String(e) }));

@@ -86,6 +86,24 @@ export function copyDelPosteo(copy: string | null | undefined): string | null {
 export const LARGO_COPY = 600;
 
 /**
+ * Puro. Deja legible un JSON que el modelo escribió con saltos de línea crudos dentro de los textos, que es como
+ * suele venir una idea larga (02/12: respuestas de 3.000 caracteres que se descartaban enteras por eso).
+ */
+export function jsonConSaltosEscapados(raw: string): string {
+  let out = "";
+  let enTexto = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]!;
+    if (c === '"' && raw[i - 1] !== "\\") enTexto = !enTexto;
+    if (enTexto && c === "\n") out += "\\n";
+    else if (enTexto && c === "\r") out += "";
+    else if (enTexto && c === "\t") out += " ";
+    else out += c;
+  }
+  return out;
+}
+
+/**
  * Puro. Lo que de la idea llega al público: sin el bloque «IDEA» (la explicación para el equipo, que cita rendimientos
  * y competidores) ni el ángulo. El control de datos mira solo esto: el 02/12 rechazó una idea buena de BRACHETTA porque
  * la explicación decía «a un competidor le rindió 2×», que no es algo que se publique.
@@ -143,6 +161,8 @@ export function fallasDeIdea(idea: { title: string; format?: string; copy?: stri
   const caption = copyDelPosteo(idea.copy);
   if (!caption) fallas.push("falta el bloque «COPY DEL POSTEO» con el caption listo para publicar");
   else if (caption.length > LARGO_COPY * 1.25) fallas.push(`el «COPY DEL POSTEO» tiene ${caption.length} caracteres y el máximo es ${LARGO_COPY}`);
+  // Un carrusel sin el texto de cada placa no se puede producir (02/12: pasó uno así).
+  if (familiaDeFormato(idea.format) === "carrusel" && !/SLIDE\s*1/i.test(idea.copy ?? "")) fallas.push("es un carrusel y falta el bloque SLIDES con el texto exacto de cada placa");
   return fallas;
 }
 

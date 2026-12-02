@@ -16,7 +16,7 @@ import { memoriaEnTexto } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { NON_LATIN_RE } from "./entrega-checks.js";
 import { bloqueDeAngulos } from "./angulos-creativos.js";
-import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, fallasDeIdea, ideasV2Para, loQueSePublica, reglasV2 } from "./ideas-v2.js";
+import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, fallasDeIdea, ideasV2Para, jsonConSaltosEscapados, loQueSePublica, reglasV2 } from "./ideas-v2.js";
 
 /** Formatted block of the client's curated video references (from the team's
  * reference sheet) so idea generation can riff on formats the team likes.
@@ -62,13 +62,15 @@ function normalizeObjetivo(v: unknown): ContentObjetivo | undefined {
   return undefined;
 }
 
-function parseIdeas(raw: string): GeneratedIdea[] {
+function parseIdeas(raw: string, tolerante = false): GeneratedIdea[] {
   // The model is asked for a JSON array; be lenient about surrounding prose.
   const start = raw.indexOf("[");
   const end = raw.lastIndexOf("]");
   if (start === -1 || end === -1 || end <= start) return [];
   try {
-    const arr = JSON.parse(raw.slice(start, end + 1)) as Array<Record<string, unknown>>;
+    const texto = raw.slice(start, end + 1);
+    let arr: Array<Record<string, unknown>>;
+    try { arr = JSON.parse(texto); } catch (e) { if (!tolerante) throw e; arr = JSON.parse(jsonConSaltosEscapados(texto)); }
     const out: GeneratedIdea[] = [];
     for (const it of arr) {
       const kind = String(it.kind ?? "").toLowerCase() === "pauta" ? "pauta" : String(it.kind ?? "").toLowerCase() === "posteo" ? "posteo" : null;
@@ -643,7 +645,7 @@ export function colaDeIdeasFrenada(feedback: string | null | undefined, tope = 3
 
 export async function generateDailyIdeaForClient(
   db: Db, clientId: string, opts: { prueba?: boolean } = {},
-): Promise<{ created: boolean; idea?: GeneratedIdea; notas?: string[] }> {
+): Promise<{ created: boolean; idea?: GeneratedIdea; notas?: string[]; paso?: boolean }> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) return { created: false };
   const companyId = await resolveCompanyId(db, clientId);
@@ -706,7 +708,7 @@ export async function generateDailyIdeaForClient(
 
   let idea: GeneratedIdea | null = null;
   const aiRaw = await aiNarrative(system, user).catch(() => null);
-  if (aiRaw) idea = parseIdeas(aiRaw)[0] ?? null;
+  if (aiRaw) idea = parseIdeas(aiRaw, Boolean(v2))[0] ?? null;
   if (opts.prueba && !idea) notas.push(aiRaw ? `la primera respuesta del modelo no se pudo leer (${aiRaw.length} caracteres)` : "el modelo no contestó el primer pedido");
   // Gate binario "idea cerrada" (curso reliable-agents 26/7): si el juez dice
   // que la idea NO está lista para un diseñador, se regenera UNA vez con el
@@ -750,10 +752,10 @@ export async function generateDailyIdeaForClient(
       rechazos.push(`«${idea?.title ?? "sin título"}»: ${fallas.join("; ")}`);
       if (intento === 3) {
         console.warn(`[ideas-v2] ${client.name}: sin idea hoy (${fallas.join("; ")})`);
-        return { created: false, ...(opts.prueba ? { idea: idea ?? undefined, notas } : {}) };
+        return { created: false, ...(opts.prueba ? { idea: idea ?? undefined, notas, paso: false } : {}) };
       }
       const otraRaw: string | null = await aiNarrative(system + `\nOJO: tus intentos anteriores se rechazaron:\n${rechazos.map((r) => `- ${r}`).join("\n")}\nHacé OTRA idea, con otro tema, que cumpla todo. Respetá el formato de respuesta: el array JSON y, dentro de "copy", los bloques IDEA, COPY DEL POSTEO y los que correspondan al formato.`, user).catch(() => null);
-      idea = otraRaw ? parseIdeas(otraRaw)[0] ?? null : null;
+      idea = otraRaw ? parseIdeas(otraRaw, true)[0] ?? null : null;
     }
     if (idea) idea.caption = copyDelPosteo(idea.copy) ?? undefined;
   }
@@ -766,7 +768,7 @@ export async function generateDailyIdeaForClient(
     return { created: false, ...(opts.prueba ? { notas: [...notas, "el modelo no devolvió ninguna idea"] } : {}) };
   }
   if (!idea.objetivo) idea.objetivo = "ENGAGMENT";
-  if (opts.prueba) return { created: false, idea, notas };
+  if (opts.prueba) return { created: false, idea, notas, paso: true };
 
   const batchId = randomUUID();
   await db.insert(contentIdeas).values({

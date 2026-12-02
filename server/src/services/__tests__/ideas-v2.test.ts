@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colaLlena, copyDelPosteo, loQueSePublica, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, topeDePendientes } from "../ideas-v2.js";
+import { colaLlena, copyDelPosteo, jsonConSaltosEscapados, loQueSePublica, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, topeDePendientes } from "../ideas-v2.js";
 
 describe("ideas v2", () => {
   it("apagado si no se prende, y se prende por cliente", () => {
@@ -50,6 +50,19 @@ describe("ideas v2", () => {
   it("el control de datos mira lo que se publica, no la explicación para el equipo", () => {
     const copy = "IDEA: ángulo que a un competidor le rindió 2×.\nCOPY DEL POSTEO: Guardia de 7 a 23.\nSLIDES:\nSLIDE 1 — Texto: Hola\nANGULO: emocion";
     expect(loQueSePublica(copy)).toBe("COPY DEL POSTEO: Guardia de 7 a 23.\nSLIDES:\nSLIDE 1 — Texto: Hola");
+  });
+
+  it("lee la respuesta del modelo aunque traiga saltos de línea crudos dentro del texto", () => {
+    const crudo = '[{"kind":"posteo","title":"Hola","copy":"IDEA: uno\nCOPY DEL POSTEO: dos\\n tres"}]';
+    expect(() => JSON.parse(crudo)).toThrow();
+    expect(JSON.parse(jsonConSaltosEscapados(crudo))[0].copy).toBe("IDEA: uno\nCOPY DEL POSTEO: dos\n tres");
+  });
+
+  it("un carrusel sin el texto de las placas no pasa", () => {
+    const c = { previos: [], publicado: [], ideas: [], formato: null, tope: 8 };
+    const copy = "COPY DEL POSTEO: Un caption corto y listo para publicar en la cuenta.";
+    expect(fallasDeIdea({ title: "Tres pasos para ordenar el patrimonio", format: "Carrusel", copy }, c)).toHaveLength(1);
+    expect(fallasDeIdea({ title: "Tres pasos para ordenar el patrimonio", format: "Carrusel", copy: copy + "\nSLIDES:\nSLIDE 1 — Texto: Hola" }, c)).toEqual([]);
   });
 
   it("dice qué incumple una idea, sin llamar a ningún modelo", () => {
