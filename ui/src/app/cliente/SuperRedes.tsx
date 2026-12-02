@@ -206,8 +206,6 @@ function FilaIdea({ i, clientId }: { i: IdeaSuperRedes; clientId: string }) {
             <span className="text-[13px] text-l-tinta-2">
               Pedido al Productor · {i.productor.identifier} · <span className="font-semibold text-l-tinta">{ESTADO_PEDIDO[i.productor.status] ?? i.productor.status}</span>
             </span>
-          ) : /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(i.id) ? (
-            <span className="text-[13px] text-l-tinta-3">Idea de LMTM-OS: aprobala y la pieza se pide desde Producción</span>
           ) : /^\s*vivo/i.test(i.tipo ?? "") ? (
             <span className="text-[13px] text-l-tinta-3">Es un vivo: no se genera</span>
           ) : pedir.data ? (

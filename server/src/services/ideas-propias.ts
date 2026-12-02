@@ -1,9 +1,9 @@
 // Ideas que viven solo en LMTM-OS (plan 30/11, etapa 5). Para un cliente SIN lista «Super Redes» en ClickUp (los que
 // se dan de alta desde LMTM-OS), las ideas del agente se muestran desde content_ideas y la revisión del equipo
 // (aprobar, puntaje, devolución) se guarda ahí. Un cliente con lista en ClickUp no pasa por acá: sigue como siempre.
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { contentIdeas } from "@paperclipai/db";
+import { clients, contentIdeas, issues } from "@paperclipai/db";
 import type { IdeaSuperRedes } from "./video-higgsfield.js";
 import type { SrTask } from "./competitor-content.js";
 
@@ -42,9 +42,28 @@ const vigentes = (clientId: string, ahora: number, dias: number) =>
 /** Las ideas del cliente para su ficha: las de los últimos 30 días y las que alguien revisó en los últimos 90. */
 export async function ideasPropias(db: Db, clientId: string, ahora = Date.now()): Promise<IdeaSuperRedes[]> {
   const filas = await db.select().from(contentIdeas).where(vigentes(clientId, ahora, 90)).orderBy(desc(contentIdeas.createdAt)).limit(200);
+  const pedidos = await db.select({ identifier: issues.identifier, status: issues.status, description: issues.description }).from(issues)
+    .where(and(eq(issues.clientId, clientId), sql`${issues.status} <> 'cancelled'`, sql`${issues.description} like '%<!-- idea:%'`));
+  const porIdea = new Map(pedidos.flatMap((p) => {
+    const id = /<!-- idea:([0-9a-f-]{36}) -->/.exec(p.description ?? "")?.[1];
+    return id ? [[id, { identifier: p.identifier ?? "s/n", status: p.status }] as const] : [];
+  }));
   return filas
     .filter((f) => f.aprobacion !== "DESCARTADA" && (f.revisadaAt != null || ahora - f.createdAt.getTime() <= VIGENCIA_DIAS * DIA))
-    .map(ideaParaLaFicha);
+    .map((f) => ({ ...ideaParaLaFicha(f), productor: porIdea.get(f.id) ?? null }));
+}
+
+/** El botón «Generar con el agente» en una idea propia: se la pide al Productor. La misma idea no se pide dos veces. */
+export async function pedirPiezaDeIdea(db: Db, clientId: string, id: string): Promise<{ ok: boolean; mensaje: string }> {
+  const [f] = await db.select({ idea: contentIdeas, cliente: clients.name }).from(contentIdeas).innerJoin(clients, eq(clients.id, contentIdeas.clientId))
+    .where(and(eq(contentIdeas.id, id), eq(contentIdeas.clientId, clientId))).limit(1);
+  if (!f) return { ok: false, mensaje: "Esa idea no es de este cliente." };
+  const { encargarAlProductor } = await import("./video-agente.js");
+  return encargarAlProductor(db, {
+    companyId: f.idea.companyId, clientId, clienteNombre: f.cliente.trim(), aPedido: true, marca: `idea:${f.idea.id}`,
+    titulo: `${f.idea.format ?? "Pieza"}: ${f.idea.title}`,
+    pedido: [`Armá la pieza de esta idea (${f.idea.format ?? "formato a definir"}): ${f.idea.title}`, f.idea.copy, f.idea.devolucion ? `Devolución del equipo, aplicala: ${f.idea.devolucion}` : null].filter(Boolean).join("\n\n"),
+  });
 }
 
 /** Las mismas ideas para el circuito de aprendizaje (180 días: lo descartado y lo vencido también enseñan). */

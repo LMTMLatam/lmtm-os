@@ -888,7 +888,7 @@ export async function pedirPiezaAlProductor(
  *  al Productor en vez de explorar y contestar que no puede. */
 export async function encargarAlProductor(
   db: Db,
-  p: { companyId: string; clientId: string; clienteNombre: string; pedido: string; aPedido?: boolean },
+  p: { companyId: string; clientId: string; clienteNombre: string; pedido: string; aPedido?: boolean; /** Para no repetir el pedido; sin esto, sale del texto. */ marca?: string; titulo?: string },
 ): Promise<{ ok: boolean; mensaje: string }> {
   const { createHash } = await import("node:crypto");
   const huella = createHash("sha1").update(`${p.clientId}|${p.pedido.replace(/\s+/g, " ").trim().toLowerCase()}`).digest("hex").slice(0, 12);
@@ -896,8 +896,8 @@ export async function encargarAlProductor(
     companyId: p.companyId,
     clientId: p.clientId,
     aPedido: p.aPedido,
-    marca: `pedido:${huella}`,
-    titulo: `[${p.clienteNombre.toUpperCase()}] Pedido: ${p.pedido.replace(/\s+/g, " ").slice(0, 120)}`,
+    marca: p.marca ?? `pedido:${huella}`,
+    titulo: `[${p.clienteNombre.toUpperCase()}] ${p.titulo ?? `Pedido: ${p.pedido.replace(/\s+/g, " ").slice(0, 120)}`}`,
     descripcion: [
       "Pedido de producción del equipo (llegó a otro agente, que te lo pasa).",
       "",

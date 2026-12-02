@@ -137,8 +137,14 @@ export function videoRoutes(db: Db): Router {
   router.post("/contenido/super-redes/:clientId/:taskId/pedir", async (req, res) => {
     assertBoard(req);
     const { clientId, taskId } = req.params;
-    if (!/^[0-9a-f-]{36}$/i.test(clientId) || !/^[a-z0-9]{4,20}$/i.test(taskId)) return res.status(400).json({ ok: false, mensaje: "Pedido inválido." });
+    const propia = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(taskId); // idea que vive en LMTM-OS, no en ClickUp
+    if (!/^[0-9a-f-]{36}$/i.test(clientId) || (!propia && !/^[a-z0-9]{4,20}$/i.test(taskId))) return res.status(400).json({ ok: false, mensaje: "Pedido inválido." });
     try {
+      if (propia) {
+        const { pedirPiezaDeIdea } = await import("../services/ideas-propias.js");
+        const r = await pedirPiezaDeIdea(db, clientId, taskId);
+        return res.status(r.ok ? 200 : 422).json(r);
+      }
       const { pedirDesdeElPanel } = await import("../services/video-higgsfield.js");
       const r = await pedirDesdeElPanel(db, clientId, taskId);
       // En el camino del Productor `error` trae el mensaje del pedido («pedido al Productor de contenido (LMTM-…)»).
