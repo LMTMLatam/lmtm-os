@@ -26,6 +26,8 @@ export const MAX_CORRIDAS_POR_TAREA_DIA = 3;
 export const DIAS_VIGENTE = 7;
 /** Las colgadas se reintentan desde acá: las 10 anteriores (rutinas viejas, la de CARVUK) no se reviven solas. */
 export const COLGADAS_DESDE = "2026-11-22T12:00:00-03:00";
+/** El código de una corrida que cortó un reinicio del servidor (un deploy). Se reintenta como la colgada. */
+export const CORTE_REINICIO = "reinicio";
 
 export interface ConfigMotor { agentes: string[] }
 
@@ -111,7 +113,7 @@ export function consignaDeTurnos(continua: boolean): string {
     "## Presupuesto de esta corrida",
     `Tenés como máximo ${TURNOS_MAX} turnos. Antes del turno ${AVISO_TURNOS}, dejá en la tarea un comentario con: qué hiciste (con los datos que lo prueban), qué falta y el próximo paso concreto. Después terminá.`,
     "Si la tarea es grande, hacé una parte bien y dejá el resto escrito: la próxima corrida arranca de tu comentario, no de cero. No releas lo que ya está en los comentarios.",
-    ...(continua ? ["", "**La corrida anterior no terminó: se cortó por el tope de turnos o se colgó.** Seguí desde el último comentario de la tarea; no repitas lo que ya está hecho."] : []),
+    ...(continua ? ["", "**La corrida anterior no terminó: se cortó por el tope de turnos, se colgó o se reinició el servidor.** Seguí desde el último comentario de la tarea. Si no hay ninguno, antes de hacer algo fijate qué quedó hecho; no lo repitas."] : []),
   ].join("\n");
 }
 
@@ -171,9 +173,10 @@ export async function pendientes(db: Db, agentesIds: string[]): Promise<Pendient
       case when ultimo_codigo in ('max_turns_exhausted', 'timeout') then ultima_sesion end as sesion
     -- 23/11: la colgada (el modelo deja de responder y la corrida muere a los 20 min) también se reintenta. Antes la tarea
     -- quedaba «en curso» para siempre: 4 en una noche. No en el Editor ni el Productor: no rehacen un render solos.
+    -- 02/12: la que cortó un reinicio también (un deploy dejó tres tareas «en curso» sin que nadie las retomara).
     -- Con fecha fija y no «últimas 24 h»: con el freno de ritmo y la cola, el turno de reintentar llega después de las 24 h.
     from (select *, (ultimo_codigo = 'max_turns_exhausted'
-                     or (ultimo_codigo = 'timeout' and con_tope and ultima_corrida > ${COLGADAS_DESDE}::timestamptz)) as reintenta from cand) c
+                     or (ultimo_codigo in ('timeout', ${CORTE_REINICIO}) and con_tope and ultima_corrida > ${COLGADAS_DESDE}::timestamptz)) as reintenta from cand) c
     where (status in ('todo', 'in_progress') and (ultima_corrida is null or coalesce(ultimo_ajeno, created_at) > ultima_corrida
            or reintenta))
        or (status in ('blocked', 'in_review') and ultimo_ajeno is not null and (ultima_corrida is null or ultimo_ajeno > ultima_corrida)
@@ -481,7 +484,7 @@ export function iniciarMotor(db: Db): void {
       // Corridas que quedaron «running» de un proceso que se murió (deploy): a fallo. Las que corre este proceso no se
       // tocan; los 10 min cubren el rato en que, durante un deploy, el contenedor viejo todavía está terminando las suyas.
       const vivas = [...corridasVivas];
-      await db.update(heartbeatRuns).set({ status: "failed", error: "Se cortó sin terminar (reinicio del servidor).", finishedAt: new Date() })
+      await db.update(heartbeatRuns).set({ status: "failed", error: "Se cortó sin terminar (reinicio del servidor).", errorCode: CORTE_REINICIO, finishedAt: new Date() })
         .where(and(
           eq(heartbeatRuns.invocationSource, FUENTE), eq(heartbeatRuns.status, "running"), sql`${heartbeatRuns.startedAt} < now() - interval '10 minutes'`,
           ...(vivas.length ? [notInArray(heartbeatRuns.id, vivas)] : []),

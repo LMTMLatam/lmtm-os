@@ -84,6 +84,8 @@ describe("tope de turnos por corrida", () => {
     expect(consignaDeTurnos(false)).toContain(`${TURNOS_MAX} turnos`);
     expect(consignaDeTurnos(false)).not.toContain("se cortó");
     expect(consignaDeTurnos(true)).toContain("se cortó por el tope de turnos");
+    // 02/12: la que cortó un deploy arranca sin comentario propio: tiene que mirar qué quedó hecho antes de repetir.
+    expect(consignaDeTurnos(true)).toMatch(/se reinició el servidor[^]*fijate qué quedó hecho/);
   });
 });
 
