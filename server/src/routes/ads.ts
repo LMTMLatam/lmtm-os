@@ -4592,7 +4592,7 @@ export function adsRoutes(db: Db): Router {
   });
 
   const pruebasDeIdeas = new Map<string, Record<string, unknown>>();
-  // POST /ops/ideas-v2/prueba { clientId } — genera UNA idea con las reglas nuevas (02/12) para verla, sin guardarla ni
+  // POST /ops/ideas-v2/prueba { clientId, modelo? } — genera UNA idea con las reglas nuevas (02/12) para verla, sin guardarla ni
   // mandarla a ClickUp. Es la forma de probar antes de prender LMTM_IDEAS_V2 para un cliente.
   router.post("/ops/ideas-v2/prueba", async (req, res) => {
     assertAdminEmpresa(req);
@@ -4603,7 +4603,7 @@ export function adsRoutes(db: Db): Router {
     // Son varias llamadas al modelo (2 a 5 minutos): corre de fondo y el resultado se lee con el GET de abajo.
     pruebasDeIdeas.set(c.id, { cliente: c.name, estado: "corriendo", desde: new Date().toISOString() });
     void import("../services/competitor-content.js")
-      .then(({ generateDailyIdeaForClient }) => generateDailyIdeaForClient(db, c.id, { prueba: true }))
+      .then(({ generateDailyIdeaForClient }) => generateDailyIdeaForClient(db, c.id, { prueba: true, ...(typeof req.body?.modelo === "string" ? { modelo: req.body.modelo } : {}) }))
       .then((r) => pruebasDeIdeas.set(c.id, {
         cliente: c.name, estado: "lista", paso: r.paso === true,
         idea: r.idea ?? null, notas: r.notas ?? [],

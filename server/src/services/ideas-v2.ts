@@ -86,6 +86,29 @@ export function copyDelPosteo(copy: string | null | undefined): string | null {
 export const LARGO_COPY = 600;
 
 /**
+ * Escribe la idea con un modelo de OpenAI (LMTM_IDEAS_MODELO, por ejemplo el que ya mira las placas). null si no hay modelo
+ * elegido o falla: sigue el de siempre. El de siempre es gratuito y suele inventar detalles que no están en la ficha.
+ */
+export async function escribirConModelo(modelo: string | undefined, system: string, user: string): Promise<string | null> {
+  const clave = process.env.OPENAI_API_KEY?.trim();
+  if (!modelo || !clave) return null;
+  try {
+    const r = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${clave}` },
+      body: JSON.stringify({ model: modelo, messages: [{ role: "system", content: system }, { role: "user", content: user }], max_completion_tokens: 12_000 }),
+      signal: AbortSignal.timeout(180_000),
+    });
+    if (!r.ok) throw new Error(`${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const j = (await r.json()) as { choices?: Array<{ message?: { content?: string | null }; finish_reason?: string }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    console.log(`[ideas-v2] ${modelo}: ${j.usage?.prompt_tokens ?? "?"} + ${j.usage?.completion_tokens ?? "?"} tokens`);
+    return j.choices?.[0]?.message?.content?.trim() || null;
+  } catch (e) {
+    console.warn(`[ideas-v2] ${modelo} no contestó, sigue el de siempre:`, e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/**
  * Puro. Deja legible un JSON que el modelo escribió con saltos de línea crudos dentro de los textos, que es como
  * suele venir una idea larga (02/12: respuestas de 3.000 caracteres que se descartaban enteras por eso).
  */
