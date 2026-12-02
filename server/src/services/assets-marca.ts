@@ -3,8 +3,18 @@
 // archivos. Acá se separan: se ven en la ficha y, con LMTM_ASSETS=on, encabezan el material de la guía de los agentes.
 import type { ArchivoDrive, IndiceDrive } from "./guia-contenido.js";
 
-/** Puro. ¿La ruta pasa por una carpeta «Assets_algo»? Una carpeta «assets» a secas (la de una web, por ejemplo) no cuenta. */
-export const esDelKit = (ruta: string): boolean => /(^|\/)assets?[ _-]+[^/]+/i.test(ruta);
+interface Carpeta { id: string; ruta: string }
+
+/**
+ * Puro. Las carpetas del kit de ESTE cliente: la cargada a mano (`assetsCarpeta`) y solo esa, o las «Assets_algo» que llevan
+ * su nombre. Una carpeta «assets» a secas (la de una web) no cuenta. «Luz y Fuerza Mar del Plata» también encontraba la de
+ * «Luz y Fuerza SB», que es otro hotel (02/12): para esos casos está la cargada a mano.
+ */
+export const raicesDelKit = (carpetas: Carpeta[], propia: string | null): Carpeta[] =>
+  carpetas.filter((c) => (propia ? c.id === propia : /(^|\/)assets?[ _-]+[^/]+$/i.test(c.ruta)));
+
+/** Puro. En cuál de esas carpetas está un archivo. */
+export const raizDe = (ruta: string, raices: Carpeta[]): Carpeta | undefined => raices.find((r) => ruta === r.ruta || ruta.startsWith(`${r.ruta}/`));
 
 const esTipografia = (n: string) => /\.(ttf|otf|woff2?)$/i.test(n);
 
@@ -12,15 +22,13 @@ export interface GrupoDelKit { nombre: string; archivos: ArchivoDrive[] }
 export interface KitDeMarca { carpetas: Array<{ id: string; ruta: string }>; total: number; logos: ArchivoDrive[]; tipografias: ArchivoDrive[]; grupos: GrupoDelKit[] }
 
 /** Puro. El kit de un cliente a partir de su índice de Drive, o null si no tiene. Los grupos son las subcarpetas del kit. */
-export function kitDeMarca(ix: Pick<IndiceDrive, "archivos" | "carpetas"> | null | undefined): KitDeMarca | null {
-  const archivos = (ix?.archivos ?? []).filter((a) => esDelKit(a.ruta));
-  // La carpeta principal primero: es la que abre «Abrir en Drive» (las subcarpetas con el nombre del cliente también son semillas).
-  const esPrincipal = (ruta: string) => /(^|\/)assets?[ _-]+[^/]+$/i.test(ruta);
-  const carpetas = (ix?.carpetas ?? []).filter((c) => esDelKit(c.ruta)).sort((x, y) => Number(esPrincipal(y.ruta)) - Number(esPrincipal(x.ruta)));
+export function kitDeMarca(ix: Pick<IndiceDrive, "archivos" | "kit"> | null | undefined): KitDeMarca | null {
+  const carpetas = ix?.kit ?? [];
+  const archivos = (ix?.archivos ?? []).filter((a) => raizDe(a.ruta, carpetas));
   if (archivos.length === 0) return null;
   const grupos = new Map<string, ArchivoDrive[]>();
   for (const a of archivos) {
-    const sub = a.ruta.replace(/^.*?(?:^|\/)assets?[ _-]+[^/]+\/?/i, "").split("/")[0] || "sueltos";
+    const sub = a.ruta.slice(raizDe(a.ruta, carpetas)!.ruta.length + 1).split("/")[0] || "sueltos";
     const nombre = esTipografia(a.n) ? "Tipografías" : sub.replace(/[_-]+/g, " ").trim();
     (grupos.get(nombre) ?? grupos.set(nombre, []).get(nombre)!).push(a);
   }

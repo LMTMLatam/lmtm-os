@@ -25,7 +25,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Db } from "@paperclipai/db";
 import { clientBrand, clientContextCache, clientProducts, clients, hooks } from "@paperclipai/db";
 import { and, asc, desc, eq, ne } from "drizzle-orm";
-import { bloqueDelKit, esDelKit, kitDeMarca } from "./assets-marca.js";
+import { bloqueDelKit, kitDeMarca, raicesDelKit, raizDe } from "./assets-marca.js";
 
 // ── texto ────────────────────────────────────────────────────────────────────
 
@@ -103,6 +103,8 @@ export interface IndiceDrive {
   generadoAt: string;
   terminos: string[];
   carpetas: Array<{ id: string; ruta: string }>;
+  /** Las carpetas del kit de marca del cliente (assets-marca.ts). */
+  kit?: Array<{ id: string; ruta: string }>;
   archivos: ArchivoDrive[];
   truncado: boolean;
 }
@@ -186,10 +188,10 @@ async function nombresDe(ids: string[]): Promise<Map<string, string>> {
 }
 
 /** Saca las copias (mismo nombre y mismo peso; si una está en el kit de marca, queda esa) y ordena de lo más nuevo a lo más viejo. Pura. */
-export function sinCopias(archivos: ArchivoDrive[]): ArchivoDrive[] {
+export function sinCopias(archivos: ArchivoDrive[], kit: NonNullable<IndiceDrive["kit"]> = []): ArchivoDrive[] {
   const vistos = new Set<string>();
   return [...archivos]
-    .sort((a, b) => Number(esDelKit(b.ruta)) - Number(esDelKit(a.ruta)) || b.fecha.localeCompare(a.fecha))
+    .sort((a, b) => Number(!!raizDe(b.ruta, kit)) - Number(!!raizDe(a.ruta, kit)) || b.fecha.localeCompare(a.fecha))
     .filter((a) => {
       const k = a.mb != null ? `${norm(a.n)}|${a.mb}` : a.id;
       if (vistos.has(k)) return false;
@@ -203,7 +205,7 @@ export function sinCopias(archivos: ArchivoDrive[]): ArchivoDrive[] {
 export async function indexarDrive(db: Db, clientId: string): Promise<IndiceDrive> {
   const [c] = await db.select({ name: clients.name, metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId));
   if (!c) throw new Error("cliente no encontrado");
-  const otros = await db.select({ name: clients.name }).from(clients).where(and(eq(clients.status, "active"), ne(clients.id, clientId)));
+  const otros = await db.select({ name: clients.name, metadata: clients.metadata }).from(clients).where(and(eq(clients.status, "active"), ne(clients.id, clientId)));
   const meta = (c.metadata ?? {}) as Record<string, unknown>;
   const terminos = terminosDeCliente(c.name, otros.map((o) => o.name), meta.driveTerminos);
 
@@ -216,7 +218,8 @@ export async function indexarDrive(db: Db, clientId: string): Promise<IndiceDriv
 
   // 1) Lo que lleva el nombre del cliente, en cualquier unidad.
   const hits = await listar(`(${terminos.map((t) => `name contains '${comillas(t)}'`).join(" or ")}) and trashed = false`, 3);
-  const semillas = hits.filter((f) => f.mimeType === CARPETA);
+  const kitsAjenos = new Set(otros.map((o) => (o.metadata as { assetsCarpeta?: unknown } | null)?.assetsCarpeta));
+  const semillas = hits.filter((f) => f.mimeType === CARPETA && !kitsAjenos.has(f.id));
   const sueltos = hits.filter((f) => f.mimeType !== CARPETA);
 
   // Ruta legible: la carpeta madre de cada semilla y de cada archivo suelto.
@@ -226,7 +229,6 @@ export async function indexarDrive(db: Db, clientId: string): Promise<IndiceDriv
     const p = f.parents?.[0] ? nombrePadre.get(f.parents[0]) : undefined;
     return [p, propio].filter(Boolean).join("/");
   };
-  for (const f of sueltos) sumar(f, conPadre(f));
 
   // Lo generado por los agentes (super redes/<cliente>) también es material.
   const superRedes = (meta.superRedes as { carpeta?: string } | undefined)?.carpeta;
@@ -237,7 +239,8 @@ export async function indexarDrive(db: Db, clientId: string): Promise<IndiceDriv
   if (delKit && !carpetas.some((x) => x.id === delKit)) carpetas.push({ id: delKit, ruta: `Assets/Assets_${c.name.trim().replace(/\//g, " ")}` });
 
   // 2) Todo lo que cuelga de esas carpetas.
-  const visto = new Set(carpetas.map((x) => x.id));
+  const kit = raicesDelKit(carpetas, delKit);
+  const visto = new Set(kit.map((x) => x.id));
   let nivel: typeof carpetas = [];
   const recorrer = async (semillasDe: typeof carpetas) => {
     nivel = [...semillasDe];
@@ -258,12 +261,15 @@ export async function indexarDrive(db: Db, clientId: string): Promise<IndiceDriv
     }
   };
   // El kit va primero y entero: en un cliente con miles de archivos el tope lo dejaba a medias.
-  await recorrer(carpetas.filter((x) => esDelKit(x.ruta)));
-  await recorrer(carpetas.filter((x) => !esDelKit(x.ruta)));
+  await recorrer(kit);
+  for (const f of sueltos) sumar(f, conPadre(f));
+  const resto = carpetas.filter((x) => !visto.has(x.id));
+  for (const x of resto) visto.add(x.id);
+  await recorrer(resto);
 
   // Copias: mismo nombre y mismo peso en otra carpeta. Queda la más reciente.
-  const lista = sinCopias([...archivos.values()]);
-  return { generadoAt: new Date().toISOString(), terminos, carpetas, archivos: lista, truncado: archivos.size >= MAX_ARCHIVOS || nivel.length > 0 };
+  const lista = sinCopias([...archivos.values()], kit);
+  return { generadoAt: new Date().toISOString(), terminos, carpetas, kit, archivos: lista, truncado: archivos.size >= MAX_ARCHIVOS || nivel.length > 0 };
 }
 
 const enCurso = new Map<string, Promise<IndiceDrive>>();
