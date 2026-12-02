@@ -15,6 +15,34 @@ function correr(toolInput: Record<string, unknown>) {
   });
 }
 
+describe("freno de volcados de la base y de Meta con token", () => {
+  const con = (tool_name: string, tool_input: Record<string, unknown>) =>
+    spawnSync(process.execPath, [FRENO], { input: JSON.stringify({ tool_name, tool_input }), encoding: "utf8" });
+
+  it.each([
+    ["grep en el volcado", "Bash", { command: "grep -n 'EAA' /tmp/pc.sql | head" }],
+    ["leer el volcado", "Read", { file_path: "/tmp/pc.sql" }],
+    ["buscar en las copias", "Grep", { pattern: "client_secret", path: "/paperclip/instances/lmtm/data/backups/paperclip-20261201.sql.gz" }],
+    ["descomprimir una copia", "Bash", { command: "zcat /paperclip/instances/lmtm/data/backups/paperclip-1.sql.gz > /tmp/x" }],
+    ["volcar la base", "Bash", { command: "pg_dump $DATABASE_URL > /tmp/a" }],
+    ["curl a Graph con token", "Bash", { command: "curl -s 'https://graph.facebook.com/v21.0/act_1/insights?access_token=EAAabc'" }],
+    ["python a Graph con token", "Bash", { command: "python3 -c \"import requests; requests.get('https://graph.facebook.com/v21.0/me', headers={'Authorization': 'Bearer ' + t})\"" }],
+  ])("frena: %s", (_caso, herramienta, entrada) => {
+    const r = con(herramienta, entrada);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/Frenado/);
+  });
+
+  it.each([
+    ["leer un archivo propio", "Read", { file_path: "/tmp/videos/guion.md" }],
+    ["una página pública sin token", "Bash", { command: "curl -s https://www.facebook.com/dunod" }],
+    ["escribir una nota que nombra psql", "Write", { file_path: "/tmp/nota.md", content: "la base es Postgres (psql)" }],
+    ["un script propio .sql no existe: ls de /tmp", "Bash", { command: "ls -la /tmp" }],
+  ])("deja pasar: %s", (_caso, herramienta, entrada) => {
+    expect(con(herramienta, entrada).status).toBe(0);
+  });
+});
+
 describe("freno de la aprobación del cliente", () => {
   it.each([
     ["el archivo de configuración de Caro", { content: `{"campos":{"aprobacion":"${CAMPO}"},"opt":{"aprobado":"${APROBADO}"}}` }],

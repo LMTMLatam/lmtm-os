@@ -2,7 +2,21 @@
 // corrida de 30 a 56 turnos gastaba 2 a 5 M de tokens releyendo el contexto. Estos tests
 // cuidan el tope por corrida y la vara de "cuota ajustada".
 import { describe, expect, it } from "vitest";
-import { anotarOmision, AVISOS_QUE_NO_DESPIERTAN, consignaDeTurnos, conTopeDeTurnos, CUOTA_AJUSTADA, demasiadosCortes, OMISION_VIGENTE_MS, rastroDeCorte, textoFrenada, TURNOS_MAX } from "../motor.js";
+import { anotarOmision, AVISOS_QUE_NO_DESPIERTAN, consignaDeTurnos, conTopeDeTurnos, CUOTA_AJUSTADA, demasiadosCortes, OMISION_VIGENTE_MS, rastroDeCorte, SEGUNDOS_MAX, sesionDeSalida, textoFrenada, TURNOS_MAX } from "../motor.js";
+
+describe("corte por reloj", () => {
+  it("el reloj acompaña al tope de turnos y no achica uno más largo", () => {
+    expect(conTopeDeTurnos({ timeoutSec: 1200 }).timeoutSec).toBe(SEGUNDOS_MAX);
+    expect(conTopeDeTurnos({}).timeoutSec).toBe(SEGUNDOS_MAX);
+    expect(conTopeDeTurnos({ timeoutSec: 5400 }).timeoutSec).toBe(5400);
+  });
+  it("saca de la salida la última sesión, para retomarla", () => {
+    const a = "11111111-1111-4111-8111-111111111111";
+    const b = "22222222-2222-4222-8222-222222222222";
+    expect(sesionDeSalida(`{"type":"system","session_id":"${a}"}\n{"type":"system","session_id":"${b}"}\n`)).toBe(b);
+    expect(sesionDeSalida("sin nada")).toBeNull();
+  });
+});
 
 // 24/11: el motor no decía por qué no corría; cinco controles seguidos lo anotaron como «inferencia».
 describe("por qué no corre un agente", () => {

@@ -74,6 +74,11 @@ mkdir -p /app/data && chmod 700 /app/data
 for d in /app/server /app/.paperclip /app/.ssh; do [ -d "$d" ] && chmod 700 "$d"; done
 L="${PAPERCLIP_HOME:-/paperclip}/instances/${PAPERCLIP_INSTANCE_ID:-lmtm}/logs"
 mkdir -p "$L" && chmod 700 "$L"
+# Ningún volcado de la base suelto en /tmp ni copias legibles por los agentes (01/12).
+rm -f /tmp/*.sql /tmp/*.sql.gz /tmp/*.dump
+for d in /data/backups "${PAPERCLIP_HOME:-/paperclip}/instances/${PAPERCLIP_INSTANCE_ID:-lmtm}/data/backups"; do
+  [ -d "$d" ] && chmod 700 "$d"
+done
 for f in /tmp/server.log /tmp/wa-gateway.log /tmp/litellm.log /tmp/pg-backup.log; do
   touch "$f" && chmod 600 "$f"
 done

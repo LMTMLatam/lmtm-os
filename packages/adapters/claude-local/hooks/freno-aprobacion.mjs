@@ -54,7 +54,39 @@ function creaEnMake(herramienta, texto) {
   return (API_MAKE_CREA.test(texto) && (CREA.test(texto) || BORRA.test(texto))) || (API_MAKE_UNO.test(texto) && BORRA.test(texto));
 }
 
+// 01/12: Nicolas leyó un volcado de la base (/tmp/pc.sql), sacó de ahí el token de Meta de un cliente y llamó a
+// Facebook por su cuenta; después buscó en el mismo archivo el secreto de Google (LMTM-7628). Un agente no tiene
+// ningún token de Meta propio: los datos se piden por las herramientas de LMTM-OS.
+// ponytail: mira el texto. El cierre de verdad es que las copias no sean legibles (backup-lib.ts las deja en 0600).
+const VOLCADO = /\bpg_(dump|restore)\b|\bpsql\b|\/data\/backups|\/backups\/[^\s"']*\.(sql|dump)|\/(tmp|data|paperclip)\/[^\s"']*\.(sql|dump)(\.gz)?\b/;
+const META_CON_TOKEN = /graph\.(facebook|instagram)\.com/i;
+const TOKEN = /access_token|Authorization["']?\s*:\s*["']?Bearer|\bEAA[A-Za-z0-9]{20,}/;
+const LEE = /^(Bash|Read|Grep|Glob)$/;
+
+function tocaLaBase(herramienta, texto) {
+  return LEE.test(herramienta) && VOLCADO.test(texto);
+}
+function llamaAMetaConToken(herramienta, texto) {
+  return herramienta === "Bash" && META_CON_TOKEN.test(texto) && TOKEN.test(texto);
+}
+
 const { tool_name: herramienta = "", tool_input: { old_string: _loQueSeBorra, ...entrada } = {} } = JSON.parse(readFileSync(0, "utf8"));
+
+if (tocaLaBase(herramienta, Object.values(entrada).join("\n"))) {
+  console.error(
+    "Frenado: los agentes no leen copias ni volcados de la base, ni se conectan a ella. Ahí están las claves de todos los clientes. " +
+      "Los datos se piden con las herramientas de LMTM-OS (lmtmSql para consultas de lectura). Si te falta un dato, dejalo escrito en la tarea.",
+  );
+  process.exit(2);
+}
+
+if (llamaAMetaConToken(herramienta, Object.values(entrada).join("\n"))) {
+  console.error(
+    "Frenado: los agentes no llaman a la API de Meta con un token. Usá las herramientas de LMTM-OS " +
+      "(pauta, campañas, posteos, leads). Si una herramienta no trae lo que necesitás, dejalo escrito en la tarea para que se agregue.",
+  );
+  process.exit(2);
+}
 
 if (creaEnMake(herramienta, Object.values(entrada).join("\n"))) {
   console.error(

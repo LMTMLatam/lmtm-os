@@ -91,6 +91,17 @@ export interface Pendiente {
  */
 export const TURNOS_MAX = 45;
 export const AVISO_TURNOS = 38;
+/**
+ * El límite de reloj de una corrida con tope de turnos. Con 30 turnos eran 1200 s y las corridas sanas ya llegaban a
+ * 1170; al subir a 45 turnos (30/11) el reloj quedó corto: 13 cortes en dos días, todos con el modelo trabajando.
+ */
+export const SEGUNDOS_MAX = 1800;
+
+/** Puro. La sesión de Claude que se ve en la salida de una corrida cortada por el reloj: la próxima la retoma. */
+export function sesionDeSalida(salida: string): string | null {
+  const todas = [...salida.matchAll(/"session_id":"([0-9a-f-]{36})"/g)];
+  return todas.at(-1)?.[1] ?? null;
+}
 /** Con el gasto de la semana así de adelantado (5 puntos), solo corre lo de valor (0 a 2). */
 export const CUOTA_AJUSTADA = 0.05;
 
@@ -156,8 +167,8 @@ export async function pendientes(db: Db, agentesIds: string[]): Promise<Pendient
     select * from (
     select distinct on (assignee_agent_id) id, identifier, title, status, priority, assignee_agent_id, ultima_del_agente, valor,
       coalesce(reintenta, false) as continua,
-      -- La sesión solo se retoma tras un corte por turnos: la de una colgada no se guarda.
-      case when ultimo_codigo = 'max_turns_exhausted' then ultima_sesion end as sesion
+      -- La sesión se retoma tras un corte, por turnos o por reloj (01/12: la cortada por reloj arrancaba de cero).
+      case when ultimo_codigo in ('max_turns_exhausted', 'timeout') then ultima_sesion end as sesion
     -- 23/11: la colgada (el modelo deja de responder y la corrida muere a los 20 min) también se reintenta. Antes la tarea
     -- quedaba «en curso» para siempre: 4 en una noche. No en el Editor ni el Productor: no rehacen un render solos.
     -- Con fecha fija y no «últimas 24 h»: con el freno de ritmo y la cola, el turno de reintentar llega después de las 24 h.
@@ -216,6 +227,7 @@ export function conTopeDeTurnos(adapterConfig: unknown): Record<string, unknown>
   const c = { ...((adapterConfig ?? {}) as Record<string, unknown>) };
   const suyo = Number(c.maxTurnsPerRun);
   c.maxTurnsPerRun = Number.isFinite(suyo) && suyo > 0 ? Math.min(suyo, TURNOS_MAX) : TURNOS_MAX;
+  c.timeoutSec = Math.max(Number(c.timeoutSec) || 0, SEGUNDOS_MAX);
   return c;
 }
 
@@ -341,7 +353,7 @@ export async function correrTarea(db: Db, p: Pendiente, opts: { manual?: boolean
     if (errorCode === "claude_quota_exhausted") await registrarCuotaAgotada(db, agent.adapterConfig, res.retryNotBefore ?? null).catch(() => undefined);
     await db.update(heartbeatRuns).set({
       exitCode: res.exitCode, signal: res.signal, usageJson: (res.usage ?? null) as Record<string, unknown> | null, resultJson: res.resultJson ?? null,
-      sessionIdAfter: res.sessionId ?? null,
+      sessionIdAfter: res.sessionId ?? (res.timedOut ? sesionDeSalida(salida) : null),
     }).where(eq(heartbeatRuns.id, run.id));
     const colgada = estado === "timed_out";
     if (errorCode === "max_turns_exhausted" || colgada) {
