@@ -78,7 +78,7 @@ export function colaLlena(feedback: string | null | undefined, tope: number): bo
 
 /** Puro. El caption listo para publicar que viene dentro de la idea cerrada (bloque «COPY DEL POSTEO»), o null. */
 export function copyDelPosteo(copy: string | null | undefined): string | null {
-  const m = /COPY DEL POSTEO\s*:?\s*([\s\S]*?)(?=\n\s*(?:IDEA|SLIDES?|SLIDE \d|HOOK|ESCENAS?|PLACA|VISUAL|DISE[ÑN]O|CTA|ANGULO)\s*[:—-]|$)/i.exec(copy ?? "");
+  const m = /COPY DEL POSTEO\s*:?\s*([\s\S]*?)(?=\n\s*(?:IDEA|SLIDES?|SLIDE \d|HOOK|ESCENAS?|PLACA|VISUAL|DISE[ÑN]O|DATOS USADOS|CTA|ANGULO)\s*[:—-]|$)/i.exec(copy ?? "");
   const t = m?.[1]?.trim();
   return t && t.length >= 20 ? t : null;
 }
@@ -146,6 +146,7 @@ export function reglasV2(c: ContextoV2): string {
     c.formato ? `FORMATO OBLIGATORIO de esta idea: ${formatoDe(c.formato)}. Es lo que le toca al cliente según lo que publica; no elijas otro.` : "",
     `El bloque «COPY DEL POSTEO» es el caption tal cual se publica: como máximo ${LARGO_COPY} caracteres, sin explicaciones, sin indicaciones de diseño y sin el guion adentro.`,
     "No ataques ni ridiculices a la competencia. No afirmes horarios, precios, servicios, cobertura ni público que no figuren en el contexto del cliente.",
+    "Agregá al final un bloque «DATOS USADOS:» con las 2 a 5 frases TEXTUALES de la ficha en las que se apoya la idea, entre comillas. Elegilas ANTES de escribir: la idea se arma con eso. Si una placa afirma algo del cliente (un plazo, un equipo, un proceso, una comisión, un servicio) que no está en esas frases, sacalo. Sin datos suficientes, hacé una idea que enseñe algo del rubro sin afirmar nada del cliente.",
     "CIFRAS: solo las que estén escritas tal cual en el contexto del cliente. Nada de porcentajes, cantidades, plazos ni nombres de documentos armados para que suene concreto; si no hay un dato, la idea se arma sin números.",
     c.ideas.length ? `\nTODAS LAS IDEAS QUE ESTE CLIENTE YA RECIBIÓ (6 meses). El equipo las marca como repetitivas: el TEMA de la idea nueva no puede ser el de ninguna de estas, ni dicho con otras palabras:\n${c.ideas.map((p) => `- ${p}`).join("\n")}` : "",
     c.publicado.length ? `\nLO QUE EL EQUIPO YA PUBLICÓ O TIENE PROGRAMADO para este cliente. PROHIBIDO repetir el tema de cualquiera de estos:\n${c.publicado.map((p) => `- ${p}`).join("\n")}` : "",
