@@ -4656,6 +4656,21 @@ export function adsRoutes(db: Db): Router {
     if (!esRedPropia(req.query.red)) return res.status(400).json({ error: "red tiene que ser linkedin, google o youtube" });
     res.json(await destinosPosibles(db, companyId, req.query.red));
   });
+  // POST /ops/publicar/ensayo { clientId, forma, piezaLink, pagina? } — todo el camino de publicar en Facebook e Instagram
+  // menos el último paso: la pieza sale de Drive y Meta la acepta, pero no se publica (en Facebook se borra al terminar).
+  router.post("/ops/publicar/ensayo", async (req, res) => {
+    assertAdminEmpresa(req);
+    const b = (req.body ?? {}) as { clientId?: unknown; forma?: unknown; piezaLink?: unknown; pagina?: unknown };
+    const c = await resolveClient(String(b.clientId ?? ""), db);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    const forma = (["foto", "carrusel", "video", "story"] as const).find((f) => f === b.forma);
+    if (!forma || typeof b.piezaLink !== "string") return res.status(400).json({ error: "forma (foto, carrusel, video o story) y piezaLink son obligatorios" });
+    const { publicarEnMeta } = await import("../services/publicar-meta.js");
+    const destinos = (forma === "story" ? ["Instagram"] : ["Facebook", "Instagram"]).map((red) => ({ red, forma, via: "meta" as const }));
+    const r = await publicarEnMeta(db, c.id, destinos, { copy: "Ensayo de LMTM-OS. No publicar.", piezaLink: b.piezaLink, largo: false, ensayo: true, pagina: typeof b.pagina === "string" && /^\d{5,25}$/.test(b.pagina) ? b.pagina : undefined });
+    console.log(`[ensayo] ${c.name.trim()} ${forma}: ${Object.entries(r).map(([red, x]) => `${red} ${x.ok ? "ok" : x.error}`).join(" · ")}`);
+    res.json(r);
+  });
   // PUT /clients/:id/publicar/:red { conexion, id } | { id: null } — en qué página, ficha o canal publica ese cliente.
   router.put("/clients/:id/publicar/:red", async (req, res) => {
     assertAdminEmpresa(req);

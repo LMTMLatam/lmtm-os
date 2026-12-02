@@ -14,11 +14,11 @@ import type { Destino } from "./despacho.js";
 const GRAPH = "https://graph.facebook.com/v21.0";
 const HORA = 3_600_000;
 
-async function graph<T>(metodo: "GET" | "POST", path: string, params: Record<string, string>, token: string): Promise<T> {
+async function graph<T>(metodo: "GET" | "POST" | "DELETE", path: string, params: Record<string, string>, token: string): Promise<T> {
   const url = new URL(`${GRAPH}${path}`);
   const cuerpo = new URLSearchParams({ ...params, access_token: token });
   if (metodo === "GET") url.search = cuerpo.toString();
-  const r = await fetch(url, { method: metodo, ...(metodo === "POST" ? { body: cuerpo } : {}), signal: AbortSignal.timeout(120_000) });
+  const r = await fetch(url, { method: metodo, ...(metodo === "GET" ? {} : { body: cuerpo }), signal: AbortSignal.timeout(120_000) });
   const j = (await r.json().catch(() => null)) as (T & { error?: { message?: string } }) | null;
   if (!r.ok || !j || j.error) throw new Error(`Meta ${path.replace(/\d{6,}/g, "…")}: ${String(j?.error?.message ?? r.status).slice(0, 300)}`);
   return j;
@@ -84,14 +84,14 @@ export function paginaParaPublicar(deMapeos: Array<string | null>, metadata: unk
 }
 
 /** La página de Meta del cliente con su token de página y su cuenta de Instagram, si tiene. */
-async function credenciales(db: Db, clientId: string): Promise<{ pageId: string; nombre: string; token: string; tokenUsuario: string; ig: string | null; igNombre: string | null }> {
+async function credenciales(db: Db, clientId: string, pagina?: string): Promise<{ pageId: string; nombre: string; token: string; tokenUsuario: string; ig: string | null; igNombre: string | null }> {
   const [maps, [c], conexiones] = await Promise.all([
     db.select({ pageId: adsAccountMappings.pageId, conexion: adsAccountMappings.connectionId }).from(adsAccountMappings)
       .where(and(eq(adsAccountMappings.clientId, clientId), eq(adsAccountMappings.platform, "meta"))),
     db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1),
     db.select({ id: adsConnections.id, token: adsConnections.accessToken }).from(adsConnections).where(eq(adsConnections.platform, "meta")),
   ]);
-  const r = paginaParaPublicar(maps.map((m) => m.pageId), c?.metadata);
+  const r = pagina ? { pagina } : paginaParaPublicar(maps.map((m) => m.pageId), c?.metadata);
   if ("motivo" in r) throw new Error(r.motivo);
   // La conexión de sus anuncios primero; si esa no administra la página, se prueba con las otras (hay clientes repartidos en dos usuarios).
   const suya = maps.find((m) => m.pageId === r.pagina)?.conexion;
@@ -141,22 +141,29 @@ export async function permisosDeMeta(db: Db, clientId: string, vistos: Map<strin
 
 // ── Facebook ────────────────────────────────────────────────────────────────
 
-async function enFacebook(c: { pageId: string; token: string }, d: Destino, copy: string, archivos: Archivo[], link: (a: Archivo) => string, largo: boolean): Promise<{ id: string }> {
+async function enFacebook(c: { pageId: string; token: string }, d: Destino, copy: string, archivos: Archivo[], link: (a: Archivo) => string, largo: boolean, ensayo: boolean): Promise<{ id: string }> {
+  // El ensayo sube todo sin publicar y lo borra: en Facebook no queda nada y nadie lo ve.
+  const borrar = async (id: string) => { await graph("DELETE", `/${id}`, {}, c.token); return { id }; };
+  if (ensayo && d.forma === "texto") throw new Error("Un posteo de solo texto no tiene nada para ensayar.");
   if (d.forma === "texto") return graph("POST", `/${c.pageId}/feed`, { message: copy }, c.token);
   if (d.forma === "video") {
     const v = archivos.find((a) => a.video);
     if (!v) throw new Error("La pieza no es un video.");
-    if (largo) return graph("POST", `/${c.pageId}/videos`, { file_url: link(v), description: copy }, c.token);
+    if (largo) {
+      const r = await graph<{ id: string }>("POST", `/${c.pageId}/videos`, { file_url: link(v), description: copy, ...(ensayo ? { published: "false" } : {}) }, c.token);
+      return ensayo ? borrar(r.id) : r;
+    }
     const ini = await graph<{ video_id: string; upload_url: string }>("POST", `/${c.pageId}/video_reels`, { upload_phase: "start" }, c.token);
     const sub = await fetch(ini.upload_url, { method: "POST", headers: { Authorization: `OAuth ${c.token}`, file_url: link(v) }, signal: AbortSignal.timeout(300_000) });
     if (!sub.ok) throw new Error(`Meta no pudo bajar el video (${sub.status}).`);
-    await graph("POST", `/${c.pageId}/video_reels`, { upload_phase: "finish", video_id: ini.video_id, video_state: "PUBLISHED", description: copy }, c.token);
-    return { id: ini.video_id };
+    await graph("POST", `/${c.pageId}/video_reels`, { upload_phase: "finish", video_id: ini.video_id, video_state: ensayo ? "DRAFT" : "PUBLISHED", description: copy }, c.token);
+    return ensayo ? borrar(ini.video_id) : { id: ini.video_id };
   }
   const fotos = archivos.filter((a) => !a.video);
   if (!fotos.length) throw new Error("La pieza no tiene imágenes.");
   if (d.forma === "foto" || fotos.length === 1) {
-    const r = await graph<{ id: string; post_id?: string }>("POST", `/${c.pageId}/photos`, { url: link(fotos[0]!), caption: copy }, c.token);
+    const r = await graph<{ id: string; post_id?: string }>("POST", `/${c.pageId}/photos`, { url: link(fotos[0]!), caption: copy, ...(ensayo ? { published: "false" } : {}) }, c.token);
+    if (ensayo) return borrar(r.id);
     return { id: r.post_id ?? r.id };
   }
   // Varias fotos en un solo posteo: se suben sin publicar y se adjuntan al posteo.
@@ -164,6 +171,11 @@ async function enFacebook(c: { pageId: string; token: string }, d: Destino, copy
   for (const [i, f] of fotos.entries()) {
     const r = await graph<{ id: string }>("POST", `/${c.pageId}/photos`, { url: link(f), published: "false" }, c.token);
     adjuntos[`attached_media[${i}]`] = JSON.stringify({ media_fbid: r.id });
+  }
+  if (ensayo) {
+    const subidas = Object.values(adjuntos).map((x) => (JSON.parse(x) as { media_fbid: string }).media_fbid);
+    for (const id of subidas) await borrar(id);
+    return { id: subidas.join(",") };
   }
   return graph("POST", `/${c.pageId}/feed`, { message: copy, ...adjuntos }, c.token);
 }
@@ -181,7 +193,7 @@ async function esperarContenedor(id: string, token: string): Promise<void> {
   throw new Error("Instagram no terminó de procesar el video en 5 minutos.");
 }
 
-async function enInstagram(c: { ig: string; token: string }, d: Destino, copy: string, archivos: Archivo[], link: (a: Archivo) => string): Promise<{ id: string }> {
+async function enInstagram(c: { ig: string; token: string }, d: Destino, copy: string, archivos: Archivo[], link: (a: Archivo) => string, ensayo: boolean): Promise<{ id: string }> {
   const contenedor = (p: Record<string, string>) => graph<{ id: string }>("POST", `/${c.ig}/media`, p, c.token);
   const medio = (a: Archivo): Record<string, string> => (a.video ? { video_url: link(a) } : { image_url: link(a) });
   let id: string;
@@ -200,17 +212,19 @@ async function enInstagram(c: { ig: string; token: string }, d: Destino, copy: s
     id = (await contenedor({ ...medio(a), ...tipo, ...(d.forma === "story" ? {} : { caption: copy }) })).id;
     if (a.video) await esperarContenedor(id, c.token);
   }
+  // Ensayo: el contenedor quedó armado y aceptado. Sin el paso siguiente no se publica, y vence solo a las 24 horas.
+  if (ensayo) return { id };
   return graph("POST", `/${c.ig}/media_publish`, { creation_id: id }, c.token);
 }
 
 /** Publica en cada red de Meta pedida. Una red que falla no frena a la otra: cada una devuelve su resultado. */
-export async function publicarEnMeta(db: Db, clientId: string, destinos: Destino[], p: { copy: string; piezaLink: string | null; largo: boolean }): Promise<Record<string, { ok: boolean; via: "meta"; id?: string; link?: string | null; error?: string }>> {
+export async function publicarEnMeta(db: Db, clientId: string, destinos: Destino[], p: { copy: string; piezaLink: string | null; largo: boolean; ensayo?: boolean; pagina?: string }): Promise<Record<string, { ok: boolean; via: "meta"; id?: string; link?: string | null; error?: string }>> {
   const out: Record<string, { ok: boolean; via: "meta"; id?: string; link?: string | null; error?: string }> = {};
   const falla = (e: unknown) => ({ ok: false, via: "meta" as const, error: e instanceof Error ? e.message : String(e) });
   let c: Awaited<ReturnType<typeof credenciales>>;
   let archivos: Archivo[];
   try {
-    [c, archivos] = await Promise.all([credenciales(db, clientId), archivosDe(p.piezaLink)]);
+    [c, archivos] = await Promise.all([credenciales(db, clientId, p.pagina), archivosDe(p.piezaLink)]);
   } catch (e) {
     for (const d of destinos) out[d.red] = falla(e);
     return out;
@@ -223,12 +237,12 @@ export async function publicarEnMeta(db: Db, clientId: string, destinos: Destino
     try {
       if (d.red.toLowerCase() === "instagram") {
         if (!c.ig) throw new Error("La página no tiene una cuenta de Instagram profesional vinculada.");
-        const r = await enInstagram({ ig: c.ig, token: c.token }, d, p.copy, archivos, link(true));
-        const m = await graph<{ permalink?: string }>("GET", `/${r.id}`, { fields: "permalink" }, c.token).catch(() => null);
+        const r = await enInstagram({ ig: c.ig, token: c.token }, d, p.copy, archivos, link(true), p.ensayo === true);
+        const m = p.ensayo ? null : await graph<{ permalink?: string }>("GET", `/${r.id}`, { fields: "permalink" }, c.token).catch(() => null);
         out[d.red] = { ok: true, via: "meta", id: r.id, link: m?.permalink ?? null };
       } else {
-        const r = await enFacebook(c, d, p.copy, archivos, link(false), p.largo);
-        out[d.red] = { ok: true, via: "meta", id: r.id, link: `https://www.facebook.com/${r.id}` };
+        const r = await enFacebook(c, d, p.copy, archivos, link(false), p.largo, p.ensayo === true);
+        out[d.red] = { ok: true, via: "meta", id: r.id, link: p.ensayo ? null : `https://www.facebook.com/${r.id}` };
       }
     } catch (e) {
       out[d.red] = falla(e);
