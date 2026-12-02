@@ -4503,6 +4503,19 @@ export function adsRoutes(db: Db): Router {
     res.json(await backfillIdeasToSuperRedes(db));
   });
 
+  // POST /ops/ideas-v2/prueba { clientId } — genera UNA idea con las reglas nuevas (02/12) para verla, sin guardarla ni
+  // mandarla a ClickUp. Es la forma de probar antes de prender LMTM_IDEAS_V2 para un cliente.
+  router.post("/ops/ideas-v2/prueba", async (req, res) => {
+    assertAdminEmpresa(req);
+    const id = String(req.body?.clientId ?? "");
+    const [c] = await db.select({ id: clients.id, name: clients.name }).from(clients)
+      .where(/^[0-9a-f-]{36}$/i.test(id) ? eq(clients.id, id) : eq(clients.slug, id)).limit(1);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    const { generateDailyIdeaForClient } = await import("../services/competitor-content.js");
+    const r = await generateDailyIdeaForClient(db, c.id, { prueba: true });
+    res.json({ cliente: c.name, paso: Boolean(r.idea) && !(r.notas ?? []).some((n) => n.startsWith("segundo intento rechazado")), idea: r.idea ?? null, notas: r.notas ?? [] });
+  });
+
   // GET /ops/despacho?dias=14 — lo que decidió el despacho propio con cada posteo, al lado de lo que hizo Make
   // (plan 30/11, etapa 4). `difiere` marca dónde no coinciden: es lo que se mira antes de sacar a un cliente de la sombra.
   router.get("/ops/despacho", async (req, res) => {

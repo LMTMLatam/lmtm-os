@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { colaLlena, copyDelPosteo, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, topeDePendientes } from "../ideas-v2.js";
+
+describe("ideas v2", () => {
+  it("apagado si no se prende, y se prende por cliente", () => {
+    expect(ideasV2Para("sustenta", undefined)).toBe(false);
+    expect(ideasV2Para("sustenta", "off")).toBe(false);
+    expect(ideasV2Para("sustenta", "todos")).toBe(true);
+    expect(ideasV2Para("sustenta", "brachetta, SUSTENTA")).toBe(true);
+    expect(ideasV2Para("dunod", "brachetta,sustenta")).toBe(false);
+  });
+
+  it("reconoce el mismo tema dicho con otras palabras, que es lo que el equipo marca como repetitivo", () => {
+    const previos = [
+      "Lo que un técnico con 30 años de experiencia ve en tu batería (y vos no)",
+      "Caso industrial: cómo una nave logística de Rosario optimizó su control térmico con burletes a medida",
+    ];
+    expect(repetidaDe("POV: el técnico con experiencia te muestra lo que ve en tu batería", previos)).toBe(previos[0]);
+    expect(repetidaDe("Caso industrial: una nave logística optimizó el control térmico con burletes", previos)).toBe(previos[1]);
+    expect(repetidaDe("Cómo guardar el auto en vacaciones sin que se descargue", previos)).toBeNull();
+    expect(repetidaDe("Posteo 138", ["Posteo 137"])).toBeNull();
+  });
+
+  it("el formato que toca sigue la mezcla de lo que el cliente publica", () => {
+    expect(familiaDeFormato("Photo Post")).toBe("placa");
+    expect(familiaDeFormato("Clip corto")).toBe("video");
+    expect(familiaDeFormato("Tips y Trucos")).toBe("carrusel");
+    // Publica sobre todo placas y el agente venía proponiendo reels: toca placa.
+    expect(formatoQueToca({ placa: 20, carrusel: 15, video: 5 }, { placa: 0, carrusel: 4, video: 6 })).toBe("placa");
+    expect(formatoQueToca({ placa: 20, carrusel: 15, video: 5 }, { placa: 6, carrusel: 0, video: 1 })).toBe("carrusel");
+    expect(formatoQueToca({ placa: 2, carrusel: 1, video: 0 }, { placa: 0, carrusel: 0, video: 0 })).toBeNull();
+  });
+
+  it("la cola se llena según lo que el cliente publica, aunque haya ideas aprobadas", () => {
+    expect(topeDePendientes(0)).toBe(4);
+    expect(topeDePendientes(16)).toBe(8);
+    expect(topeDePendientes(60)).toBe(12);
+    const f = "146 en la lista → 76 aprobadas, 25 tomadas (revisión/producción), 25 pendientes, 20 vencidas";
+    expect(colaLlena(f, 8)).toBe(true);
+    expect(colaLlena(f, 30)).toBe(false);
+    expect(colaLlena(null, 8)).toBe(false);
+  });
+
+  it("separa el caption listo para publicar del resto de la idea", () => {
+    const copy = "IDEA: mostrar el control de la batería.\nCOPY DEL POSTEO: ¿Tu batería avisa antes de dejarte? Pasá y la medimos gratis.\n#baterias\nPLACA: Texto: La medimos gratis / Visual: foto del taller\nCTA: Escribinos";
+    expect(copyDelPosteo(copy)).toBe("¿Tu batería avisa antes de dejarte? Pasá y la medimos gratis.\n#baterias");
+    expect(copyDelPosteo("IDEA: algo sin caption")).toBeNull();
+  });
+
+  it("dice qué incumple una idea, sin llamar a ningún modelo", () => {
+    const c = { previos: ["5 señales de que tu batería está por fallar"], publicado: [], formato: "placa" as const, tope: 8 };
+    const buena = { title: "Cómo guardar el auto en vacaciones sin que se descargue", format: "Post", copy: "COPY DEL POSTEO: Antes de irte, desconectá el borne negativo y avisanos si querés que la revisemos.\nCTA: Escribinos" };
+    expect(fallasDeIdea(buena, c)).toEqual([]);
+    const mala = { title: "Las 5 señales de que tu batería va a fallar", format: "Reel", copy: "IDEA: sin caption" };
+    expect(fallasDeIdea(mala, c)).toHaveLength(3);
+  });
+});

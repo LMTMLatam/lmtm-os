@@ -16,6 +16,7 @@ import { memoriaEnTexto } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { NON_LATIN_RE } from "./entrega-checks.js";
 import { bloqueDeAngulos } from "./angulos-creativos.js";
+import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, fallasDeIdea, ideasV2Para, reglasV2 } from "./ideas-v2.js";
 
 /** Formatted block of the client's curated video references (from the team's
  * reference sheet) so idea generation can riff on formats the team likes.
@@ -51,7 +52,7 @@ async function videoRefsBlock(db: Db, clientId: string): Promise<string> {
 }
 
 export type ContentObjetivo = "COMERCIAL" | "ENGAGMENT" | "CONCEPTO";
-export interface GeneratedIdea { kind: "pauta" | "posteo"; format?: string; title: string; copy?: string; rationale?: string; objetivo?: ContentObjetivo }
+export interface GeneratedIdea { kind: "pauta" | "posteo"; format?: string; title: string; copy?: string; rationale?: string; objetivo?: ContentObjetivo; /** Solo ideas v2: el caption listo para publicar, separado del desarrollo. */ caption?: string }
 
 function normalizeObjetivo(v: unknown): ContentObjetivo | undefined {
   const s = String(v ?? "").trim().toUpperCase();
@@ -414,7 +415,7 @@ function buildIdeaCustomFields(
   const out: Array<{ id: string; value: unknown }> = [];
   const push = (id: string | undefined, value: unknown) => { if (id != null && value != null) out.push({ id, value }); };
 
-  const copyText = [idea.copy, idea.rationale ? `Por qué encaja: ${idea.rationale}` : ""].filter(Boolean).join("\n");
+  const copyText = idea.caption ?? [idea.copy, idea.rationale ? `Por qué encaja: ${idea.rationale}` : ""].filter(Boolean).join("\n");
   if (copyText) push(resolver.fieldId("Copy o/y Subtitulo"), copyText);
 
   const objId = resolver.fieldId("Objetivo de contenido");
@@ -640,7 +641,9 @@ export function colaDeIdeasFrenada(feedback: string | null | undefined, tope = 3
   return Number(m[1]) === 0 && Number(m[2]) === 0 && Number(m[3]) >= tope;
 }
 
-export async function generateDailyIdeaForClient(db: Db, clientId: string): Promise<{ created: boolean }> {
+export async function generateDailyIdeaForClient(
+  db: Db, clientId: string, opts: { prueba?: boolean } = {},
+): Promise<{ created: boolean; idea?: GeneratedIdea; notas?: string[] }> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) return { created: false };
   const companyId = await resolveCompanyId(db, clientId);
@@ -648,17 +651,25 @@ export async function generateDailyIdeaForClient(db: Db, clientId: string): Prom
 
   const [feedback] = await db.select({ content: clientMemory.content }).from(clientMemory)
     .where(and(eq(clientMemory.clientId, clientId), eq(clientMemory.key, FEEDBACK_KEY))).limit(1);
-  if (colaDeIdeasFrenada(feedback?.content)) return { created: false };
+  // Ideas v2 (02/12): solo para los clientes de LMTM_IDEAS_V2, o en una prueba en seco, que no guarda ni manda nada.
+  const v2 = opts.prueba || ideasV2Para(client.slug) ? await contextoV2(db, clientId) : null;
+  const notas: string[] = [];
+  if (!opts.prueba) {
+    if (colaDeIdeasFrenada(feedback?.content)) return { created: false };
+    if (v2 && colaLlena(feedback?.content, v2.tope)) return { created: false };
 
-  // One idea per client per day (idempotent across restarts/redeploys).
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-  const [today] = await db
-    .select({ id: contentIdeas.id })
-    .from(contentIdeas)
-    .where(and(eq(contentIdeas.clientId, clientId), gte(contentIdeas.createdAt, startOfDay)))
-    .limit(1);
-  if (today) return { created: false };
+    // One idea per client per day (idempotent across restarts/redeploys).
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const [today] = await db
+      .select({ id: contentIdeas.id })
+      .from(contentIdeas)
+      .where(and(eq(contentIdeas.clientId, clientId), gte(contentIdeas.createdAt, startOfDay)))
+      .limit(1);
+    if (today) return { created: false };
+  } else if (v2) {
+    notas.push(`tope de ideas sin revisar: ${v2.tope}${colaLlena(feedback?.content, v2.tope) ? " (hoy está lleno: no generaría)" : ""}`, `formato que toca: ${v2.formato ?? "libre (poco publicado para saber la mezcla)"}`);
+  }
 
   const comps = await db.select().from(competitors).where(eq(competitors.clientId, clientId));
   const brain = await getClientBrain(db, clientId).then((m) => cerebroParaIdeas(m)).catch(() => "");
@@ -681,6 +692,7 @@ export async function generateDailyIdeaForClient(db: Db, clientId: string): Prom
     USAR_LO_QUE_FUNCIONA,
     'Respondé SOLO con un array JSON de UN elemento: [{"kind":"posteo","format":"<UNA de: Post|Photo Post|Story|Carrusel|Tips y Trucos|Guia|Clip corto|Reel|Video Largo|Vivo|Articulo|Blog>","title":"la idea en una línea","copy":"la idea CERRADA según el spec de abajo","objetivo":"COMERCIAL|ENGAGMENT|CONCEPTO","rationale":"en qué se diferencia de la competencia"}]',
     IDEA_CERRADA_SPEC,
+    v2 ? reglasV2(v2) : "",
   ].join("\n");
   const vids = await videoRefsBlock(db, clientId);
   const user = [
@@ -715,6 +727,33 @@ export async function generateDailyIdeaForClient(db: Db, clientId: string): Prom
       }
     } catch { /* gate best-effort */ }
   }
+  // Ideas v2: lo que el equipo critica se controla antes de mostrarle la idea. Un reintento con el motivo; si sigue
+  // fallando no sale nada hoy (mejor ninguna que una repetida o con un dato que no es del cliente).
+  if (v2 && idea) {
+    const revisar = async (i: GeneratedIdea): Promise<string[]> => {
+      const fallas = fallasDeIdea(i, v2);
+      if (fallas.length === 0 && brain) {
+        const { gateBinario } = await import("./entrega-checks.js");
+        const v = await gateBinario({ criterio: CRITERIO_DATOS, contenido: `${i.title}\n${i.copy ?? ""}`, contexto: brain }).catch(() => ({ ok: true, motivo: "" }));
+        if (!v.ok) fallas.push(`dato o tono que no es del cliente: ${v.motivo}`);
+      }
+      return fallas;
+    };
+    let fallas = await revisar(idea);
+    if (fallas.length > 0) {
+      notas.push(`primer intento rechazado: ${fallas.join("; ")}`);
+      const otraRaw = await aiNarrative(system + `\nOJO: tu intento anterior («${idea.title}») se rechazó por esto: ${fallas.join("; ")}. Hacé OTRA idea, con otro tema, que lo cumpla.`, user).catch(() => null);
+      const otra = otraRaw ? parseIdeas(otraRaw)[0] ?? null : null;
+      fallas = otra ? await revisar(otra) : ["el segundo intento no devolvió una idea"];
+      if (fallas.length > 0) {
+        notas.push(`segundo intento rechazado: ${fallas.join("; ")}`);
+        console.warn(`[ideas-v2] ${client.name}: sin idea hoy (${fallas.join("; ")})`);
+        return { created: false, ...(opts.prueba ? { idea: otra ?? idea, notas } : {}) };
+      }
+      idea = otra;
+    }
+    if (idea) idea.caption = copyDelPosteo(idea.copy) ?? undefined;
+  }
   // Sin idea de la IA NO inventamos una genérica (30/7): el fallback fijo
   // "Detrás de escena / proceso — X" se publicó 24 veces en 30 días y es la
   // cara visible de "las ideas son repetitivas". Mejor ninguna que una de
@@ -724,6 +763,7 @@ export async function generateDailyIdeaForClient(db: Db, clientId: string): Prom
     return { created: false };
   }
   if (!idea.objetivo) idea.objetivo = "ENGAGMENT";
+  if (opts.prueba) return { created: false, idea, notas };
 
   const batchId = randomUUID();
   await db.insert(contentIdeas).values({
