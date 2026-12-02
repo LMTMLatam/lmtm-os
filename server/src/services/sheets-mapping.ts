@@ -97,16 +97,25 @@ const norm = (s: string) =>
  * Used to pick the most likely Drive Sheet for a client out of a fuzzy
  * search result.
  */
-function score(clientNameNorm: string, fileName: string): number {
+export function score(clientNameNorm: string, fileName: string): number {
   const a = clientNameNorm;
   const b = norm(fileName);
   if (!a || !b) return 0;
   if (a === b) return 1;
-  if (b.includes(a) || a.includes(b)) return 0.85;
+  // Por palabras enteras: «grupo ma» está dentro de «grupo madero», y GRUPO MA tuvo la planilla de Grupo Madero (02/12).
+  if (` ${b} `.includes(` ${a} `) || ` ${a} `.includes(` ${b} `)) return 0.85;
   // prefix overlap (first 5 chars)
   const head = a.slice(0, Math.min(5, a.length));
   if (head.length >= 3 && b.startsWith(head)) return 0.7;
   return 0;
+}
+
+/** Puro. La planilla que queda: la mejor, pero una ya asignada no se cambia por otra que empata (el barrido corre en cada arranque). */
+export function elegirPlanilla(candidatas: Array<{ id: string; score: number }>, actual: string | null): string | null {
+  const mejor = [...candidatas].sort((x, y) => y.score - x.score)[0];
+  if (!mejor || mejor.score < 0.7) return null;
+  const asignada = candidatas.find((c) => c.id === actual);
+  return asignada && asignada.score >= mejor.score ? asignada.id : mejor.id;
 }
 
 export type SheetsMappingResult = {
@@ -152,8 +161,7 @@ export async function autoDetectClientSheet(
     .map((f) => ({ id: f.id, name: f.name, score: score(clientNameNorm, f.name), webViewLink: f.webViewLink ?? null }))
     .sort((a, b) => b.score - a.score);
 
-  const best = scored[0];
-  const detectedId = best && best.score >= 0.7 ? best.id : null;
+  const detectedId = elegirPlanilla(scored, client.sheetsSpreadsheetId);
 
   // If we found something better than the existing mapping, persist it.
   if (detectedId && detectedId !== client.sheetsSpreadsheetId) {
