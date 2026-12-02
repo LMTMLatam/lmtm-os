@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colaLlena, copyDelPosteo, jsonConSaltosEscapados, loQueSePublica, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, topeDePendientes } from "../ideas-v2.js";
+import { colaLlena, copyDelPosteo, jsonConSaltosEscapados, loQueSePublica, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, soloDeForma, topeDePendientes } from "../ideas-v2.js";
 
 describe("ideas v2", () => {
   it("apagado si no se prende, y se prende por cliente", () => {

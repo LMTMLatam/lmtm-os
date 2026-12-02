@@ -148,6 +148,7 @@ export async function contextoV2(db: Db, clientId: string, ahora = Date.now()): 
 export function reglasV2(c: ContextoV2): string {
   return [
     c.formato ? `FORMATO OBLIGATORIO de esta idea: ${formatoDe(c.formato)}. Es lo que le toca al cliente según lo que publica; no elijas otro.` : "",
+    c.formato === "carrusel" ? "Dentro de \"copy\" va SIEMPRE el bloque «SLIDES:», una línea por placa: «SLIDE 1 — Texto: … / Visual: …». Sin ese bloque la idea se descarta." : "",
     `El bloque «COPY DEL POSTEO» es el caption tal cual se publica: como máximo ${LARGO_COPY} caracteres, sin explicaciones, sin indicaciones de diseño y sin el guion adentro.`,
     "No ataques ni ridiculices a la competencia. No afirmes horarios, precios, servicios, cobertura ni público que no figuren en el contexto del cliente.",
     "Agregá al final un bloque «DATOS USADOS:» con las 2 a 5 frases TEXTUALES de la ficha en las que se apoya la idea, entre «» (nunca comillas dobles: rompen el JSON). Elegilas ANTES de escribir: la idea se arma con eso. Si una placa afirma algo del cliente (un plazo, un equipo, un proceso, una comisión, un servicio) que no está en esas frases, sacalo. Sin datos suficientes, hacé una idea que enseñe algo del rubro sin afirmar nada del cliente.",
@@ -170,6 +171,9 @@ export function fallasDeIdea(idea: { title: string; format?: string; copy?: stri
   if (familiaDeFormato(idea.format) === "carrusel" && !/SLIDE\s*1/i.test(idea.copy ?? "")) fallas.push("es un carrusel y falta el bloque SLIDES con el texto exacto de cada placa");
   return fallas;
 }
+
+/** Puro. ¿Lo único que falla es la forma (un bloque que falta, un caption largo)? Entonces se pide la misma idea completa, no otra. */
+export const soloDeForma = (fallas: string[]): boolean => fallas.length > 0 && fallas.every((f) => /^(falta el bloque|el «COPY DEL POSTEO» tiene|es un carrusel y falta)/.test(f));
 
 export const CRITERIO_DATOS =
   "¿Todo dato concreto del contenido (horarios, precios, servicios, zonas, cifras, a quién le habla) figura en los DATOS FUENTE o es compatible con ellos, " +

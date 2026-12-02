@@ -17,7 +17,7 @@ import { memoriaEnTexto } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { NON_LATIN_RE } from "./entrega-checks.js";
 import { bloqueDeAngulos } from "./angulos-creativos.js";
-import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, fallasDeIdea, ideasV2Para, jsonConSaltosEscapados, loQueSePublica, reglasV2 } from "./ideas-v2.js";
+import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, fallasDeIdea, ideasV2Para, jsonConSaltosEscapados, loQueSePublica, reglasV2, soloDeForma } from "./ideas-v2.js";
 
 /** Formatted block of the client's curated video references (from the team's
  * reference sheet) so idea generation can riff on formats the team likes.
@@ -714,7 +714,7 @@ export async function generateDailyIdeaForClient(
   let idea: GeneratedIdea | null = null;
   const aiRaw = await aiNarrative(system, user).catch(() => null);
   if (aiRaw) idea = parseIdeas(aiRaw, Boolean(v2))[0] ?? null;
-  if (opts.prueba && !idea) notas.push(aiRaw ? `la primera respuesta del modelo no se pudo leer (${aiRaw.length} caracteres)` : "el modelo no contestó el primer pedido");
+  if (opts.prueba && !idea) notas.push(aiRaw ? `la primera respuesta del modelo no se pudo leer (${aiRaw.length} caracteres; termina en «${aiRaw.trim().slice(-60)}»)` : "el modelo no contestó el primer pedido");
   // Gate binario "idea cerrada" (curso reliable-agents 26/7): si el juez dice
   // que la idea NO está lista para un diseñador, se regenera UNA vez con el
   // motivo inyectado; el segundo intento queda (el equipo revisa igual).
@@ -751,10 +751,18 @@ export async function generateDailyIdeaForClient(
     // Hasta tres intentos: en la prueba del 02/12 con dos no pasó ninguna de 5 (dato inventado, tema repetido o el
     // copy fuera de forma), y la tercera suele salir bien porque ya recibió los dos motivos.
     const rechazos: string[] = [];
+    let completada = false;
     for (let intento = 1; ; intento++) {
       const fallas: string[] = idea ? await revisar(idea) : ["el modelo no devolvió una idea que se pueda leer"];
       if (fallas.length === 0) break;
       notas.push(`intento ${intento} rechazado${idea ? ` («${idea.title.slice(0, 70)}»)` : ""}: ${fallas.join("; ")}`);
+      // Una idea buena a la que solo le falta un bloque se completa, una vez, sin gastar el intento (SERRAT, 02/12).
+      if (idea && !completada && soloDeForma(fallas)) {
+        completada = true;
+        const entera = await aiNarrative(system + `\nOJO: esta idea tuya está bien, pero ${fallas.join("; ")}. Devolvé LA MISMA idea, con el mismo título y los mismos datos, corrigiendo solo eso:\n${JSON.stringify([idea])}`, user).catch(() => null);
+        const corregida = entera ? parseIdeas(entera, true)[0] : undefined;
+        if (corregida) { idea = corregida; intento--; continue; }
+      }
       rechazos.push(`«${idea?.title ?? "sin título"}»: ${fallas.join("; ")}`);
       if (intento === 3) {
         console.warn(`[ideas-v2] ${client.name}: sin idea hoy (${fallas.join("; ")})`);
@@ -762,7 +770,7 @@ export async function generateDailyIdeaForClient(
       }
       // Con fichas sin casos concretos el modelo inventa uno en cada intento (Empresariosxfunes, 02/12): el último no cuenta nada del cliente.
       const educativa = intento === 2 && inventoDatos
-        ? "\nESTE INTENTO ES EDUCATIVO: enseñá algo útil del rubro (explicar, comparar, desmentir un mito, lista de control). No cuentes nada que el cliente haya hecho, firmado, logrado, medido o entregado, ni describas sus equipos, procesos o comisiones."
+        ? "\nESTE INTENTO ES EDUCATIVO: enseñá algo útil del rubro (explicar un concepto, desmentir un mito, lista de control). No lo compares con competidores ni con otro tipo de empresa o entidad. No cuentes nada que el cliente haya hecho, firmado, logrado, medido o entregado, ni describas sus equipos, procesos o comisiones."
         : "";
       const otraRaw: string | null = await aiNarrative(system + `\nOJO: tus intentos anteriores se rechazaron:\n${rechazos.map((r) => `- ${r}`).join("\n")}\nHacé OTRA idea, con otro tema, que cumpla todo. Respetá el formato de respuesta: el array JSON y, dentro de "copy", los bloques IDEA, COPY DEL POSTEO y los que correspondan al formato.${educativa}`, user).catch(() => null);
       idea = otraRaw ? parseIdeas(otraRaw, true)[0] ?? null : null;
