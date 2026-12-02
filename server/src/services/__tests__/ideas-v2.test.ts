@@ -63,6 +63,14 @@ describe("ideas v2", () => {
     expect(JSON.parse(jsonConSaltosEscapados(crudo))[0]).toEqual({ copy: 'DATOS USADOS:\n- "desde la matriz" y "hasta la pieza"', format: "Carrusel" });
   });
 
+  it("distingue lo que se arregla completando la idea de lo que pide otra", () => {
+    const c = { previos: ["Cómo elegir el fuelle de dirección"], publicado: [], ideas: [], formato: null, tope: 8 };
+    const copy = "COPY DEL POSTEO: Un caption corto y listo para publicar en la cuenta.";
+    expect(soloDeForma(fallasDeIdea({ title: "Tres sistemas, una misión", format: "Carrusel", copy }, c))).toBe(true);
+    expect(soloDeForma(fallasDeIdea({ title: "Cómo elegir el fuelle de dirección", format: "Carrusel", copy }, c))).toBe(false);
+    expect(soloDeForma([])).toBe(false);
+  });
+
   it("un carrusel sin el texto de las placas no pasa", () => {
     const c = { previos: [], publicado: [], ideas: [], formato: null, tope: 8 };
     const copy = "COPY DEL POSTEO: Un caption corto y listo para publicar en la cuenta.";
