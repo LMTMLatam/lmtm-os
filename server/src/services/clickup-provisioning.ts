@@ -13,7 +13,7 @@
 
 import type { Db } from "@paperclipai/db";
 import { calendarioPosteos, clientContextCache, clientMemory, clients, companies } from "@paperclipai/db";
-import { and, eq, like, not, sql } from "drizzle-orm";
+import { and, eq, inArray, like, not, sql } from "drizzle-orm";
 import { metadataSinClickUp, sinClickUp } from "./clickup-copia.js";
 import {
   driveCopy,
@@ -291,7 +291,8 @@ export async function desvincularClickUp(db: Db, clientId: string, conservar: bo
         .where(and(eq(clientContextCache.clientId, clientId), eq(clientContextCache.source, "clickup-enfoque-tecnico")));
     } else {
       await tx.delete(clientContextCache).where(deClickUp);
-      await tx.delete(clientMemory).where(and(eq(clientMemory.clientId, clientId), eq(clientMemory.key, "enfoque-tecnico"), eq(clientMemory.source, "clickup")));
+      // También lo que los agentes dedujeron leyendo esa carpeta (la revisión de sus posteos y de sus ideas).
+      await tx.delete(clientMemory).where(and(eq(clientMemory.clientId, clientId), inArray(clientMemory.source, ["clickup", "content-review", "super-redes-feedback"])));
       await tx.delete(calendarioPosteos).where(and(eq(calendarioPosteos.clientId, clientId), not(like(calendarioPosteos.tareaId, "os-%"))));
     }
   });
