@@ -71,6 +71,50 @@ interface InsightsRow {
   [key: string]: unknown;
 }
 
+/**
+ * Puro. Qué conexión de Meta toca al entrar un usuario de Facebook (02/12: Marcos tiene los clientes repartidos en dos
+ * usuarios). Cada usuario tiene la suya; reconectar refresca la propia y nunca pisa la de otro (el 01/12 un login con
+ * otro usuario pisó el token de toda la agencia). `usuario` null = no se pudo saber de quién es ese token (vencido).
+ */
+export function conexionQueToca(existentes: Array<{ id: string; usuario: string | null }>, yo: string | null): { actualizar: string } | { crear: "primera" | "otra" } {
+  if (existentes.length === 0) return { crear: "primera" };
+  // Sin saber quién entra, como siempre: se refresca la más nueva.
+  if (!yo) return { actualizar: existentes[0]!.id };
+  const mia = existentes.find((e) => e.usuario === yo);
+  if (mia) return { actualizar: mia.id };
+  // Una sola y con el token muerto: es la reconexión de siempre.
+  if (existentes.length === 1 && existentes[0]!.usuario === null) return { actualizar: existentes[0]!.id };
+  return { crear: "otra" };
+}
+
+/** Las cuentas publicitarias que alcanza un token: las propias y las de sus Business Manager. */
+async function cuentasAlAlcance(token: string): Promise<Array<{ id: string; account_id: string; name: string; currency: string }>> {
+  type AdAcc = { id: string; account_id: string; name: string; currency: string };
+  const accountMap = new Map<string, AdAcc>();
+  try {
+    const direct = (await graphGet("/me/adaccounts", { access_token: token, fields: "id,account_id,name,currency", limit: "200" })) as { data?: AdAcc[] };
+    for (const acc of direct.data ?? []) accountMap.set(acc.id, acc);
+  } catch { /* sigue con las de los negocios */ }
+  try {
+    const bizRes = (await graphGet("/me/businesses", { access_token: token, fields: "id,name", limit: "50" })) as { data?: Array<{ id: string; name: string }> };
+    for (const biz of bizRes.data ?? []) {
+      for (const endpoint of ["owned_ad_accounts", "client_ad_accounts"]) {
+        try {
+          const bizAccs = (await graphGet(`/${biz.id}/${endpoint}`, { access_token: token, fields: "id,account_id,name,currency", limit: "200" })) as { data?: AdAcc[] };
+          for (const acc of bizAccs.data ?? []) accountMap.set(acc.id, acc);
+        } catch { /* ese negocio no tiene ese listado */ }
+      }
+    }
+  } catch { /* el usuario no tiene negocios */ }
+  return Array.from(accountMap.values());
+}
+
+/** De quién es un token. null si Meta no contesta (token vencido o revocado). */
+async function usuarioDe(token: string): Promise<{ id: string; name: string } | null> {
+  const me = (await graphGet("/me", { access_token: token, fields: "id,name" }).catch(() => null)) as { id?: string; name?: string } | null;
+  return me?.id ? { id: me.id, name: me.name ?? me.id } : null;
+}
+
 async function graphGet(path: string, params: Record<string, string>) {
   const url = new URL(`${GRAPH}${path}`);
   for (const [k, v] of Object.entries(params)) {
@@ -289,17 +333,25 @@ export function metaRoutes(db: Db) {
     // redirect the operator into a Google inventory load that dies with
     // DEVELOPER_TOKEN_INVALID (Meta and Google getting crossed). Meta re-auth
     // must only ever find/update Meta rows.
-    const existing = await db
-      .select({ id: metaConnections.id })
+    // Una conexión por usuario de Facebook (tenantId guarda su id). A las que todavía no lo tienen se les pregunta a Meta.
+    const yo = await usuarioDe(ll.accessToken);
+    const existentes = await db
+      .select({ id: metaConnections.id, usuario: metaConnections.tenantId, token: metaConnections.accessToken })
       .from(metaConnections)
       .where(and(eq(metaConnections.companyId, state.companyId), eq(metaConnections.platform, "meta")))
-      .orderBy(desc(metaConnections.createdAt))
-      .limit(1);
+      .orderBy(desc(metaConnections.createdAt));
+    for (const e of existentes) {
+      if (e.usuario) continue;
+      e.usuario = (await usuarioDe(e.token))?.id ?? null;
+      if (e.usuario) await db.update(metaConnections).set({ tenantId: e.usuario }).where(eq(metaConnections.id, e.id));
+    }
+    const toca = conexionQueToca(existentes, yo?.id ?? null);
 
     let connectionId: string | undefined;
-    if (existing[0]?.id) {
-      connectionId = existing[0].id;
+    if ("actualizar" in toca) {
+      connectionId = toca.actualizar;
       await db.update(metaConnections).set({
+        ...(yo ? { tenantId: yo.id } : {}),
         accessToken: ll.accessToken,
         expiresAt: ll.expiresAt ?? null,
         scopes,
@@ -314,7 +366,9 @@ export function metaRoutes(db: Db) {
         .values({
           companyId: state.companyId,
           platform: "meta",
-          label: state.label ?? "Meta Ads",
+          // La etiqueta es única por empresa: la segunda conexión lleva el nombre de quien entró.
+          label: toca.crear === "primera" ? (state.label ?? "Meta Ads") : `${state.label ?? "Meta Ads"} · ${yo!.name} (${yo!.id.slice(-4)})`,
+          tenantId: yo?.id ?? null,
           tokenType: "user",
           accessToken: ll.accessToken,
           expiresAt: ll.expiresAt ?? null,
@@ -333,10 +387,15 @@ export function metaRoutes(db: Db) {
     // re-adopta los huérfanos de la company.
     if (connectionId) {
       try {
-        const adopted = await db
+        // Con más de una conexión, cada huérfano va a la que alcanza su cuenta: esta adopta solo los suyos.
+        const alcance = existentes.some((e) => e.id !== connectionId) ? new Set((await cuentasAlAlcance(ll.accessToken)).map((a) => a.account_id)) : null;
+        const huerfanos = await db.select({ id: adsAccountMappings.id, cuenta: adsAccountMappings.adAccountId }).from(adsAccountMappings)
+          .where(and(eq(adsAccountMappings.companyId, state.companyId), eq(adsAccountMappings.platform, "meta"), isNull(adsAccountMappings.connectionId)));
+        const mios = huerfanos.filter((h) => !alcance || alcance.has(h.cuenta.replace(/^act_/, ""))).map((h) => h.id);
+        const adopted = mios.length === 0 ? [] : await db
           .update(adsAccountMappings)
           .set({ connectionId, updatedAt: new Date() })
-          .where(and(eq(adsAccountMappings.companyId, state.companyId), isNull(adsAccountMappings.connectionId)))
+          .where(inArray(adsAccountMappings.id, mios))
           .returning({ id: adsAccountMappings.id });
         if (adopted.length > 0) console.log(`[meta oauth] re-adoptados ${adopted.length} mappings huérfanos a la conexión ${connectionId}`);
       } catch (e) {
@@ -450,41 +509,7 @@ export function metaRoutes(db: Db) {
     if (!conn) throw notFound("Connection not found");
     assertCompanyAccess(req, conn.companyId);
     try {
-      type AdAcc = { id: string; account_id: string; name: string; currency: string };
-      const accountMap = new Map<string, AdAcc>();
-
-      // 1) Directly owned ad accounts
-      try {
-        const direct = (await graphGet("/me/adaccounts", {
-          access_token: conn.accessToken,
-          fields: "id,account_id,name,currency",
-          limit: "200",
-        })) as { data?: AdAcc[] };
-        for (const acc of direct.data ?? []) accountMap.set(acc.id, acc);
-      } catch { /* continue to business accounts */ }
-
-      // 2) Business Manager — owned + client ad accounts
-      try {
-        const bizRes = (await graphGet("/me/businesses", {
-          access_token: conn.accessToken,
-          fields: "id,name",
-          limit: "50",
-        })) as { data?: Array<{ id: string; name: string }> };
-        for (const biz of bizRes.data ?? []) {
-          for (const endpoint of ["owned_ad_accounts", "client_ad_accounts"]) {
-            try {
-              const bizAccs = (await graphGet(`/${biz.id}/${endpoint}`, {
-                access_token: conn.accessToken,
-                fields: "id,account_id,name,currency",
-                limit: "200",
-              })) as { data?: AdAcc[] };
-              for (const acc of bizAccs.data ?? []) accountMap.set(acc.id, acc);
-            } catch { /* this business may not have this endpoint */ }
-          }
-        }
-      } catch { /* user may not have any businesses */ }
-
-      res.json({ data: Array.from(accountMap.values()) });
+      res.json({ data: await cuentasAlAlcance(conn.accessToken) });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       res.status(502).json({ error: msg, data: [] });
