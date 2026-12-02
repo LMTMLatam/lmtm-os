@@ -19,7 +19,7 @@ export type EstadoCliente = "publicado" | "aprobado" | "en revisión" | "pendien
 /**
  * Puro. El estado que ve el cliente: sale de «Aprobación de cliente» (lo marca el equipo) y de si ya se publicó.
  * La etiqueta «mandado a make» sola no alcanza: ClickUp la pone aunque el despachador descarte el posteo. Medido el
- * 02/12: de 5 sin aprobar con la etiqueta puesta, ninguno había salido. Vale si está aprobado o si hay posteo real.
+ * 02/12: de 4 sin aprobar con la etiqueta puesta, ninguno había salido. Vale si está aprobado o si hay posteo real.
  */
 export function estadoParaCliente(p: { publicado: boolean; aprobacion: string | null; postId?: string | null }): EstadoCliente {
   const aprobado = /aprobad/i.test(p.aprobacion ?? "");

@@ -946,6 +946,19 @@ export function adsRoutes(db: Db): Router {
     res.status(201).json(r);
   });
 
+  // POST /clients/:id/archivar { activo?: true } — baja (o vuelta) de un cliente creado en LMTM-OS. No borra nada. Los que
+  // tienen carpeta en ClickUp se siguen dando de baja allá: si no, los dos lados dirían cosas distintas.
+  router.post("/clients/:id/archivar", async (req, res) => {
+    assertAdminEmpresa(req);
+    const c = await resolveClient(String(req.params.id), db);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    const [d] = await db.select({ folder: clients.clickupFolderId }).from(clients).where(eq(clients.id, c.id)).limit(1);
+    if (d?.folder) return res.status(400).json({ error: "Este cliente tiene carpeta en ClickUp: la baja se hace sacando la carpeta de «Clientes»." });
+    const status = req.body?.activo === true ? "active" : "archived";
+    await db.update(clients).set({ status, updatedAt: new Date(), offboardedAt: status === "archived" ? new Date() : null }).where(eq(clients.id, c.id));
+    res.json({ ok: true, status });
+  });
+
   router.post("/clients", async (req, res) => {
     const body = req.body ?? {};
     if (!body.name || !body.slug) {

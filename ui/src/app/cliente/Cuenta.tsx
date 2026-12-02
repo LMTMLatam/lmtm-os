@@ -139,7 +139,31 @@ function Vendido({ client, d }: { client: Client; d: Cuenta }) {
         <span className="mt-1 block">Antes de sacarlo de «Make, como hoy» hay que quitar a este cliente del despachador de Make: si quedan los dos, cada posteo sale dos veces.</span>
         {publicacion.isError && <span className="text-l-critico-texto"> No se pudo cambiar.</span>}
       </label>
+      {!client.clickupFolderId && <Archivar client={client} />}
     </Tarjeta>
+  );
+}
+
+/** Baja de un cliente creado en LMTM-OS (los de ClickUp se dan de baja allá). No borra nada y se puede volver atrás. */
+function Archivar({ client }: { client: Client }) {
+  const qc = useQueryClient();
+  const [confirmar, setConfirmar] = useState(false);
+  const activo = client.status === "active";
+  const m = useMutation({
+    mutationFn: () => api.post<{ status: string }>(`/clients/${client.id}/archivar`, { activo: !activo }),
+    onSuccess: () => { setConfirmar(false); void qc.invalidateQueries(); },
+  });
+  return (
+    <div className="mt-4 border-t border-l-linea pt-3 text-[13px] text-l-tinta-2">
+      <span className="font-semibold text-l-tinta">{activo ? "Dar de baja a este cliente." : "Este cliente está archivado."}</span>{" "}
+      {activo ? "Sale de las listas y los agentes dejan de trabajarlo. Su información queda guardada." : "Al reactivarlo vuelve a las listas y al trabajo de los agentes."}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {confirmar
+          ? <><Boton tipo="primario" onClick={() => m.mutate()} disabled={m.isPending}>{activo ? "Sí, archivar" : "Sí, reactivar"}</Boton><Boton tipo="secundario" onClick={() => setConfirmar(false)} disabled={m.isPending}>Cancelar</Boton></>
+          : <Boton tipo="secundario" onClick={() => setConfirmar(true)}>{activo ? "Archivar" : "Reactivar"}</Boton>}
+        {m.isError && <span className="text-l-critico-texto" role="alert">{m.error instanceof Error ? m.error.message : "No se pudo."}</span>}
+      </div>
+    </div>
   );
 }
 
