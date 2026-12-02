@@ -33,8 +33,8 @@
 // Reference: https://clickup.com/api
 
 import type { Db } from "@paperclipai/db";
-import { clients, clientContextCache } from "@paperclipai/db";
-import { eq, and } from "drizzle-orm";
+import { calendarioPosteos, clients, clientContextCache } from "@paperclipai/db";
+import { eq, and, gte, lte } from "drizzle-orm";
 import { CAMPOS_REDES } from "./apps-script-config.js";
 
 const CU_API = "https://api.clickup.com/api/v2";
@@ -153,6 +153,15 @@ export async function getRedesPostStats(
   untilMs: number,
 ): Promise<RedesStats | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
+  if (client && !client.clickupListRedesId) {
+    // Cliente sin ClickUp (etapa 5): su calendario vive en LMTM-OS.
+    const propios = await posteosPropios(db, clientId, sinceMs, untilMs);
+    if (propios.length === 0) return null;
+    const byStatus: Record<string, number> = {};
+    for (const p of propios) byStatus[p.status] = (byStatus[p.status] ?? 0) + 1;
+    const noSalieron = propios.filter((p) => !p.published && Date.parse(p.date) < Date.now()).map((p) => p.name);
+    return { total: propios.length, byStatus, publishedThisWeek: propios.filter((p) => p.published).length, plannedThisWeek: propios.length, missed: noSalieron.length, missedNames: noSalieron, hasDates: true };
+  }
   if (!client?.clickupListRedesId) return null;
   const r = await cu<{ tasks: Array<{
     name: string;
@@ -228,6 +237,12 @@ export async function getRedesScheduledContent(
   untilMs: number,
 ): Promise<ScheduledContentItem[] | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
+  if (client && !client.clickupListRedesId) {
+    return (await posteosPropios(db, clientId, sinceMs, untilMs)).map((p) => ({
+      name: p.name, status: p.status, published: p.published, sentToMake: p.sentToMake, startDate: p.date, plannedDate: p.date,
+      overdue: !p.published && Date.parse(p.date) < Date.now(), url: null,
+    }));
+  }
   if (!client?.clickupListRedesId) return null;
   const r = await cu<{ tasks: Array<{
     name: string;
@@ -304,6 +319,32 @@ export interface RedesCalendarItem {
   campos: Record<string, string>;
   /** Qué le falta, para poder avisarlo sin que nadie abra la tarea. */
   missing: string[];
+}
+
+/**
+ * El calendario de un cliente SIN lista de Redes en ClickUp (dado de alta en LMTM-OS, etapa 5), con la misma forma que
+ * el de ClickUp: así la salud, el contenido programado y el monitor de publicación lo leen sin saber de dónde viene.
+ * `published` es lo que marcó el despacho propio al publicar.
+ */
+async function posteosPropios(db: Db, clientId: string, sinceMs: number, untilMs: number): Promise<RedesCalendarItem[]> {
+  const filas = await db.select().from(calendarioPosteos)
+    .where(and(eq(calendarioPosteos.clientId, clientId), gte(calendarioPosteos.fecha, new Date(sinceMs)), lte(calendarioPosteos.fecha, new Date(untilMs))))
+    .orderBy(calendarioPosteos.fecha);
+  return filas.map((f) => {
+    const copy = f.copy?.trim() || null;
+    const missing = [
+      ...(/aprobad/i.test(f.aprobacion ?? "") ? [] : ["aprobación del cliente"]),
+      ...(copy ? [] : ["copy"]),
+      ...(f.piezaLink ? [] : ["la pieza"]),
+      ...(f.redes.length ? [] : ["plataformas"]),
+    ];
+    return {
+      id: f.tareaId, name: f.nombre, status: f.estado ?? "sin estado", published: f.publicado, sentToMake: f.publicado,
+      date: f.fecha.toISOString(), networks: f.redes, format: f.formato, objective: f.objetivo, url: null,
+      readyToPublish: missing.length === 0, copyLargo: copy?.length ?? 0, copy, aprobacion: f.aprobacion, pieza: f.piezaLink,
+      campos: f.campos, missing,
+    };
+  });
 }
 
 // OJO con aflojar este regex: la misma lista tiene "Plataforma de ecommerce
@@ -383,6 +424,7 @@ export async function getRedesCalendar(
   opts: { todas?: boolean } = {},
 ): Promise<RedesCalendarItem[] | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
+  if (client && !client.clickupListRedesId) return posteosPropios(db, clientId, sinceMs, untilMs);
   if (!client?.clickupListRedesId) return null;
   const pagina = (page: number) => cu<{ last_page?: boolean; tasks: Array<{
     id: string;
