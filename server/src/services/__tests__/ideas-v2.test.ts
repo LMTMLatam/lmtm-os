@@ -63,6 +63,13 @@ describe("ideas v2", () => {
     expect(JSON.parse(jsonConSaltosEscapados(crudo))[0]).toEqual({ copy: 'DATOS USADOS:\n- "desde la matriz" y "hasta la pieza"', format: "Carrusel" });
   });
 
+  it("en un video, el copy termina donde empieza el guion", () => {
+    const copy = "Un caption corto y listo para publicar en la cuenta.";
+    for (const sigue of ["ESCENA 1 — El asesor mira a cámara", "HOOK:\n«¿Norte o sur?»", "DURACIÓN OBJETIVO: 40 segundos", "GUION: uno", "TIPO: Comercial"]) {
+      expect(copyDelPosteo(`IDEA: x\nCOPY DEL POSTEO: ${copy}\n${sigue}`)).toBe(copy);
+    }
+  });
+
   it("distingue lo que se arregla completando la idea de lo que pide otra", () => {
     const c = { previos: ["Cómo elegir el fuelle de dirección"], publicado: [], ideas: [], formato: null, tope: 8 };
     const copy = "COPY DEL POSTEO: Un caption corto y listo para publicar en la cuenta.";

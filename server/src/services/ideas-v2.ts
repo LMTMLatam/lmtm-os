@@ -78,7 +78,7 @@ export function colaLlena(feedback: string | null | undefined, tope: number): bo
 
 /** Puro. El caption listo para publicar que viene dentro de la idea cerrada (bloque «COPY DEL POSTEO»), o null. */
 export function copyDelPosteo(copy: string | null | undefined): string | null {
-  const m = /COPY DEL POSTEO\s*:?\s*([\s\S]*?)(?=\n\s*(?:IDEA|SLIDES?|SLIDE \d|HOOK|ESCENAS?|PLACA|VISUAL|DISE[ÑN]O|DATOS USADOS|CTA|ANGULO)\s*[:—-]|$)/i.exec(copy ?? "");
+  const m = /COPY DEL POSTEO\s*:?\s*([\s\S]*?)(?=\n\s*(?:IDEA|TIPO|SLIDES?|SLIDE \d+|HOOK|GANCHO|GUI[ÓO]N|ESCENAS?|ESCENA \d+|DURACI[ÓO]N(?: OBJETIVO)?|PLACA|VISUAL|DISE[ÑN]O|DATOS USADOS|CTA|ANGULO)\s*[:—-]|$)/i.exec(copy ?? "");
   const t = m?.[1]?.trim();
   return t && t.length >= 20 ? t : null;
 }
@@ -200,4 +200,5 @@ export const soloDeForma = (fallas: string[]): boolean => fallas.length > 0 && f
 
 export const CRITERIO_DATOS =
   "¿Todo dato concreto del contenido (horarios, precios, servicios, zonas, cifras, a quién le habla) figura en los DATOS FUENTE o es compatible con ellos, " +
-  "y el contenido no ataca ni ridiculiza a la competencia? Si afirma un dato que los DATOS FUENTE contradicen o no traen, o le habla a un público distinto del definido, es false.";
+  "y el contenido no ataca ni ridiculiza a la competencia? Si afirma un dato que los DATOS FUENTE contradicen o no traen, o le habla a un público distinto del definido, es false. " +
+  "Lo que sabe cualquiera del rubro y no habla de este cliente (cómo funciona algo, qué conviene mirar al elegir) no cuenta como dato inventado.";
