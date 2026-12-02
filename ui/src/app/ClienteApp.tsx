@@ -17,6 +17,7 @@ import { haceCuanto, pesos } from "../lmtm/formato";
 import { EstadoObjetivoMarca } from "../lmtm/componentes";
 import { ScrollLateral } from "../lmtm/ScrollLateral";
 import { GRUPOS_CLIENTE, SECCIONES_CLIENTE } from "../lmtm/secciones";
+import { useEsAdmin } from "./Shell";
 import { ShareDialog } from "../pages/PaidMediaDashboard";
 import { TabContent, type Tab } from "./cliente/Seccion";
 import { diasDeSaldo, recursosDe } from "./cliente/estado";
@@ -194,6 +195,7 @@ function TarjetasEstado({ c, ads }: { c: Client; ads?: ClientAdsSummary }) {
  */
 function MenuCliente({ slug, activa }: { slug: string; activa: Seccion }) {
   const grupoActivo = GRUPOS_CLIENTE.find((g) => g.secciones.some((s) => s.id === activa)) ?? GRUPOS_CLIENTE[0];
+  const esAdmin = useEsAdmin();
   return (
     <nav className="mt-6 border-b border-l-linea" aria-label="Secciones del cliente">
       <ScrollLateral>
@@ -217,7 +219,7 @@ function MenuCliente({ slug, activa }: { slug: string; activa: Seccion }) {
       </ScrollLateral>
       {grupoActivo.secciones.length > 1 && (
         <ul className="flex flex-wrap gap-1.5 py-3">
-          {grupoActivo.secciones.map((s) => (
+          {grupoActivo.secciones.filter((s) => esAdmin || !s.soloAdmin).map((s) => (
             <li key={s.id}>
               <Link
                 to={`/clientes/${slug}/${s.id}`}

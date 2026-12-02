@@ -92,7 +92,8 @@ export function seccionDe(pathname: string): { madre: SeccionPrincipal | null; l
 
 // ── La ficha del cliente: 5 grupos con las 14 secciones de siempre más Cuenta (21/11) ──────────
 
-export interface SeccionCliente { id: string; label: string }
+// soloAdmin: piezas del plan del 30/11 que todavía no se implementan (regla de Naza del 01/12): las ve solo quien prueba.
+export interface SeccionCliente { id: string; label: string; soloAdmin?: boolean }
 export const GRUPOS_CLIENTE: Array<{ grupo: string; secciones: SeccionCliente[] }> = [
   { grupo: "Resumen", secciones: [{ id: "resumen", label: "Para hacer" }, { id: "plan-accion", label: "Plan de acción" }, { id: "cuenta", label: "Cuenta" }] },
   { grupo: "Pauta", secciones: [{ id: "dashboard", label: "Campañas" }, { id: "web", label: "Web" }] },
@@ -100,7 +101,7 @@ export const GRUPOS_CLIENTE: Array<{ grupo: string; secciones: SeccionCliente[] 
     grupo: "Contenido",
     secciones: [
       { id: "calendario", label: "Calendario" },
-      { id: "carga", label: "Cargar calendario" },
+      { id: "carga", label: "Cargar calendario", soloAdmin: true },
       { id: "ideas", label: "Ideas (Super Redes)" },
       { id: "ganchos", label: "Ganchos" },
       { id: "tendencias", label: "Tendencias" },

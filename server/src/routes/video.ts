@@ -11,7 +11,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { barrerPendientes, estadoCuenta, generarVideoDePieza, piezasPendientes, previsualizarPieza, TAG_PEDIDO } from "../services/video-higgsfield.js";
 import { hayMagnific } from "../services/magnific.js";
 import { contenidoGenerado, generarContenidoLibre, type PedidoLibre } from "../services/contenido-generado.js";
-import { assertMiembro, assertBoard } from "./authz.js";
+import { assertAdminEmpresa, assertMiembro, assertBoard } from "./authz.js";
 import { AGENTE_EQUIPO } from "./conector-mcp.js";
 import { forbidden } from "../errors.js";
 
@@ -147,7 +147,7 @@ export function videoRoutes(db: Db): Router {
   // POST /api/contenido/super-redes/:clientId/:taskId/revisar — aprobar, puntuar y dejar la devolución de una idea
   // desde el panel (plan 30/11, etapa 5): se escribe en los campos de la tarea, que es de donde aprende el agente.
   router.post("/contenido/super-redes/:clientId/:taskId/revisar", async (req, res) => {
-    assertBoard(req);
+    assertAdminEmpresa(req); // en prueba: todavía no es del equipo (regla del 01/12)
     const { clientId, taskId } = req.params;
     if (!/^[0-9a-f-]{36}$/i.test(clientId) || !/^[a-z0-9]{4,20}$/i.test(taskId)) return res.status(400).json({ error: "Pedido inválido." });
     const b = (req.body ?? {}) as Record<string, unknown>;

@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Loader2, OctagonAlert, RefreshCw, Sparkles } from "lucide-react";
 import { api } from "../../api/client";
+import { useEsAdmin } from "../Shell";
 import { clientsApi, type Client } from "../../api/clients";
 
 export interface IdeaSuperRedes {
@@ -143,6 +144,8 @@ function Chip({ children, tono }: { children: React.ReactNode; tono?: "bien" | "
 function FilaIdea({ i, clientId }: { i: IdeaSuperRedes; clientId: string }) {
   const qc = useQueryClient();
   const [abierta, setAbierta] = useState(false);
+  // La revisión desde el panel es del plan del 30/11 y todavía no se implementa: solo quien prueba (01/12).
+  const esAdmin = useEsAdmin();
   const [confirmando, setConfirmando] = useState(false);
   const pedir = useMutation({
     mutationFn: () => api.post<{ ok: boolean; mensaje: string }>(`/contenido/super-redes/${clientId}/${i.id}/pedir`, {}),
@@ -172,7 +175,7 @@ function FilaIdea({ i, clientId }: { i: IdeaSuperRedes; clientId: string }) {
             {i.creada && <span className="text-[12px] text-l-tinta-3">{fecha(i.creada)}</span>}
           </div>
           {i.copy && <p className={`mt-2 whitespace-pre-line text-[13px] leading-[1.5] text-l-tinta-2 ${abierta ? "" : "line-clamp-2"}`}>{i.copy}</p>}
-          {abierta && (
+          {abierta && esAdmin && (
             <div className="mt-3 flex flex-col gap-2 border-t border-l-linea pt-3">
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" disabled={revisar.isPending} onClick={() => revisar.mutate({ aprobacion: "APROBADO" })} className="min-h-10 rounded-[10px] bg-[image:var(--l-marca-grad)] px-3.5 text-[13px] font-semibold text-l-marca-tinta disabled:opacity-50">Aprobar</button>
