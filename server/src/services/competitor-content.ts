@@ -16,7 +16,7 @@ import { memoriaEnTexto } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { NON_LATIN_RE } from "./entrega-checks.js";
 import { bloqueDeAngulos } from "./angulos-creativos.js";
-import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, fallasDeIdea, ideasV2Para, reglasV2 } from "./ideas-v2.js";
+import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, fallasDeIdea, ideasV2Para, loQueSePublica, reglasV2 } from "./ideas-v2.js";
 
 /** Formatted block of the client's curated video references (from the team's
  * reference sheet) so idea generation can riff on formats the team likes.
@@ -734,7 +734,7 @@ export async function generateDailyIdeaForClient(
       const fallas = fallasDeIdea(i, v2);
       if (fallas.length === 0 && brain) {
         const { gateBinario } = await import("./entrega-checks.js");
-        const v = await gateBinario({ criterio: CRITERIO_DATOS, contenido: `${i.title}\n${i.copy ?? ""}`, contexto: brain }).catch(() => ({ ok: true, motivo: "" }));
+        const v = await gateBinario({ criterio: CRITERIO_DATOS, contenido: `${i.title}\n${loQueSePublica(i.copy)}`, contexto: brain }).catch(() => ({ ok: true, motivo: "" }));
         if (!v.ok) fallas.push(`dato o tono que no es del cliente: ${v.motivo}`);
       }
       return fallas;

@@ -85,6 +85,15 @@ export function copyDelPosteo(copy: string | null | undefined): string | null {
 
 export const LARGO_COPY = 600;
 
+/**
+ * Puro. Lo que de la idea llega al público: sin el bloque «IDEA» (la explicación para el equipo, que cita rendimientos
+ * y competidores) ni el ángulo. El control de datos mira solo esto: el 02/12 rechazó una idea buena de BRACHETTA porque
+ * la explicación decía «a un competidor le rindió 2×», que no es algo que se publique.
+ */
+export function loQueSePublica(copy: string | null | undefined): string {
+  return (copy ?? "").replace(/(^|\n)\s*IDEA\s*:[^]*?(?=COPY DEL POSTEO)/i, "$1").replace(/\n\s*ANGULO\s*:.*$/im, "").trim();
+}
+
 export interface ContextoV2 { previos: string[]; publicado: string[]; ideas: string[]; formato: Familia | null; tope: number }
 
 /** Lo que el cliente ya tiene: sus ideas de 180 días y lo que el equipo cargó en su calendario. */

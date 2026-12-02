@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colaLlena, copyDelPosteo, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, topeDePendientes } from "../ideas-v2.js";
+import { colaLlena, copyDelPosteo, loQueSePublica, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, topeDePendientes } from "../ideas-v2.js";
 
 describe("ideas v2", () => {
   it("apagado si no se prende, y se prende por cliente", () => {
@@ -45,6 +45,11 @@ describe("ideas v2", () => {
     const copy = "IDEA: mostrar el control de la batería.\nCOPY DEL POSTEO: ¿Tu batería avisa antes de dejarte? Pasá y la medimos gratis.\n#baterias\nPLACA: Texto: La medimos gratis / Visual: foto del taller\nCTA: Escribinos";
     expect(copyDelPosteo(copy)).toBe("¿Tu batería avisa antes de dejarte? Pasá y la medimos gratis.\n#baterias");
     expect(copyDelPosteo("IDEA: algo sin caption")).toBeNull();
+  });
+
+  it("el control de datos mira lo que se publica, no la explicación para el equipo", () => {
+    const copy = "IDEA: ángulo que a un competidor le rindió 2×.\nCOPY DEL POSTEO: Guardia de 7 a 23.\nSLIDES:\nSLIDE 1 — Texto: Hola\nANGULO: emocion";
+    expect(loQueSePublica(copy)).toBe("COPY DEL POSTEO: Guardia de 7 a 23.\nSLIDES:\nSLIDE 1 — Texto: Hola");
   });
 
   it("dice qué incumple una idea, sin llamar a ningún modelo", () => {
