@@ -1757,7 +1757,7 @@ export function agentToolsRoutes(
           return reply(r.ok, typeof r.contenido === "string" ? r.contenido : JSON.stringify(r.contenido).slice(0, 20000));
         }
         if (tool === "get_web_archivos") {
-          const r = await h.archivosWeb(db, clientId, { dominio, ruta: textoDe(params.ruta), leer: params.leer === true });
+          const r = await h.archivosWeb(db, clientId, { dominio, ruta: textoDe(params.ruta), leer: params.leer === true, buscar: textoDe(params.buscar) || undefined });
           return reply(r.ok, typeof r.contenido === "string" ? r.contenido : JSON.stringify(r.contenido).slice(0, 20000));
         }
         if (tool === "get_web_contenido") {

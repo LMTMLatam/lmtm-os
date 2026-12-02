@@ -21,8 +21,8 @@
 // esté muda es consecuencia, no un problema aparte. Un diagnóstico por cliente.
 
 import type { Db } from "@paperclipai/db";
-import { clients, organicPostInsights, organicPosts } from "@paperclipai/db";
-import { eq, sql } from "drizzle-orm";
+import { clients, despachos, organicPostInsights, organicPosts } from "@paperclipai/db";
+import { eq, inArray, sql } from "drizzle-orm";
 import { clienteReal } from "./intel-common.js";
 import { makeConfigured, makeDestinos, makeListScenarios, matchScenario } from "./make.js";
 import { getRedesCalendar } from "./clickup-sync.js";
@@ -206,9 +206,17 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
   }
 
   const activos = await db
-    .select({ id: clients.id, name: clients.name })
+    .select({ id: clients.id, name: clients.name, metadata: clients.metadata })
     .from(clients)
     .where(clienteReal());
+
+  // Los que despacha LMTM-OS: su último despacho está acá y su escenario de Make puede estar apagado.
+  const { modoDe } = await import("./despacho.js");
+  const propios = new Map((await db
+    .select({ clientId: despachos.clientId, ultimo: sql<string>`max(${despachos.fecha})` })
+    .from(despachos)
+    .where(inArray(despachos.estado, ["publicado", "parcial", "enviado"]))
+    .groupBy(despachos.clientId)).map((d) => [d.clientId, new Date(d.ultimo)]));
 
   // Última publicación REAL por cliente y cuándo corrió el sync que la trajo.
   // Las dos fechas juntas separan "la red no muestra nada" de "no estamos
@@ -249,13 +257,14 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
   for (const c of activos) {
     const destino = porCliente.get(norm(c.name));
 
-    const dDespacho = destino ? dias(destino.ultimoEnvio) : null;
+    const propio = modoDe(c.metadata) === "directo";
+    const dDespacho = (propio ? dias(propios.get(c.id) ?? null) : null) ?? (destino ? dias(destino.ultimoEnvio) : null);
 
     // Qué hay en Make detrás del destino. Se distingue "apagado" de "no existe"
     // porque son dos acciones distintas: encenderlo o crearlo.
     let conEscenario: boolean | null = null;
     let queEscenario: string | null = null;
-    if (destino && escenarios) {
+    if (destino && escenarios && !propio) {
       const sc = matchScenario(c.name, escenarios);
       conEscenario = Boolean(sc?.isActive);
       queEscenario = sc
@@ -289,7 +298,7 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
     }
 
     const eslabon = diagnosticar({
-      tieneDestino: Boolean(destino),
+      tieneDestino: Boolean(destino) || propio,
       destinoConEscenario: conEscenario,
       diasDesdeDespacho: dDespacho,
       tieneSyncOrganico: tieneSync,
@@ -409,8 +418,9 @@ export async function puedeProducir(db: Db, clientId: string): Promise<Precondic
   if (!makeConfigured()) {
     return { listo: true, motivo: "Make no está configurado: no se puede verificar, se deja producir.", eslabon: null, sinVerificar: true };
   }
-  const [c] = await db.select({ name: clients.name }).from(clients).where(eq(clients.id, clientId)).limit(1);
+  const [c] = await db.select({ name: clients.name, metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1);
   if (!c) return { listo: false, motivo: "No existe ese cliente.", eslabon: null, sinVerificar: false };
+  if ((await import("./despacho.js")).modoDe(c.metadata) === "directo") return { listo: true, motivo: "Lo publica LMTM-OS, sin Make.", eslabon: null, sinVerificar: false };
 
   let destinos: Awaited<ReturnType<typeof makeDestinos>>;
   try {

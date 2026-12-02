@@ -113,6 +113,17 @@ export interface DestinoCliente {
   /** Lo escribe Make cuando despacha de verdad. Es señal más honesta que la
    *  etiqueta de ClickUp, que la pone ClickUp antes de que Make haga nada. */
   ultimoEnvio: Date | null;
+  /** Lo despacha LMTM-OS: el registro lleva la marca y el despachador de Make no lo encuentra. */
+  porLmtmOs: boolean;
+}
+
+/**
+ * Puro. El despachador de Make busca al cliente por el nombre EXACTO de su carpeta. A los que despacha LMTM-OS se les
+ * agrega « (LMTM-OS)» en «Client name»: Make deja de mandarles y acá se sigue sabiendo cuál es su escenario.
+ */
+export function leerNombreDeDestino(nombre: string): { cliente: string; porLmtmOs: boolean } {
+  const cliente = nombre.trim().replace(/\s*\(LMTM-OS\)$/i, "");
+  return { cliente, porLmtmOs: cliente !== nombre.trim() };
 }
 
 /** Los destinos configurados. Make corta cualquier pg[limit] mayor a 100. */
@@ -126,13 +137,14 @@ export async function makeDestinos(): Promise<DestinoCliente[]> {
     const lote = r.records ?? [];
     for (const rec of lote) {
       const d = rec.data ?? {};
-      const cliente = String(d["Client name"] ?? "").trim();
+      const { cliente, porLmtmOs } = leerNombreDeDestino(String(d["Client name"] ?? ""));
       if (!cliente) continue;
       const enviado = d["Last sent date"] ? new Date(String(d["Last sent date"])) : null;
       out.push({
         cliente,
         webhook: String(d.webhook ?? ""),
         ultimoEnvio: enviado && !Number.isNaN(enviado.getTime()) ? enviado : null,
+        porLmtmOs,
       });
     }
     if (lote.length < 100) break;

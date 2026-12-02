@@ -3,11 +3,13 @@
 // doc/plans/2026-11-30-absorber-publicacion.md). Lee de la copia propia (calendario_posteos).
 //
 // Arranca en SOMBRA para todos: solo anota. Se cambia por cliente con metadata.despacho:
-//   "make"    → LMTM-OS le manda el posteo al escenario del cliente en Make (hay que sacarlo del despachador).
+//   "make"    → LMTM-OS le manda el posteo al escenario del cliente en Make.
 //   "directo" → LMTM-OS publica en Facebook, Instagram y en las redes elegidas en la ficha (LinkedIn, Google, YouTube;
 //               ver publicar-redes.ts); lo demás sigue yendo a Make.
+// En los dos casos, antes hay que agregarle « (LMTM-OS)» a su nombre en el data store de Make (ver leerNombreDeDestino):
+// si el despachador de Make lo sigue encontrando, acá no se publica nada, para que no salga dos veces.
 // Todo el reloj se apaga con LMTM_DESPACHO=off.
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lt, lte, ne, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { calendarioPosteos, clients, despachos } from "@paperclipai/db";
 import { fechaDePost, sinHorario } from "./cadena-publicacion.js";
@@ -96,11 +98,9 @@ const TIPO_MAKE: Record<Forma, string> = { texto: "Article", foto: "Photo_Post",
  * Le manda el posteo al escenario del cliente en Make, con el mismo cuerpo que el despachador.
  * La dirección sale del data store de Make y la clave de MAKE_DESPACHO_CLAVE: ninguna se guarda ni se imprime.
  */
-async function enviarAMake(cliente: string, tareaId: string, destinos: Destino[], piezaLink: string | null, formato: string | null): Promise<{ ok: boolean; error?: string }> {
+async function enviarAMake(url: string | undefined, cliente: string, tareaId: string, destinos: Destino[], piezaLink: string | null, formato: string | null): Promise<{ ok: boolean; error?: string }> {
   const clave = process.env.MAKE_DESPACHO_CLAVE?.trim();
   if (!clave) return { ok: false, error: "Falta MAKE_DESPACHO_CLAVE en el servidor." };
-  const { makeDestinos } = await import("./make.js");
-  const url = (await makeDestinos()).find((d) => d.cliente.toLowerCase() === cliente.toLowerCase())?.webhook;
   if (!url) return { ok: false, error: `«${cliente}» no tiene destino en el data store de Make.` };
   const r = await fetch(url, {
     method: "POST",
@@ -114,62 +114,115 @@ async function enviarAMake(cliente: string, tareaId: string, destinos: Destino[]
   return r.ok ? { ok: true } : { ok: false, error: `Make respondió ${r.status} ${r.statusText}`.trim() };
 }
 
+type PorRed = Record<string, unknown>;
+const salio = (r: unknown) => (r as { ok?: unknown } | null)?.ok === true;
+
+/**
+ * Puro. ¿Le toca a este posteo? null: no. Si ya tuvo su turno, solo vuelve a tocarle cuando el equipo le puso una fecha
+ * posterior (2 de 38 en los primeros tres días), y `yaSalieron` trae las redes que no hay que repetir.
+ */
+export function leToca(previo: { fecha: Date; modo: string; estado: string; resultado: PorRed | null } | null, sale: Date, postId: string | null): { yaSalieron: PorRed } | null {
+  if (!previo) return { yaSalieron: {} };
+  if (previo.estado === "en curso" || sale.getTime() <= previo.fecha.getTime()) return null;
+  // Lo había mandado Make: si el posteo real está en la red, ya salió.
+  if (previo.modo === "sombra" && postId) return null;
+  return { yaSalieron: Object.fromEntries(Object.entries(previo.resultado ?? {}).filter(([, r]) => salio(r))) };
+}
+
 /** Decide y, según el modo, ejecuta un posteo. Devuelve el estado y el resultado por red. */
-async function ejecutar(db: Db, c: { id: string; name: string; metadata: unknown }, p: typeof calendarioPosteos.$inferSelect, modo: Modo, vencido: boolean) {
+async function ejecutar(db: Db, c: { id: string; name: string; metadata: unknown }, p: typeof calendarioPosteos.$inferSelect, modo: Modo, vencido: boolean, yaSalieron: PorRed) {
   const { dondePublica, publicarEnRedes } = await import("./publicar-redes.js");
   const decision = decidirDespacho(p, modo, Object.keys(dondePublica(c.metadata)));
   if (modo === "sombra") return { decision, estado: "sombra", resultado: null };
-  if (vencido) return { decision, estado: "descartado", resultado: { motivo: "Se pasó la hora sin despacharse (el servidor no estaba corriendo o el posteo se cargó tarde)." } };
-  if (!decision.destinos.length) return { decision, estado: "descartado", resultado: null };
-  const resultado: Record<string, unknown> = {};
-  const aMake = decision.destinos.filter((d) => d.via === "make");
+  if (vencido) return { decision, estado: "descartado", resultado: { ...yaSalieron, motivo: "Se pasó la hora sin despacharse (el servidor no estaba corriendo, no se pudo leer ClickUp o el posteo se cargó tarde)." } };
+  if (!decision.destinos.length) return { decision, estado: "descartado", resultado: Object.keys(yaSalieron).length ? yaSalieron : null };
+  const faltan = decision.destinos.filter((d) => !(d.red in yaSalieron));
+  const { makeDestinos } = await import("./make.js");
+  const suyos = (await makeDestinos().catch(() => [])).filter((d) => d.cliente.toLowerCase() === c.name.trim().toLowerCase());
+  if (suyos.some((d) => !d.porLmtmOs)) {
+    return { decision, estado: "descartado", resultado: { ...yaSalieron, motivo: "El despachador de Make todavía lo tiene con su nombre: no se publicó acá para que no salga dos veces." } };
+  }
+  const resultado: PorRed = { ...yaSalieron };
+  const aMake = faltan.filter((d) => d.via === "make");
   if (aMake.length) {
-    const r = await enviarAMake(c.name.trim(), p.tareaId, aMake, p.piezaLink, p.formato);
+    const r = await enviarAMake(suyos[0]?.webhook, c.name.trim(), p.tareaId, aMake, p.piezaLink, p.formato);
     for (const d of aMake) resultado[d.red] = r.ok ? { ok: true, via: "make" } : { ok: false, via: "make", error: r.error };
   }
-  const aMeta = decision.destinos.filter((d) => d.via === "meta");
+  const aMeta = faltan.filter((d) => d.via === "meta");
   if (aMeta.length) {
     const { publicarEnMeta } = await import("./publicar-meta.js");
     Object.assign(resultado, await publicarEnMeta(db, c.id, aMeta, { copy: p.copy ?? "", piezaLink: p.piezaLink, largo: /largo/i.test(p.formato ?? "") }));
   }
-  const propias = decision.destinos.filter((d) => d.via === "propia");
+  const propias = faltan.filter((d) => d.via === "propia");
   if (propias.length) Object.assign(resultado, await publicarEnRedes(db, c.metadata, propias, { copy: p.copy ?? "", piezaLink: p.piezaLink }));
-  const oks = Object.values(resultado).filter((r) => (r as { ok: boolean }).ok).length;
-  const soloMake = aMeta.length + propias.length === 0;
+  const oks = decision.destinos.filter((d) => salio(resultado[d.red])).length;
+  const soloMake = decision.destinos.every((d) => d.via === "make");
   return { decision, estado: oks === 0 ? "fallo" : oks < decision.destinos.length ? "parcial" : soloMake ? "enviado" : "publicado", resultado };
 }
 
+/** Lo que el servidor dejó a medio publicar porque se reinició. No se reintenta solo: puede haber salido en alguna red. */
+async function cerrarCortados(db: Db, ahora: number): Promise<void> {
+  const motivo = "El servidor se reinició mientras lo publicaba. Mirá si salió en la red antes de volver a programarlo.";
+  const filas = await db.update(despachos).set({ estado: "fallo", resultado: { motivo } })
+    .where(and(eq(despachos.estado, "en curso"), ne(despachos.modo, "sombra"), lt(despachos.creadoAt, new Date(ahora - HORA)))).returning();
+  for (const d of filas) {
+    const [c] = await db.select({ name: clients.name }).from(clients).where(eq(clients.id, d.clientId)).limit(1);
+    await avisar(db, d, `${c?.name.trim() ?? "Cliente"}: «${d.nombre}» (${fechaDePost(d.fecha.toISOString())}) quedó a medias. ${motivo}`, true);
+  }
+}
+
+/** Un posteo que tenía que salir por LMTM-OS y no salió interrumpe; lo que le faltaba cargar al equipo va al resumen de las 9:00. */
+async function avisar(db: Db, d: { clientId: string; tareaId: string; fecha: Date }, texto: string, falla: boolean): Promise<void> {
+  const { avisarAlEquipo } = await import("./wa-embudo.js");
+  await avisarAlEquipo(db, { origen: "despacho", nivel: falla ? 5 : 3, clave: `despacho:${d.clientId}:${d.tareaId}:${d.fecha.toISOString()}`, clientId: d.clientId, texto }).catch(() => {});
+}
+
 /**
- * Una vuelta del reloj: los posteos cuya hora ya llegó y todavía no tienen registro. La fila se reserva ANTES de
- * publicar (unicidad por tarea): dos vueltas a la vez no publican dos veces el mismo posteo.
+ * Una vuelta del reloj: los posteos cuya hora ya llegó y a los que todavía les toca (ver leToca). La fila se reserva
+ * ANTES de publicar (unicidad por tarea): dos vueltas a la vez no publican dos veces el mismo posteo.
  */
 export async function despacharPendientes(db: Db, ahora = Date.now()): Promise<{ vistos: number; porEstado: Record<string, number> }> {
   // La ventana hacia atrás cubre la tolerancia más las 5 h que se corre un posteo «sin horario».
-  const filas = await db.select({ p: calendarioPosteos, c: { id: clients.id, name: clients.name, metadata: clients.metadata } })
+  const buscar = async () => (await db.select({ p: calendarioPosteos, c: { id: clients.id, name: clients.name, metadata: clients.metadata }, previo: despachos })
     .from(calendarioPosteos).innerJoin(clients, eq(clients.id, calendarioPosteos.clientId))
-    .where(and(eq(clients.status, "active"), gte(calendarioPosteos.fecha, new Date(ahora - TOLERANCIA - 24 * HORA)), lte(calendarioPosteos.fecha, new Date(ahora)),
-      sql`not exists (select 1 from despachos d where d.client_id = ${calendarioPosteos.clientId} and d.tarea_id = ${calendarioPosteos.tareaId})`));
+    .leftJoin(despachos, and(eq(despachos.clientId, calendarioPosteos.clientId), eq(despachos.tareaId, calendarioPosteos.tareaId)))
+    .where(and(eq(clients.status, "active"), gte(calendarioPosteos.fecha, new Date(ahora - TOLERANCIA - 24 * HORA)), lte(calendarioPosteos.fecha, new Date(ahora)))))
+    .flatMap((f) => {
+      const sale = horaDeSalida(f.p.fecha);
+      const toca = sale.getTime() <= ahora ? leToca(f.previo, sale, f.p.postId) : null;
+      return toca ? [{ ...f, sale, modo: modoDe(f.c.metadata), yaSalieron: toca.yaSalieron }] : [];
+    });
+  await cerrarCortados(db, ahora);
+  let filas = await buscar();
+  // La copia del calendario es de hace hasta una hora. Antes de publicar se relee: si no, sale con el copy viejo o en la
+  // fecha que el equipo ya cambió. Si ClickUp no contesta se espera a la vuelta siguiente.
+  const porSalir = new Set(filas.filter((f) => f.modo !== "sombra").map((f) => f.c.id));
+  const sinLeer = new Set<string>();
+  if (porSalir.size) {
+    const { sincronizarCalendario } = await import("./calendario-propio.js");
+    for (const id of porSalir) await sincronizarCalendario(db, id).catch((e) => { sinLeer.add(id); console.warn("[despacho] no se pudo releer el calendario:", e instanceof Error ? e.message : e); });
+    filas = await buscar();
+  }
   const porEstado: Record<string, number> = {};
   let vistos = 0;
-  for (const { p, c } of filas) {
-    const sale = horaDeSalida(p.fecha).getTime();
-    if (sale > ahora) continue;
+  for (const { p, c, previo, sale: salida, modo, yaSalieron } of filas) {
+    const sale = salida.getTime();
+    const vencido = ahora - sale > TOLERANCIA;
+    if (modo !== "sombra" && !vencido && (sinLeer.has(c.id) || !porSalir.has(c.id))) continue;
     vistos++;
-    const modo = modoDe(c.metadata);
-    const [reserva] = await db.insert(despachos)
-      .values({ clientId: c.id, tareaId: p.tareaId, nombre: p.nombre, fecha: new Date(sale), modo, estado: "en curso", decision: {} })
-      .onConflictDoNothing().returning({ id: despachos.id });
+    const turno = { nombre: p.nombre, fecha: salida, modo, estado: "en curso", decision: {}, creadoAt: new Date() };
+    const [reserva] = previo
+      ? await db.update(despachos).set(turno).where(and(eq(despachos.id, previo.id), eq(despachos.fecha, previo.fecha), ne(despachos.estado, "en curso"))).returning({ id: despachos.id })
+      : await db.insert(despachos).values({ clientId: c.id, tareaId: p.tareaId, ...turno }).onConflictDoNothing().returning({ id: despachos.id });
     if (!reserva) continue;
-    const r = await ejecutar(db, c, p, modo, ahora - sale > TOLERANCIA).catch((e) => ({ decision: { destinos: [], descartes: [] } as Decision, estado: "fallo", resultado: { error: e instanceof Error ? e.message : String(e) } }));
+    const r = await ejecutar(db, c, p, modo, vencido, yaSalieron).catch((e) => ({ decision: { destinos: [], descartes: [] } as Decision, estado: "fallo", resultado: { ...yaSalieron, motivo: e instanceof Error ? e.message : String(e) } as PorRed }));
     await db.update(despachos).set({ estado: r.estado, decision: r.decision as unknown as Record<string, unknown>, resultado: r.resultado }).where(eq(despachos.id, reserva.id));
     // Lo que despachó LMTM-OS se marca acá: ClickUp ya no se entera (la etiqueta la ponía el despachador de Make).
     if (["enviado", "publicado", "parcial"].includes(r.estado)) await db.update(calendarioPosteos).set({ publicado: true }).where(eq(calendarioPosteos.id, p.id));
-    const texto = process.env.LMTM_DESPACHO_AVISOS === "on" ? avisoDeDescarte(c.name.trim(), p.nombre, new Date(sale), r.decision, r.resultado) : null;
-    if (texto) {
-      const { avisarAlEquipo } = await import("./wa-embudo.js");
-      // Nivel 3: va al resumen de las 9:00, no interrumpe.
-      await avisarAlEquipo(db, { origen: "despacho", nivel: 3, clave: `despacho:${c.id}:${p.tareaId}`, clientId: c.id, texto }).catch(() => {});
-    }
+    const propio = modo !== "sombra";
+    const texto = propio || process.env.LMTM_DESPACHO_AVISOS === "on" ? avisoDeDescarte(c.name.trim(), p.nombre, salida, r.decision, r.resultado) : null;
+    // La decisión tenía a dónde mandarlo y no salió: es falla nuestra. Sin destinos, le faltaba algo que carga el equipo.
+    if (texto) await avisar(db, { clientId: c.id, tareaId: p.tareaId, fecha: salida }, propio ? `${texto} Para que salga: corregilo y ponele una fecha nueva.` : texto, propio && (r.estado === "fallo" || (r.decision.destinos.length > 0 && r.estado !== "publicado" && r.estado !== "enviado")));
     porEstado[r.estado] = (porEstado[r.estado] ?? 0) + 1;
   }
   return { vistos, porEstado };
@@ -183,7 +236,7 @@ export function avisoDeDescarte(cliente: string, nombre: string, sale: Date, d: 
     ...(typeof resultado?.motivo === "string" ? [resultado.motivo] : []),
   ];
   if (!motivos.length) return null;
-  const total = d.destinos.length === 0 ? "no salió" : "salió a medias";
+  const total = d.destinos.length === 0 || (resultado && !Object.values(resultado).some(salio)) ? "no salió" : "salió a medias";
   return `${cliente}: «${nombre}» (${fechaDePost(sale.toISOString())}) ${total}. ${motivos.join(" · ")}`;
 }
 

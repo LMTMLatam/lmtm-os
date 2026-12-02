@@ -136,7 +136,7 @@ function Vendido({ client, d }: { client: Client; d: Cuenta }) {
           <option value="make">LMTM-OS decide y le pide a Make que publique</option>
           <option value="directo">LMTM-OS publica en las redes conectadas; el resto por Make</option>
         </select>
-        <span className="mt-1 block">Antes de sacarlo de «Make, como hoy» hay que quitar a este cliente del despachador de Make: si quedan los dos, cada posteo sale dos veces.</span>
+        <span className="mt-1 block">Antes de sacarlo de «Make, como hoy», en Make → Data stores → «Webhook container» agregale « (LMTM-OS)» al final de su «Client name». Mientras no lo tenga, LMTM-OS no publica nada suyo, para que no salga dos veces. Para volver atrás se le saca.</span>
         {publicacion.isError && <span className="text-l-critico-texto"> No se pudo cambiar.</span>}
       </label>
       {!client.clickupFolderId && <Archivar client={client} />}

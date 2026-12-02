@@ -184,7 +184,8 @@ export async function revisarPosteos(db: Db, ahora = new Date()): Promise<{ hall
 
   // 2-5) Cliente por cliente.
   const { getRedesCalendar, comentariosDeTarea } = await import("./clickup-sync.js");
-  const lista = await db.select({ id: clients.id, name: clients.name }).from(clients).where(clienteReal());
+  const { modoDe } = await import("./despacho.js");
+  const lista = await db.select({ id: clients.id, name: clients.name, metadata: clients.metadata }).from(clients).where(clienteReal());
   for (const c of lista) {
     const nombre = c.name.trim();
     const sc = make.matchScenario(c.name, escenarios);
@@ -197,8 +198,10 @@ export async function revisarPosteos(db: Db, ahora = new Date()): Promise<{ hall
     }
     const proximos = cal ? cal.filter((p) => Date.parse(p.date) > ahora.getTime() && p.readyToPublish).length : null;
 
-    // Escenario apagado con posts esperando.
-    if (sc && !sc.isActive) {
+    // Escenario apagado con posts esperando. Si publica LMTM-OS y solo en Facebook e Instagram, Make no hace falta: prenderlo
+    // sacaría de golpe lo viejo que quedó en su cola.
+    const sinMake = modoDe(c.metadata) === "directo" && (cal ?? []).every((p) => p.networks.every((n) => /^(facebook|instagram)$/i.test(n)));
+    if (sc && !sc.isActive && !sinMake) {
       const cola = sc.hookId ? await make.makeColaDelWebhook(sc.hookId).catch(() => null) : null;
       if ((cola ?? 0) > 0 || (proximos ?? 0) > 0) {
         hallazgos.push({

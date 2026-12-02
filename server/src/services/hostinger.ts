@@ -325,7 +325,7 @@ export async function contenidoWeb(db: Db, clientId: string, p: { dominio?: stri
 }
 
 /** Lectura: lista una carpeta o lee un archivo de texto de la web del cliente. */
-export async function archivosWeb(db: Db, clientId: string, p: { dominio?: string; ruta?: string; leer?: boolean }): Promise<{ ok: boolean; contenido: unknown }> {
+export async function archivosWeb(db: Db, clientId: string, p: { dominio?: string; ruta?: string; leer?: boolean; buscar?: string }): Promise<{ ok: boolean; contenido: unknown }> {
   const r = await webDelCliente(db, clientId, p.dominio);
   if ("error" in r) return { ok: false, contenido: r.error };
   const ruta = (p.ruta ?? "").replace(/^\/+/, "");
@@ -335,7 +335,11 @@ export async function archivosWeb(db: Db, clientId: string, p: { dominio?: strin
   const q = p.leer ? new URLSearchParams({ path: ruta }) : new URLSearchParams({ directory: ruta, max_depth: "1", max_items: "500" });
   try {
     const path = `/api/hosting/v1/accounts/${r.web.username}/domains/${r.web.domain}/files${p.leer ? "/content" : ""}?${q}`;
-    return { ok: true, contenido: await pedir("GET", path) };
+    const contenido = await pedir("GET", path);
+    // Un registro de accesos no entra entero en la respuesta: con `buscar` vuelven solo las líneas que lo tienen.
+    const c = contenido as { content?: unknown } | null;
+    if (p.leer && p.buscar && typeof c?.content === "string") return { ok: true, contenido: { ...c, content: c.content.split("\n").filter((l) => l.includes(p.buscar!)).join("\n") } };
+    return { ok: true, contenido };
   } catch (e) {
     return { ok: false, contenido: e instanceof Error ? e.message : String(e) };
   }

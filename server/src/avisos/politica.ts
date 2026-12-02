@@ -48,6 +48,8 @@ export const ORIGENES_QUE_INTERRUMPEN: ReadonlySet<string> = new Set([
   // al pie del resumen: nadie los vio y se arreglaron a mano días después.
   // Sale una vez por hecho y cuenta para el tope de 3.
   "salud-posteos",
+  // Lo mismo, para los clientes que publica LMTM-OS sin Make: si falla, no hay otro que lo publique.
+  "despacho",
   "alertas-cliente (manual)",
   "prueba-gateway",
 ]);
