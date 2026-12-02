@@ -5,7 +5,7 @@
 // La pieza está en Drive, que es privado, y Meta la baja de una dirección pública: se le da un link firmado de
 // este servidor que dura una hora (ver /api/public/pieza/:firma en routes/public-dashboards.ts).
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { adsAccountMappings, adsConnections, clients } from "@paperclipai/db";
 import { idDePieza } from "./calendario-propio.js";
@@ -31,7 +31,9 @@ const secreto = () => {
   if (!s) throw new Error("No hay secreto para firmar el link de la pieza.");
   return s;
 };
-const firma = (dato: string) => createHmac("sha256", secreto()).update(`pieza:${dato}`).digest("base64url");
+/** Firma de este servidor. La clase separa usos: una firma de pieza no sirve para conectar una cuenta. */
+export const firmar = (clase: string, dato: string) => createHmac("sha256", secreto()).update(`${clase}:${dato}`).digest("base64url");
+const firma = (dato: string) => firmar("pieza", dato);
 
 /** La dirección pública de un archivo de Drive, válida hasta `vence`. `jpg`: se entrega convertido a JPEG. */
 export function linkDePieza(fileId: string, vence: number, jpg: boolean, base: string): string {
@@ -54,7 +56,7 @@ export function leerLinkDePieza(token: string, ahora = Date.now()): { fileId: st
 export interface Archivo { id: string; video: boolean }
 
 /** Los archivos de la pieza, en orden de nombre si es una carpeta. */
-async function archivosDe(piezaLink: string | null): Promise<Archivo[]> {
+export async function archivosDe(piezaLink: string | null): Promise<Archivo[]> {
   const pieza = idDePieza(piezaLink);
   if (!pieza) return [];
   const { drive } = await import("./contenido-drive.js");
@@ -69,27 +71,72 @@ async function archivosDe(piezaLink: string | null): Promise<Archivo[]> {
 
 // ── La página y sus permisos ────────────────────────────────────────────────
 
+/**
+ * Puro. En qué página se publica: la cargada en la ficha (paginaMeta) o la única de sus cuentas de anuncios. Con varias y
+ * ninguna elegida no se adivina: IMPERIA y LMTM tienen dos, y se publicaría en la equivocada.
+ */
+export function paginaParaPublicar(deMapeos: Array<string | null>, metadata: unknown): { pagina: string } | { motivo: string } {
+  const elegida = (metadata as { paginaMeta?: unknown } | null)?.paginaMeta;
+  if (typeof elegida === "string" && elegida) return { pagina: elegida };
+  const todas = [...new Set(deMapeos.filter((p): p is string => !!p))];
+  if (todas.length === 1) return { pagina: todas[0]! };
+  return { motivo: todas.length ? `El cliente tiene ${todas.length} páginas de Meta y no hay una elegida para publicar.` : "El cliente no tiene una página de Meta conectada." };
+}
+
 /** La página de Meta del cliente con su token de página y su cuenta de Instagram, si tiene. */
-async function credenciales(db: Db, clientId: string): Promise<{ pageId: string; token: string; ig: string | null }> {
-  const [m] = await db.select({ pageId: adsAccountMappings.pageId, token: adsConnections.accessToken })
-    .from(adsAccountMappings).innerJoin(adsConnections, eq(adsConnections.id, adsAccountMappings.connectionId))
-    .where(and(eq(adsAccountMappings.clientId, clientId), eq(adsAccountMappings.platform, "meta"), isNotNull(adsAccountMappings.pageId))).limit(1);
-  let pageId = m?.pageId ?? null;
-  let token = m?.token ?? null;
-  if (!pageId) {
-    // Cliente sin cuenta de anuncios: la página suelta de su ficha, con la conexión de Meta de la empresa.
-    const [c] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1);
-    const suelta = (c?.metadata as { paginaMeta?: unknown } | null)?.paginaMeta;
-    if (typeof suelta === "string") {
-      const [conn] = await db.select({ token: adsConnections.accessToken }).from(adsConnections).where(eq(adsConnections.platform, "meta")).limit(1);
-      pageId = suelta;
-      token = conn?.token ?? null;
-    }
+async function credenciales(db: Db, clientId: string): Promise<{ pageId: string; nombre: string; token: string; tokenUsuario: string; ig: string | null; igNombre: string | null }> {
+  const [maps, [c], conexiones] = await Promise.all([
+    db.select({ pageId: adsAccountMappings.pageId, conexion: adsAccountMappings.connectionId }).from(adsAccountMappings)
+      .where(and(eq(adsAccountMappings.clientId, clientId), eq(adsAccountMappings.platform, "meta"))),
+    db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, clientId)).limit(1),
+    db.select({ id: adsConnections.id, token: adsConnections.accessToken }).from(adsConnections).where(eq(adsConnections.platform, "meta")),
+  ]);
+  const r = paginaParaPublicar(maps.map((m) => m.pageId), c?.metadata);
+  if ("motivo" in r) throw new Error(r.motivo);
+  // La conexión de sus anuncios primero; si esa no administra la página, se prueba con las otras (hay clientes repartidos en dos usuarios).
+  const suya = maps.find((m) => m.pageId === r.pagina)?.conexion;
+  let ultimo: unknown = null;
+  for (const con of [...conexiones].sort((a, b) => Number(b.id === suya) - Number(a.id === suya))) {
+    try {
+      const p = await graph<{ name?: string; access_token?: string; instagram_business_account?: { id?: string; username?: string } }>("GET", `/${r.pagina}`, { fields: "name,access_token,instagram_business_account{id,username}" }, con.token);
+      if (p.access_token) return { pageId: r.pagina, nombre: p.name ?? r.pagina, token: p.access_token, tokenUsuario: con.token, ig: p.instagram_business_account?.id ?? null, igNombre: p.instagram_business_account?.username ?? null };
+    } catch (e) { ultimo = e; }
   }
-  if (!pageId || !token) throw new Error("El cliente no tiene una página de Meta conectada.");
-  const p = await graph<{ access_token?: string; instagram_business_account?: { id?: string } }>("GET", `/${pageId}`, { fields: "access_token,instagram_business_account{id}" }, token);
-  if (!p.access_token) throw new Error("La conexión de Meta no puede administrar esa página (sin token de página).");
-  return { pageId, token: p.access_token, ig: p.instagram_business_account?.id ?? null };
+  throw new Error(`La conexión de Meta no administra esa página${ultimo instanceof Error ? ` (${ultimo.message})` : ""}.`);
+}
+
+// ── Quién puede publicar (solo lectura) ─────────────────────────────────────
+
+export interface PermisoDeRed { ok: boolean; cuenta: string | null; motivo: string | null }
+
+/** Puro. ¿Ese permiso alcanza a esa página o cuenta? Meta lo da para todas o para una lista. */
+export function permisoAlcanza(d: { scopes?: string[]; granular_scopes?: Array<{ scope: string; target_ids?: string[] }> }, permiso: string, id: string): boolean {
+  if (!d.scopes?.includes(permiso)) return false;
+  const g = d.granular_scopes?.find((x) => x.scope === permiso);
+  return !g?.target_ids || g.target_ids.includes(id);
+}
+
+/**
+ * Si un cliente puede publicar en Facebook e Instagram, preguntándole a Meta y sin publicar nada. La lista que guarda la
+ * conexión es la que se PIDIÓ: quien conecta puede destildar permisos o páginas, y eso solo lo sabe Meta.
+ */
+export async function permisosDeMeta(db: Db, clientId: string, vistos: Map<string, Promise<Parameters<typeof permisoAlcanza>[0]>> = new Map()): Promise<{ facebook: PermisoDeRed; instagram: PermisoDeRed }> {
+  let c: Awaited<ReturnType<typeof credenciales>>;
+  try {
+    c = await credenciales(db, clientId);
+  } catch (e) {
+    const no = { ok: false, cuenta: null, motivo: e instanceof Error ? e.message : String(e) };
+    return { facebook: no, instagram: no };
+  }
+  const deLaApp = `${process.env.META_APP_ID?.trim()}|${process.env.META_APP_SECRET?.trim()}`;
+  if (!vistos.has(c.tokenUsuario)) vistos.set(c.tokenUsuario, graph<{ data?: Parameters<typeof permisoAlcanza>[0] }>("GET", "/debug_token", { input_token: c.tokenUsuario }, deLaApp).then((r) => r.data ?? {}));
+  const d = await vistos.get(c.tokenUsuario)!;
+  const facebook: PermisoDeRed = permisoAlcanza(d, "pages_manage_posts", c.pageId) ? { ok: true, cuenta: c.nombre, motivo: null } : { ok: false, cuenta: c.nombre, motivo: "Al conectar Meta no se dio permiso de publicar en esta página." };
+  if (!c.ig) return { facebook, instagram: { ok: false, cuenta: null, motivo: "La página no tiene una cuenta de Instagram profesional vinculada." } };
+  // Esta consulta pide el mismo permiso que publicar: si contesta, se puede.
+  const instagram = await graph<{ data?: Array<{ quota_usage?: number }> }>("GET", `/${c.ig}/content_publishing_limit`, { fields: "quota_usage" }, c.token)
+    .then((): PermisoDeRed => ({ ok: true, cuenta: c.igNombre, motivo: null }), (e): PermisoDeRed => ({ ok: false, cuenta: c.igNombre, motivo: e instanceof Error ? e.message : String(e) }));
+  return { facebook, instagram };
 }
 
 // ── Facebook ────────────────────────────────────────────────────────────────

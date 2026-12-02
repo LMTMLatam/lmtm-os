@@ -134,7 +134,7 @@ function Vendido({ client, d }: { client: Client; d: Cuenta }) {
         <select value={d.despacho ?? "sombra"} disabled={publicacion.isPending} onChange={(e) => publicacion.mutate({ despacho: e.target.value })} className="ml-2 rounded-[8px] border border-l-linea-2 bg-l-sup px-2 py-1 text-[13px] text-l-tinta">
           <option value="sombra">Make, como hoy (LMTM-OS solo anota)</option>
           <option value="make">LMTM-OS decide y le pide a Make que publique</option>
-          <option value="directo">LMTM-OS publica en Facebook e Instagram; el resto por Make</option>
+          <option value="directo">LMTM-OS publica en las redes conectadas; el resto por Make</option>
         </select>
         <span className="mt-1 block">Antes de sacarlo de «Make, como hoy» hay que quitar a este cliente del despachador de Make: si quedan los dos, cada posteo sale dos veces.</span>
         {publicacion.isError && <span className="text-l-critico-texto"> No se pudo cambiar.</span>}

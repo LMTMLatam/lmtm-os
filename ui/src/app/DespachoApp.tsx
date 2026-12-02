@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { diaDe, horaDe } from "../lmtm/calendario";
+import { PublicarEn } from "./PublicarEn";
 import { Encabezado } from "./Shell";
 
 interface Fila {
@@ -24,6 +25,7 @@ const ESTADO: Record<string, { nombre: string; clase: string }> = {
 };
 
 export function DespachoApp() {
+  const [vista, setVista] = useState<"posteos" | "conexiones">(() => (/[?&](conectado|error)=/.test(window.location.search) ? "conexiones" : "posteos"));
   const [solo, setSolo] = useState<"todo" | "difieren" | "no-salio">("todo");
   const q = useQuery({ queryKey: ["ops", "despacho"], queryFn: () => api.get<{ total: number; difieren: number; filas: Fila[] }>("/ops/despacho?dias=14"), refetchInterval: 5 * 60_000 });
   const filas = (q.data?.filas ?? []).filter((f) => solo === "todo" || (solo === "difieren" ? f.difiere : f.saldria.length === 0 || f.estado === "fallo" || f.estado === "parcial"));
@@ -34,7 +36,13 @@ export function DespachoApp() {
   return (
     <>
       <Encabezado titulo="Despacho de posteos" bajada="Qué decidió LMTM-OS con cada posteo de los últimos 14 días, y si Make hizo lo mismo" />
-      <div className="flex flex-col gap-4 px-4 pb-10 md:px-8">
+      <div className="flex gap-5 border-b border-l-linea px-4 md:px-8" role="tablist" aria-label="Despacho">
+        {([["posteos", "Posteos"], ["conexiones", "Dónde puede publicar cada cliente"]] as const).map(([id, texto]) => (
+          <button key={id} type="button" role="tab" aria-selected={vista === id} onClick={() => setVista(id)}
+            className={`-mb-px min-h-10 border-b-2 text-[14px] font-medium ${vista === id ? "border-l-marca text-l-tinta" : "border-transparent text-l-tinta-2"}`}>{texto}</button>
+        ))}
+      </div>
+      {vista === "conexiones" ? <PublicarEn /> : <div className="flex flex-col gap-4 px-4 pb-10 pt-4 md:px-8">
         <div className="flex flex-wrap items-center gap-2">
           {boton("todo", `Todos${q.data ? ` (${q.data.total})` : ""}`)}
           {boton("difieren", `No coinciden con Make${q.data ? ` (${q.data.difieren})` : ""}`)}
@@ -73,7 +81,7 @@ export function DespachoApp() {
             </table>
           </div>
         )}
-      </div>
+      </div>}
     </>
   );
 }

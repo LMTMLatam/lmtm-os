@@ -4,7 +4,8 @@
 //
 // Arranca en SOMBRA para todos: solo anota. Se cambia por cliente con metadata.despacho:
 //   "make"    → LMTM-OS le manda el posteo al escenario del cliente en Make (hay que sacarlo del despachador).
-//   "directo" → Facebook e Instagram los publica LMTM-OS; el resto de las redes sigue yendo a Make.
+//   "directo" → LMTM-OS publica en Facebook, Instagram y en las redes elegidas en la ficha (LinkedIn, Google, YouTube;
+//               ver publicar-redes.ts); lo demás sigue yendo a Make.
 // Todo el reloj se apaga con LMTM_DESPACHO=off.
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
@@ -13,7 +14,7 @@ import { fechaDePost, sinHorario } from "./cadena-publicacion.js";
 
 export type Modo = "sombra" | "make" | "directo";
 export type Forma = "texto" | "foto" | "carrusel" | "video" | "story";
-export interface Destino { red: string; forma: Forma; via: "meta" | "make" }
+export interface Destino { red: string; forma: Forma; via: "meta" | "propia" | "make" }
 export interface Descarte { red: string | null; motivo: string }
 export interface Decision { destinos: Destino[]; descartes: Descarte[] }
 
@@ -36,7 +37,12 @@ export function formaDe(formato: string | null): Forma | null {
 const DIRECTO: Record<string, Forma[]> = {
   instagram: ["foto", "carrusel", "video", "story"],
   facebook: ["texto", "foto", "carrusel", "video"],
+  // Estas tres, solo si el cliente las tiene elegidas en su ficha.
+  linkedin: ["texto", "foto", "carrusel", "video"],
+  google: ["texto", "foto"],
+  youtube: ["video"],
 };
+const DE_META = ["instagram", "facebook"];
 /** Puro. Lo que el escenario de Make de un cliente sabe publicar (plantilla 1670709). */
 const MAKE: Record<string, Forma[]> = {
   instagram: ["foto", "carrusel", "video"],
@@ -51,9 +57,9 @@ const MAKE: Record<string, Forma[]> = {
 
 /**
  * Puro. Qué sale y qué no, con el motivo de cada descarte. Las compuertas son las del despachador (aprobado, copy,
- * pieza) más las que Make aplicaba sin avisar: red sin rama, tipo sin rama.
+ * pieza) más las que Make aplicaba sin avisar: red sin rama, tipo sin rama. `elegidas`: las redes propias de su ficha.
  */
-export function decidirDespacho(p: { redes: string[]; formato: string | null; aprobacion: string | null; copy: string | null; piezaLink: string | null; tareaId?: string }, modo: Modo): Decision {
+export function decidirDespacho(p: { redes: string[]; formato: string | null; aprobacion: string | null; copy: string | null; piezaLink: string | null; tareaId?: string }, modo: Modo, elegidas: string[] = []): Decision {
   const todo = (motivo: string): Decision => ({ destinos: [], descartes: [{ red: null, motivo }] });
   if (!/aprobad/i.test(p.aprobacion ?? "")) return todo("No estaba aprobado a la hora de salir.");
   const forma = formaDe(p.formato);
@@ -64,7 +70,7 @@ export function decidirDespacho(p: { redes: string[]; formato: string | null; ap
   const d: Decision = { destinos: [], descartes: [] };
   for (const red of p.redes) {
     const k = red.toLowerCase();
-    if (modo === "directo" && DIRECTO[k]?.includes(forma)) d.destinos.push({ red, forma, via: "meta" });
+    if (modo === "directo" && DIRECTO[k]?.includes(forma) && (DE_META.includes(k) || elegidas.includes(k))) d.destinos.push({ red, forma, via: DE_META.includes(k) ? "meta" : "propia" });
     // Make saca el copy de la tarea de ClickUp: un posteo que solo vive acá (id «os-…») no puede ir por Make.
     else if (MAKE[k]?.includes(forma) && p.tareaId?.startsWith("os-")) d.descartes.push({ red, motivo: `${red} sale por Make, y Make necesita la tarea en ClickUp: este posteo no está allá.` });
     else if (MAKE[k]?.includes(forma)) d.destinos.push({ red, forma, via: "make" });
@@ -109,8 +115,9 @@ async function enviarAMake(cliente: string, tareaId: string, destinos: Destino[]
 }
 
 /** Decide y, según el modo, ejecuta un posteo. Devuelve el estado y el resultado por red. */
-async function ejecutar(db: Db, c: { id: string; name: string }, p: typeof calendarioPosteos.$inferSelect, modo: Modo, vencido: boolean) {
-  const decision = decidirDespacho(p, modo);
+async function ejecutar(db: Db, c: { id: string; name: string; metadata: unknown }, p: typeof calendarioPosteos.$inferSelect, modo: Modo, vencido: boolean) {
+  const { dondePublica, publicarEnRedes } = await import("./publicar-redes.js");
+  const decision = decidirDespacho(p, modo, Object.keys(dondePublica(c.metadata)));
   if (modo === "sombra") return { decision, estado: "sombra", resultado: null };
   if (vencido) return { decision, estado: "descartado", resultado: { motivo: "Se pasó la hora sin despacharse (el servidor no estaba corriendo o el posteo se cargó tarde)." } };
   if (!decision.destinos.length) return { decision, estado: "descartado", resultado: null };
@@ -125,8 +132,10 @@ async function ejecutar(db: Db, c: { id: string; name: string }, p: typeof calen
     const { publicarEnMeta } = await import("./publicar-meta.js");
     Object.assign(resultado, await publicarEnMeta(db, c.id, aMeta, { copy: p.copy ?? "", piezaLink: p.piezaLink, largo: /largo/i.test(p.formato ?? "") }));
   }
+  const propias = decision.destinos.filter((d) => d.via === "propia");
+  if (propias.length) Object.assign(resultado, await publicarEnRedes(db, c.metadata, propias, { copy: p.copy ?? "", piezaLink: p.piezaLink }));
   const oks = Object.values(resultado).filter((r) => (r as { ok: boolean }).ok).length;
-  const soloMake = aMeta.length === 0;
+  const soloMake = aMeta.length + propias.length === 0;
   return { decision, estado: oks === 0 ? "fallo" : oks < decision.destinos.length ? "parcial" : soloMake ? "enviado" : "publicado", resultado };
 }
 

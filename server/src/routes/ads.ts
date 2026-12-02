@@ -238,7 +238,8 @@ export function adsRoutes(db: Db): Router {
     if (platform && isKnownAdsPlatform(platform)) {
       conditions.push(eq(adsConnections.platform, platform));
     }
-    const rows = await db.select().from(adsConnections).where(and(...conditions));
+    // Las de publicar (LinkedIn, Google, YouTube) no son de anuncios: se ven en Despacho de posteos.
+    const rows = (await db.select().from(adsConnections).where(and(...conditions))).filter((r) => !r.platform.startsWith("publicar_"));
     res.json({ connections: rows.map(toPublicConnection) });
   });
 
@@ -750,6 +751,17 @@ export function adsRoutes(db: Db): Router {
       url.searchParams.set("state", encodeState({ companyId, platform }));
       return res.redirect(url.toString());
     }
+    // Permiso para publicar en LinkedIn, en las fichas de Google o en un canal de YouTube (publicar-redes.ts).
+    if (platform.startsWith("publicar_")) {
+      assertAdminEmpresa(req);
+      const companyId = String(req.query.companyId ?? "");
+      if (!companyId) throw badRequest("companyId is required");
+      assertCompanyAccess(req, companyId);
+      const { esRedPropia, urlParaConectar } = await import("../services/publicar-redes.js");
+      const red = platform.slice("publicar_".length);
+      if (!esRedPropia(red)) throw badRequest(`red desconocida: ${red}`);
+      return res.redirect(await urlParaConectar(red, companyId).catch((e) => { throw unprocessable(e instanceof Error ? e.message : String(e)); }));
+    }
     if (!isKnownAdsPlatform(platform) || platform === "meta") {
       // Meta uses the legacy /api/meta/oauth/start route for now.
       throw badRequest(`unsupported platform for this route: ${platform}`);
@@ -802,6 +814,14 @@ export function adsRoutes(db: Db): Router {
     const state = decodeState<{ companyId?: string; label?: string; platform?: string }>(stateRaw);
     if (!state || !state.platform) {
       return oauthFailRedirect(res, "ads", "Estado de OAuth inválido.");
+    }
+    if (state.platform.startsWith("publicar_")) {
+      const volver = (clave: "conectado" | "error", texto: string) => res.redirect(`${panelUrl()}/contenido/despacho?${clave}=${encodeURIComponent(texto.slice(0, 240))}`);
+      const { guardarConexion, leerEstado } = await import("../services/publicar-redes.js");
+      const e = leerEstado(state);
+      if (!e) return volver("error", "El pedido de conexión venció. Volvé a tocar Conectar.");
+      if (errorParam || !code) return volver("error", errorDesc || errorParam || "No se dio el permiso.");
+      return guardarConexion(db, e.red, e.companyId, code).then((cuenta) => volver("conectado", cuenta), (x) => volver("error", x instanceof Error ? x.message : String(x)));
     }
     if (state.platform === "google_web") {
       if (errorParam || !code || !state.companyId) return oauthFailRedirect(res, "google_web", errorDesc || errorParam || "Google no devolvió el código.");
@@ -4604,6 +4624,57 @@ export function adsRoutes(db: Db): Router {
     const { compararSombra } = await import("../services/despacho.js");
     const filas = await compararSombra(db, Math.min(90, Math.max(1, Number(req.query.dias) || 14)));
     res.json({ total: filas.length, difieren: filas.filter((f) => f.difiere).length, filas });
+  });
+
+  // GET /ops/publicar?companyId= — qué redes puede publicar LMTM-OS por cada cliente, preguntándole a cada red y sin publicar nada.
+  // Es lo que se mira antes de pasar un cliente a «directo».
+  router.get("/ops/publicar", async (req, res) => {
+    assertAdminEmpresa(req);
+    const companyId = String(req.query.companyId ?? "");
+    assertCompanyAccess(req, companyId);
+    const { permisosDeMeta } = await import("../services/publicar-meta.js");
+    const { appLista, dondePublica, REDES_PROPIAS } = await import("../services/publicar-redes.js");
+    const { modoDe } = await import("../services/despacho.js");
+    const activos = await db.select({ id: clients.id, slug: clients.slug, name: clients.name, metadata: clients.metadata }).from(clients).where(eq(clients.status, "active")).orderBy(clients.name);
+    const conexiones = await db.select({ id: adsConnections.id, platform: adsConnections.platform, label: adsConnections.label, status: adsConnections.status, error: adsConnections.lastError })
+      .from(adsConnections).where(and(eq(adsConnections.companyId, companyId), inArray(adsConnections.platform, REDES_PROPIAS.map((r) => `publicar_${r}`))));
+    const vistos = new Map();
+    const filas: unknown[] = [];
+    for (let i = 0; i < activos.length; i += 6) {
+      filas.push(...await Promise.all(activos.slice(i, i + 6).map(async (c) => ({
+        id: c.id, slug: c.slug, nombre: c.name.trim(), modo: modoDe(c.metadata), ...(await permisosDeMeta(db, c.id, vistos)), propias: dondePublica(c.metadata),
+      }))));
+    }
+    res.json({ redes: REDES_PROPIAS.map((red) => ({ red, appLista: appLista(red), conexiones: conexiones.filter((x) => x.platform === `publicar_${red}`).map(({ platform: _p, ...x }) => x) })), clientes: filas });
+  });
+  // GET /ops/publicar/destinos?companyId=&red=linkedin — las páginas, fichas o canales que se pueden elegir.
+  router.get("/ops/publicar/destinos", async (req, res) => {
+    assertAdminEmpresa(req);
+    const companyId = String(req.query.companyId ?? "");
+    assertCompanyAccess(req, companyId);
+    const { destinosPosibles, esRedPropia } = await import("../services/publicar-redes.js");
+    if (!esRedPropia(req.query.red)) return res.status(400).json({ error: "red tiene que ser linkedin, google o youtube" });
+    res.json(await destinosPosibles(db, companyId, req.query.red));
+  });
+  // PUT /clients/:id/publicar/:red { conexion, id } | { id: null } — en qué página, ficha o canal publica ese cliente.
+  router.put("/clients/:id/publicar/:red", async (req, res) => {
+    assertAdminEmpresa(req);
+    const c = await resolveClient(String(req.params.id), db);
+    const companyId = c && await resolveCompanyId(db, c.id);
+    const { destinosPosibles, esRedPropia } = await import("../services/publicar-redes.js");
+    const red = req.params.red;
+    if (!c || !companyId) return res.status(404).json({ error: "client not found" });
+    if (!esRedPropia(red)) return res.status(400).json({ error: "red tiene que ser linkedin, google o youtube" });
+    const { conexion, id } = (req.body ?? {}) as { conexion?: unknown; id?: unknown };
+    // Se guarda solo algo que esa conexión alcanza de verdad: un id escrito a mano publicaría en cualquier lado.
+    const d = id === null ? null : (await destinosPosibles(db, companyId, red)).destinos.find((x) => x.conexion === conexion && x.id === id);
+    if (d === undefined) return res.status(422).json({ error: "Esa página no está entre las que administra la conexión." });
+    const valor = d ? JSON.stringify({ [red]: { conexion: d.conexion, id: d.id, nombre: d.nombre } }) : "{}";
+    await db.update(clients).set({
+      metadata: sql`jsonb_set(coalesce(${clients.metadata}, '{}'::jsonb), '{publicarEn}', (coalesce(${clients.metadata}->'publicarEn', '{}'::jsonb) - ${red}::text) || ${valor}::jsonb)`,
+      updatedAt: new Date(),
+    }).where(eq(clients.id, c.id));
+    res.json({ ok: true, red, nombre: d?.nombre ?? null });
   });
 
   // POST /ops/content/feedback/run — Super Redes feedback pass now (what the
