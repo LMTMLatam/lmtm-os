@@ -1106,7 +1106,8 @@ async function getProtectedMemberReason(
 
   const actorRole = opts?.actorRole ?? await resolveActorHumanRole(req, access, companyId);
   if (!actorRole) return "Only active company members can remove users.";
-  if (humanRoleRank[targetRole] >= humanRoleRank[actorRole]) {
+  // El admin de instancia sí puede bajar a un Owner: si no, subir a alguien no tenía vuelta atrás.
+  if (!req.actor.isInstanceAdmin && humanRoleRank[targetRole] >= humanRoleRank[actorRole]) {
     return "You can only remove users below your company role.";
   }
 
