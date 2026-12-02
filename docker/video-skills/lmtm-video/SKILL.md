@@ -183,6 +183,8 @@ pantalla completa, música y cierre. Es el estándar para lo filmado desde el 01
    tinta (la que se lee sobre esa toma).
 5. `node $P/armar.mjs guion.json --render` y entregá el `FINAL` con `lmtmVideoEntregar`, una entrega por reel. Para
    varios, en un solo comando: `for d in /tmp/videos/<cliente>-<jornada>-*/; do node $P/armar.mjs "$d/guion.json" --render; done`.
+6. **El editable sale solo:** al entregar, el servidor arma el proyecto para Premiere y DaVinci (cortes sobre los crudos del
+   NAS, voz, música y gráfica en pistas separadas, `.srt`) y lo deja en Drive. No lo armes vos ni lo esperes.
 
 **Nada inventado:** cada número, precio o dato de una tarjeta o inserto sale de la guía o del pedido. Si no está, no va.
 

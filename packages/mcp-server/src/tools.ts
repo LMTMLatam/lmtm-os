@@ -1440,8 +1440,10 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
       "PASALE al Editor de video una carpeta de CRUDOS filmados del NAS para que los deje editados y listos para redes (tomas, silencios, zooms, subtítulos, motion, según los tipos de video del cliente). Crea la tarea y lo despierta; las piezas quedan para validar.",
       z.object({
         cliente: z.string().min(1).describe("Nombre (aunque sea parcial) o id"),
-        ruta: z.string().min(1).describe("Carpeta del NAS con los crudos (de lmtmNasBuscar o lmtmNasListar)"),
+        ruta: z.string().min(1).describe("Carpeta del NAS con los crudos (de lmtmNasBuscar o lmtmNasListar). Varias: una por línea"),
         pedido: z.string().optional().describe("Qué se quiere, si hay algo puntual"),
+        guion: z.string().optional().describe("El guion, si hay: una frase por línea; --- entre un video y el siguiente. Se cruza con lo grabado y avisa lo que falta"),
+        completar: z.boolean().optional().describe("true SOLO si puede usar otro material del cliente además de esas carpetas; por defecto usa solo esos crudos"),
       }),
       async (p) => client.requestJson("POST", "/agent-tools/execute", { body: { tool: "encargar_al_editor", parameters: p } }),
     ),

@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { nombresLocales } from "./editor-pedido.js";
 
 const NAS_URL = () => (process.env.NAS_URL?.trim() || "http://100.106.250.26:5000").replace(/\/+$/, "");
 const PROXY = () => process.env.NAS_PROXY?.trim() || "127.0.0.1:1055";
@@ -19,10 +20,21 @@ export function nasConfigurado(): string | null {
   return null;
 }
 
-/** Ruta del NAS normalizada: siempre empieza con /, sin «..» ni barras invertidas. */
+/**
+ * Ruta del NAS normalizada: siempre empieza con /, sin «..» ni barras invertidas. Acepta la ruta como la copia una PC de
+ * la oficina (02/12): con comillas, \\lmtmnas\LMTM\Clientes\X, Z:\Clientes\X, smb://… o /Volumes/… de una Mac.
+ */
 export function rutaNas(ruta: unknown): string | null {
-  const r = String(ruta ?? "").trim().replace(/\\/g, "/");
+  let r = String(ruta ?? "").trim().replace(/^["'«](.*)["'»]$/s, "$1").trim();
+  if (/^(file|smb|afp):/i.test(r)) try { r = decodeURIComponent(r); } catch { /* no venía escapada */ }
+  r = r.replace(/\\/g, "/");
   if (!r || r.split("/").some((s) => s === "..")) return null;
+  const partes = r.split("/").filter(Boolean);
+  const i = partes.findIndex((s) => s.toLowerCase() === "clientes");
+  const dePC = /^([a-z]:|(file|smb|afp):|\/\/|\/Volumes\/)/i.test(r);
+  if (i >= 0 && (dePC || i === 0 || (i === 1 && partes[0].toLowerCase() === "lmtm"))) {
+    return ["", "LMTM", "Clientes", ...partes.slice(i + 1)].join("/");
+  }
   return "/" + r.replace(/^\/+/, "");
 }
 
@@ -146,8 +158,18 @@ export function abrirNas(ruta: string, range?: string) {
   return pedir("GET", ruta, range ? { Range: range } : {});
 }
 
+/** De dónde salió cada archivo de una carpeta: el editable de Premiere y DaVinci apunta al original (origen_nas en vtool). */
+function origenes(destino: string): Record<string, string> {
+  try { return JSON.parse(fs.readFileSync(path.join(destino, ".nas.json"), "utf8")) as Record<string, string>; } catch { return {}; }
+}
+
 /** Baja un archivo del NAS a `destino` (carpeta). Devuelve la ruta local. */
-export async function bajarNas(ruta: string, destino: string, topeBytes = 3e9): Promise<string> {
+export async function bajarNas(ruta: string, destino: string, topeBytes = 3e9, nombre?: string): Promise<string> {
+  if (!nombre) {
+    // Dos tarjetas de la misma cámara traen las dos un C0001: la segunda pisaba a la primera.
+    const otros = Object.entries(origenes(destino)).filter(([, r]) => r !== ruta).map(([n, r]) => ({ nombre: n, ruta: r }));
+    nombre = nombresLocales([...otros, { nombre: ruta.split("/").pop() ?? "", ruta }]).get(ruta);
+  }
   const res = await pedir("GET", ruta);
   if (res.statusCode !== 200) {
     res.resume();
@@ -159,7 +181,8 @@ export async function bajarNas(ruta: string, destino: string, topeBytes = 3e9): 
     throw new Error(`${ruta} pesa ${Math.round(largo / 1e6)} MB (más de ${topeBytes / 1e6} MB)`);
   }
   fs.mkdirSync(destino, { recursive: true });
-  const local = path.join(destino, (ruta.split("/").pop() || "archivo").replace(/[\\/:*?"<>|]/g, "-"));
+  const local = path.join(destino, (nombre || "archivo").replace(/[\\/:*?"<>|]/g, "-"));
   await pipeline(res, fs.createWriteStream(local));
+  fs.writeFileSync(path.join(destino, ".nas.json"), JSON.stringify({ ...origenes(destino), [path.basename(local)]: ruta }));
   return local;
 }

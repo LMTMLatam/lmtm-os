@@ -20,11 +20,15 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { Db } from "@paperclipai/db";
 import { agentDeliverables, agents, clientBrand, clients, contenidoGastos, heartbeatRuns, issues } from "@paperclipai/db";
 import { and, eq, gte, sql } from "drizzle-orm";
+import type { EstadoEditable } from "./video-editable.js";
+import { descripcionDelPedido, fueraDelPedido, leerPedido, nombresLocales, REFERENCIAS, SOLO_ESOS, videosDeCrudos, type LimitesDelPedido, type PedidoEditor } from "./editor-pedido.js";
 
 const run = promisify(execFile);
 
@@ -297,11 +301,23 @@ async function tareaDeCorrida(db: Db, runId: string | undefined): Promise<{ piez
   return { pieza: f?.identifier ?? null, clientId: f?.clientId ?? null };
 }
 
+/** Las carpetas, el guion y las referencias del pedido que está haciendo el Editor; null si la corrida no es de un pedido. */
+async function pedidoDeCorrida(db: Db, runId: string | undefined): Promise<LimitesDelPedido | null> {
+  if (!runId) return null;
+  const [f] = await db.select({ description: issues.description })
+    .from(heartbeatRuns)
+    .innerJoin(issues, sql`${issues.id}::text = ${heartbeatRuns.contextSnapshot}->>'issueId'`)
+    .where(eq(heartbeatRuns.id, runId))
+    .limit(1);
+  return leerPedido(f?.description);
+}
+
 // ── render ───────────────────────────────────────────────────────────────────
 
-async function renderizar(proyecto: string, calidad: string): Promise<string> {
+/** El archivo renderizado. mov = ProRes con transparencia (la capa de gráfica del editable). */
+export async function renderizarArchivo(proyecto: string, calidad: string, formato: "mp4" | "mov" = "mp4"): Promise<string> {
   if (!fs.existsSync(path.join(proyecto, "index.html"))) throw new Error("el proyecto no tiene index.html");
-  const salida = path.join(proyecto, "renders", `render-${Date.now()}.mp4`);
+  const salida = path.join(proyecto, "renders", `render-${Date.now()}.${formato}`);
   fs.mkdirSync(path.dirname(salida), { recursive: true });
   const url = process.env.LMTM_RENDER_URL?.trim();
   if (url) {
@@ -312,7 +328,7 @@ async function renderizar(proyecto: string, calidad: string): Promise<string> {
       const mb = fs.statSync(tar).size / 1e6;
       let r: Response;
       try {
-        r = await fetch(`${url.replace(/\/$/, "")}/render?calidad=${calidad}`, {
+        r = await fetch(`${url.replace(/\/$/, "")}/render?calidad=${calidad}&formato=${formato}`, {
           method: "POST",
           headers: { "x-render-token": process.env.LMTM_RENDER_TOKEN ?? "", "content-type": "application/gzip" },
           body: fs.readFileSync(tar),
@@ -325,7 +341,8 @@ async function renderizar(proyecto: string, calidad: string): Promise<string> {
         throw new Error(`no se pudo llegar al servicio de render: ${detalle}`);
       }
       if (!r.ok) throw new Error(`servicio de render ${r.status}: ${(await r.text()).slice(0, 3000)}`);
-      fs.writeFileSync(salida, Buffer.from(await r.arrayBuffer()));
+      if (!r.body) throw new Error("el servicio de render no devolvió el video");
+      await pipeline(Readable.fromWeb(r.body as never), fs.createWriteStream(salida)); // el .mov pesa cientos de MB
     } finally {
       fs.rmSync(tar, { force: true });
     }
@@ -334,11 +351,16 @@ async function renderizar(proyecto: string, calidad: string): Promise<string> {
     // Workers fijos y taskset: HyperFrames y ffmpeg dimensionan con los CPU de la
     // máquina, no los del contenedor, y fallaban con «Resource temporarily unavailable».
     const cpus = Math.max(1, Number(process.env.LMTM_RENDER_CPUS) || 2);
-    await run("taskset", ["-c", `0-${cpus - 1}`, "hyperframes", "render", "--quality", calidad, "--workers", process.env.LMTM_RENDER_WORKERS || "2", "--output", salida], {
+    await run("taskset", ["-c", `0-${cpus - 1}`, "hyperframes", "render", "--quality", calidad, "--workers", process.env.LMTM_RENDER_WORKERS || "2", "--format", formato, "--output", salida], {
       cwd: proyecto, timeout: 25 * 60_000, maxBuffer: 1 << 24,
       env: { ...process.env, PATH: `${NODE22}:${process.env.PATH}`, HYPERFRAMES_NO_TELEMETRY: "1", HYPERFRAMES_NO_UPDATE_CHECK: "1" },
     });
   }
+  return salida;
+}
+
+async function renderizar(proyecto: string, calidad: string): Promise<string> {
+  const salida = await renderizarArchivo(proyecto, calidad);
   const d = await duracion(salida);
   if (!d) throw new Error("el render no dejó un video válido");
   try { guardarProyecto(salida, true); } catch (e) { console.warn("[video] no se pudo guardar el borrador:", e instanceof Error ? e.message : e); }
@@ -462,10 +484,12 @@ export const VIDEO_TOOLS: ToolDef[] = [
   }, ["ruta"]),
   def("encargar_al_editor", "PASALE al Editor de video una carpeta de CRUDOS filmados (NAS) para que los deje editados y listos para redes: corta tomas y silencios, zooms, subtítulos, motion, según los tipos de video del cliente. Crea la tarea, lo despierta y devuelve el número. Las piezas quedan para que una persona las valide.", {
     cliente: { type: "string", description: "Nombre (aunque sea parcial) o id." },
-    ruta: { type: "string", description: "Carpeta del NAS con los crudos (de nas_buscar o nas_listar)." },
+    ruta: { type: "string", description: "Carpeta del NAS con los crudos (de nas_buscar o nas_listar). Varias: una por línea." },
     pedido: { type: "string", description: "Qué se quiere, si hay algo puntual (piezas, tipo, producto). Puede ir vacío." },
+    guion: { type: "string", description: "El guion, si hay: una frase por línea; --- entre un video y el siguiente. Se cruza con lo grabado y lo que falta se avisa." },
+    completar: { type: "boolean", description: "true SOLO si puede usar otro material del cliente además de esas carpetas. Por defecto usa solo esos crudos." },
   }, ["cliente", "ruta"]),
-  def("crudos_preparar", "PREPARA una carpeta de CRUDOS del NAS para editar, en segundo plano (devuelve un id para video_estado; una jornada tarda 10–40 min): baja los videos de a uno (sin subcarpetas, hasta 40) a <carpeta>/fuente, describe qué se ve en cada uno (momentos con su segundo, si alguien habla a cámara) y en los que hablan arma las tomas (vtool tomas). Deja <carpeta>/INVENTARIO.md: leé ESE archivo en vez de mirar video por video.", {
+  def("crudos_preparar", "PREPARA una carpeta de CRUDOS del NAS para editar, en segundo plano (devuelve un id para video_estado; una jornada tarda 10–40 min): baja los videos de a uno (con subcarpetas, hasta 40) a <carpeta>/fuente, describe qué se ve en cada uno (momentos con su segundo, si alguien habla a cámara) y en los que hablan arma las tomas (vtool tomas). Deja <carpeta>/INVENTARIO.md: leé ESE archivo en vez de mirar video por video.", {
     ruta: { type: "string", description: "Carpeta del NAS con los crudos (de nas_listar o nas_buscar)." },
     carpeta: { type: "string", description: `Carpeta de trabajo bajo ${RAIZ}/ (ej. ${RAIZ}/<cliente>-<fecha>)` },
     para: { type: "string", description: "Qué se quiere sacar de la jornada (ayuda a describir mejor)." },
@@ -572,30 +596,35 @@ export function originalDeProxy(nombre: string): string | null {
   return m ? `${m[1]}${m[2]}` : null;
 }
 
-/** Una carpeta de crudos del NAS → INVENTARIO.md: qué se ve en cada video y, en los que alguien habla, sus tomas. */
-async function prepararCrudos(ruta: string, carpeta: string, para: string): Promise<string> {
+/** Cuántos crudos se miran en un pedido: los originales pesan; los proxies de Sony, no. */
+export const topeDeCrudos = (items: Array<{ ruta: string }>) => (items.length && items.every((i) => /\/M4ROOT\/SUB\//i.test(i.ruta)) ? 120 : 40);
+
+/**
+ * Las carpetas de crudos del pedido → INVENTARIO.md: qué se ve en cada video, las tomas de los que hablan, qué toma le
+ * toca a cada línea del guion (si lo mandaron) y qué muestran los archivos de referencia.
+ */
+async function prepararCrudos(rutas: string[], carpeta: string, para: string, limites: LimitesDelPedido | null): Promise<string> {
   const nas = await import("./nas.js");
   const fuente = path.join(carpeta, "fuente");
-  const esVideo = (i: { carpeta: boolean; nombre: string }) => !i.carpeta && /\.(mp4|mov|mxf|m4v|mts|avi|mkv)$/i.test(i.nombre);
   // Cámaras Sony: al lado de M4ROOT/CLIP está M4ROOT/SUB con proxies livianos (una jornada de BRACHETTA: 92 GB en CLIP,
   // 3,6 GB en SUB). Se inventaría con los proxies y se baja después el original de cada toma que se use.
-  let origen = ruta;
-  if (/\/M4ROOT\/CLIP\/?$/i.test(ruta)) {
-    const sub = ruta.replace(/\/CLIP\/?$/i, "/SUB");
-    try { if ((await nas.listarNas(sub)).some(esVideo)) origen = sub; } catch { /* sin SUB: van los originales */ }
-  }
-  const proxies = origen !== ruta;
-  const items = (await nas.listarNas(origen)).filter(esVideo).slice(0, proxies ? 120 : 40);
-  if (!items.length) throw new Error(`${ruta}: no hay videos (no entra a subcarpetas: pasá la carpeta de los crudos)`);
+  const encontrados: Awaited<ReturnType<typeof videosDeCrudos>> = [];
+  for (const r of rutas) encontrados.push(...await videosDeCrudos(r, nas.listarNas));
+  const todos = [...new Map(encontrados.map((i) => [i.ruta, i])).values()];
+  if (!todos.length) throw new Error(`no hay videos en ${rutas.join(" ni en ")}`);
+  const proxies = todos.filter((i) => /\/M4ROOT\/SUB\//i.test(i.ruta));
+  const items = todos.slice(0, topeDeCrudos(todos));
+  const locales = nombresLocales(items);
   const faltan: string[] = [];
   // shortcut: baja los archivos enteros; si las jornadas pasan el disco libre, render por tramos leyendo del NAS (Range).
   let libre = Infinity;
   try { const s = fs.statfsSync(RAIZ); libre = s.bavail * s.bsize; } catch { /* sin dato: se intenta igual */ }
   for (const i of items) { // de a uno: el disco del contenedor no es para una jornada entera de golpe
-    if (!fs.existsSync(path.join(fuente, i.nombre)) && (i.mb ?? 0) * 1e6 * 1.3 > libre) { faltan.push(`${i.nombre}: no entra en el disco (${i.mb} MB)`); continue; }
+    const local = path.join(fuente, locales.get(i.ruta)!);
+    if (!fs.existsSync(local) && (i.mb ?? 0) * 1e6 * 1.3 > libre) { faltan.push(`${i.ruta}: no entra en el disco (${i.mb} MB)`); continue; }
     if (Number.isFinite(libre)) libre -= (i.mb ?? 0) * 1e6;
-    if (fs.existsSync(path.join(fuente, i.nombre))) continue;
-    try { await nas.bajarNas(i.ruta, fuente, 3e9); } catch (e) { faltan.push(`${i.nombre}: ${e instanceof Error ? e.message : String(e)}`); }
+    if (fs.existsSync(local)) continue;
+    try { await nas.bajarNas(i.ruta, fuente, 3e9, locales.get(i.ruta)); } catch (e) { faltan.push(`${i.nombre}: ${e instanceof Error ? e.message : String(e)}`); }
   }
   let descripcion = "";
   for (let i = 0; i < Math.ceil(items.length / 40); i++) descripcion = await describirMaterial(fuente, para); // describe 40 por vez (caché)
@@ -610,12 +639,49 @@ async function prepararCrudos(ruta: string, carpeta: string, para: string): Prom
       tomas.push(`### ${f}\n(no se pudieron armar las tomas: ${e instanceof Error ? e.message.slice(0, 200) : String(e)})`);
     }
   }
+  // El guion contra lo grabado, sin editar: qué toma le toca a cada línea y cuáles faltan (02/12).
+  let cruce = "";
+  if (limites?.guion) {
+    const guion = path.join(carpeta, "guion-pedido.txt");
+    fs.writeFileSync(guion, limites.guion);
+    // Sin nadie a cámara puede haber igual una voz grabada: con pocos videos se escuchan todos.
+    const aCruzar = conVoz.length ? conVoz : items.length <= 15 ? [...locales.values()] : [];
+    try {
+      if (!aCruzar.length) throw new Error("en ninguno habla alguien a cámara");
+      const { stdout } = await run("vtool", ["jornada", fuente, "--guion", guion, "--plan", ...aCruzar], { timeout: 900_000, maxBuffer: 20e6 });
+      cruce = stdout.trim().split("\n").filter((l) => !/^Transcribiendo/.test(l)).join("\n");
+    } catch (e) {
+      cruce = `(no se pudo cruzar por voz: ${e instanceof Error ? e.message.slice(0, 300) : String(e)}. Cruzalo con «Qué se ve en cada uno».)`;
+    }
+  }
+  // Lo que subieron como referencia (estilo, música, tipografía): aparte de los crudos.
+  let referencias = "";
+  if (limites?.referencias) {
+    const destino = path.join(carpeta, "referencias");
+    fs.mkdirSync(destino, { recursive: true });
+    const perdidos: string[] = [];
+    for (const a of limites.referencias.archivos) {
+      try { fs.copyFileSync(path.join(REFERENCIAS, limites.referencias.grupo, path.basename(a)), path.join(destino, path.basename(a))); }
+      catch { perdidos.push(a); }
+    }
+    referencias = [
+      (await describirMaterial(destino, "").catch((e) => `(sin describir: ${e instanceof Error ? e.message : String(e)})`)).replace(/\nEn guion\.json:.*$/m, ""),
+      ...limites.referencias.archivos.filter((a) => /\.(mp3|wav|m4a|aac|ogg)$/i.test(a)).map((a) => `${path.join(destino, a)} · audio (sirve en musica.archivo)`),
+      ...limites.referencias.archivos.filter((a) => /\.(ttf|otf|woff2?)$/i.test(a)).map((a) => `${path.join(destino, a)} · tipografía de la marca`),
+      ...(perdidos.length ? [`Ya no están en el servidor: ${perdidos.join(", ")}`] : []),
+    ].join("\n");
+  }
   const gb = items.reduce((s, i) => s + (i.mb ?? 0), 0) / 1000;
   const md = path.join(carpeta, "INVENTARIO.md");
+  const renombrados = items.filter((i) => locales.get(i.ruta) !== i.nombre);
   fs.writeFileSync(md, [
-    `# Inventario de crudos`, ``, `NAS: ${ruta} · ${items.length} videos · ${gb.toFixed(1)} GB · ${conVoz.length} con alguien hablando a cámara`,
+    `# Inventario de crudos`, ``, `NAS: ${rutas.join(" · ")} · ${items.length} videos · ${gb.toFixed(1)} GB · ${conVoz.length} con alguien hablando a cámara`,
     para ? `Para: ${para}` : "",
-    proxies ? `\n**Inventariado con los PROXIES livianos de la cámara (${origen}).** Mismos tiempos que el original: para editar, bajá con nas_bajar SOLO el original de cada toma elegida (${ruta}/<nombre sin el S03>, ej. C0001S03.MP4 → C0001.MP4) a ${fuente} y usá ese en vtool y en el render.` : "",
+    todos.length > items.length ? `\n**Hay ${todos.length} videos y se miraron los primeros ${items.length}:** los demás no están acá. Decilo en la tarea.` : "",
+    renombrados.length ? `\nMismo nombre en dos carpetas, se bajaron como: ${renombrados.map((i) => `${locales.get(i.ruta)} = ${i.ruta}`).join("; ")}` : "",
+    proxies.length ? `\n**Los de ${[...new Set(proxies.map((i) => path.posix.dirname(i.ruta)))].join(" y ")} son PROXIES livianos de la cámara.** Mismos tiempos que el original: para editar, bajá con nas_bajar SOLO el original de cada toma elegida (está en la carpeta CLIP de al lado, con el nombre sin el S03: C0001S03.MP4 → C0001.MP4) a ${fuente} y usá ese en vtool y en el render.` : "",
+    ...(cruce ? [``, `## Guion contra lo grabado`, `Qué toma se parece más a cada línea. Es por las palabras: confirmá que diga lo mismo.`, cruce] : []),
+    ...(referencias ? [``, `## Referencias del equipo (NO son crudos)`, referencias] : []),
     ``, `## Qué se ve en cada uno`, descripcion, ``,
     `## Tomas de los que hablan (vtool tomas: USA / SACA)`, tomas.join("\n\n") || "(ninguno habla a cámara)", ``,
     faltan.length ? `## No se pudieron bajar\n${faltan.join("\n")}` : "",
@@ -850,30 +916,62 @@ export async function encargarAlProductor(
   return { ok: true, mensaje: r.ya ? `Ese mismo pedido ya lo tiene el Productor de contenido (${r.identifier}).` : `Se lo pasé al Productor de contenido: ${r.identifier}. Cuando esté, los links quedan en esa tarea.` };
 }
 
-/** Plan 17/11: «en el cliente X, carpeta X, tenés los crudos de hoy: dejalos listos para redes». Tarea del Editor. */
-export async function encargarAlEditor(
+/**
+ * Lo que entra del panel o del conector: revisa que las carpetas existan y tengan videos ANTES de crear la tarea (una ruta
+ * mal copiada se descubría recién cuando el agente la abría). `rutas`: una por línea.
+ */
+export async function pedirAlEditor(
   db: Db,
-  p: { companyId: string; clientId: string; clienteNombre: string; ruta: string; pedido: string; aPedido?: boolean },
+  p: { companyId: string; clientId: string; clienteNombre: string; rutas: string; pedido: string; guion?: string; completar?: boolean; referencias?: PedidoEditor["referencias"]; aPedido?: boolean },
+): Promise<{ ok: boolean; mensaje: string }> {
+  const no = (mensaje: string) => ({ ok: false, mensaje });
+  const nas = await import("./nas.js");
+  const falta = nas.nasConfigurado();
+  if (falta) return no(falta);
+  const lineas = p.rutas.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lineas.length) return no("Falta la carpeta del NAS con los crudos.");
+  if (lineas.length > 10) return no("Son demasiadas carpetas para un pedido: hasta 10.");
+  if ((p.guion ?? "").length > 20_000) return no("El guion es demasiado largo (hasta 20.000 letras): partilo en dos pedidos.");
+  const rutas: string[] = [];
+  for (const l of lineas) {
+    const r = nas.rutaNas(l)?.replace(/\/+$/, "");
+    if (!r?.startsWith("/LMTM/") || r.includes("`")) return no(`«${l}» no es una carpeta del NAS. El Editor no ve tu PC: los crudos tienen que estar en el NAS, en LMTM/Clientes/<cliente>/… Pegá esa ruta (sirve como la copia el explorador de Windows).`);
+    if (!rutas.includes(r)) rutas.push(r);
+  }
+  const videos = new Set<string>();
+  const encontrados: Array<{ ruta: string }> = [];
+  for (const r of rutas) {
+    let v: Array<{ ruta: string }>;
+    try { v = await videosDeCrudos(r, nas.listarNas); }
+    catch (e) { return no(`${e instanceof Error ? e.message : String(e)}. Revisá la ruta: cuentan las mayúsculas y los acentos.`.replace(/^./, (x) => x.toUpperCase())); }
+    if (!v.length) return no(`En ${r} no hay videos, ni en sus subcarpetas.`);
+    for (const i of v) if (!videos.has(i.ruta)) { videos.add(i.ruta); encontrados.push(i); }
+  }
+  const tope = topeDeCrudos(encontrados);
+  const r = await encargarAlEditor(db, { ...p, rutas, pedido: p.pedido.slice(0, 4000) });
+  if (!r.ok) return r;
+  return { ok: true, mensaje: `${r.mensaje} ${videos.size > tope ? `Ojo: hay ${videos.size} videos y mira los primeros ${tope}; para el resto, pedilo aparte con su subcarpeta.` : `Son ${videos.size} ${videos.size === 1 ? "video" : "videos"}.`}` };
+}
+
+/** Plan 17/11: «en el cliente X, carpeta X, tenés los crudos de hoy: dejalos listos para redes». Tarea del Editor. */
+async function encargarAlEditor(
+  db: Db,
+  p: PedidoEditor & { companyId: string; aPedido?: boolean },
 ): Promise<{ ok: boolean; mensaje: string }> {
   const { createHash } = await import("node:crypto");
-  const huella = createHash("sha1").update(`${p.clientId}|${p.ruta}|${p.pedido.replace(/\s+/g, " ").trim().toLowerCase()}`).digest("hex").slice(0, 12);
-  const carpeta = p.ruta.replace(/\/+$/, "").split("/").pop() || "crudos";
+  const junto = (t = "") => t.replace(/\s+/g, " ").trim().toLowerCase();
+  const huella = createHash("sha1")
+    .update([p.clientId, ...p.rutas, junto(p.pedido), junto(p.guion), p.completar ? "completar" : "", ...(p.referencias?.archivos ?? [])].join("|"))
+    .digest("hex").slice(0, 12);
+  const carpeta = p.rutas[0].replace(/\/+$/, "").split("/").reverse().find((s) => s && !/^(crudos?|recursos|clip|sub|m4root|private|video)$/i.test(s)) || "crudos";
   const r = await crearTareaProductor(db, {
     companyId: p.companyId,
     clientId: p.clientId,
     agente: AGENTE_EDITOR,
     aPedido: p.aPedido,
     marca: `crudos:${huella}`,
-    titulo: `[${p.clienteNombre.toUpperCase()}] Editar crudos: ${carpeta}`.slice(0, 200),
-    descripcion: [
-      "Crudos para editar y dejar listos para redes.",
-      "",
-      `- Cliente: ${p.clienteNombre} (clientId \`${p.clientId}\`)`,
-      `- Carpeta del NAS: \`${p.ruta}\``,
-      "- Pedido, tal cual:",
-      "",
-      p.pedido || "(sin indicaciones: sacá las piezas que el material permita, según los tipos de video del cliente)",
-    ].join("\n"),
+    titulo: `[${p.clienteNombre.toUpperCase()}] Editar crudos: ${carpeta}${p.rutas.length > 1 ? ` y ${p.rutas.length - 1} más` : ""}`.slice(0, 200),
+    descripcion: descripcionDelPedido(p),
   });
   if (!r.ok) return { ok: false, mensaje: r.mensaje };
   return { ok: true, mensaje: r.ya ? `Esos crudos ya los tiene el Editor (${r.identifier}).` : `Se los pasé al Editor de video: ${r.identifier}. Las piezas quedan para validar en Producción.` };
@@ -1078,6 +1176,17 @@ function guardarProyecto(archivo: string, borrador = false): string | null {
   return destino;
 }
 
+/** Arma en segundo plano el proyecto de Premiere y DaVinci de un video entregado. No gasta créditos: es ffmpeg y el render. */
+export async function pedirEditable(db: Db, deliverableId: string): Promise<{ ok: boolean; mensaje: string }> {
+  const { armandoDeVerdad, entregarEditable, tieneEditable } = await import("./video-editable.js");
+  const [d] = await db.select({ metadata: agentDeliverables.metadata }).from(agentDeliverables).where(eq(agentDeliverables.id, deliverableId)).limit(1);
+  const m = (d?.metadata ?? {}) as { proyecto?: unknown; editable?: EstadoEditable };
+  if (!tieneEditable(m.proyecto)) return { ok: false, mensaje: "De este video no se puede: no es un reel filmado o ya no está guardado su proyecto (quedan los últimos 25)." };
+  if (armandoDeVerdad(m.editable)) return { ok: true, mensaje: "Ya se está armando. Tarda unos minutos." };
+  lanzar("editable", async () => JSON.stringify(await entregarEditable(db, deliverableId, (dir) => renderizarArchivo(dir, "delivery", "mov"))));
+  return { ok: true, mensaje: "Armando el proyecto para Premiere y DaVinci. Tarda unos minutos; el link aparece acá." };
+}
+
 /** Pedido de cambios del panel sobre un video entregado: tarea para el Productor con cómo retomarlo. */
 export async function pedirCambiosDeVideo(
   db: Db,
@@ -1160,6 +1269,14 @@ export async function ejecutarHerramientaVideo(
   try {
     if (tool === "video_estado") return await estadoDe(txt(p.id));
 
+    // Un pedido al Editor es con los crudos de sus carpetas, salvo que hayan dicho que puede completar (02/12).
+    const limites = ["crudos_preparar", "nas_bajar", "nas_buscar", "drive_bajar", "buscar_material"].includes(tool) ? await pedidoDeCorrida(db, ctx.runId) : null;
+    if (limites) {
+      const { rutaNas } = await import("./nas.js");
+      const no = fueraDelPedido(tool, { ruta: rutaNas(p.ruta), q: txt(p.q) }, limites);
+      if (no) return mal(no);
+    }
+
     if (tool === "buscar_material") {
       const { buscarMaterial } = await import("./material-visual.js");
       const tipo = ["foto", "video", "todo"].includes(txt(p.tipo)) ? (txt(p.tipo) as "foto" | "video" | "todo") : "todo";
@@ -1212,10 +1329,7 @@ Descargar (vence ${f.vence.toISOString()}): ${URL_BASE()}/api/public/archivo?t=$
       const { resolverCliente } = await import("./guia-contenido.js");
       const c = await resolverCliente(db, txt(p.cliente));
       if ("error" in c) return mal(c.error);
-      const { rutaNas } = await import("./nas.js");
-      const ruta = rutaNas(p.ruta);
-      if (!ruta || !ruta.startsWith("/LMTM/")) return mal("ruta: la carpeta del NAS con los crudos (empieza con /LMTM/)");
-      const r = await encargarAlEditor(db, { companyId: ctx.companyId, clientId: c.id, clienteNombre: c.name, ruta, pedido: txt(p.pedido).slice(0, 4000) });
+      const r = await pedirAlEditor(db, { companyId: ctx.companyId, clientId: c.id, clienteNombre: c.name, rutas: txt(p.ruta), pedido: txt(p.pedido), guion: txt(p.guion), completar: p.completar === true });
       return r.ok ? ok(r.mensaje) : mal(r.mensaje);
     }
 
@@ -1242,8 +1356,10 @@ Descargar (vence ${f.vence.toISOString()}): ${URL_BASE()}/api/public/archivo?t=$
       if (!ruta) return mal("ruta inválida (sin «..»)");
       const carpeta = rutaSegura(p.carpeta);
       if (!carpeta) return mal(`carpeta tiene que estar bajo ${RAIZ}/`);
-      const id = lanzar("crudos", () => prepararCrudos(ruta, carpeta, txt(p.para)));
-      return ok(`Preparando los crudos de ${ruta} en ${carpeta}. Consultá con video_estado id=${id}; cuando esté, leé ${path.join(carpeta, "INVENTARIO.md")}.`);
+      // Del pedido se preparan todas las carpetas juntas, aunque el agente nombre una.
+      const rutas = limites && fueraDelPedido(tool, { ruta }, { ...limites, solo: true }) === null ? limites.rutas : [ruta];
+      const id = lanzar("crudos", () => prepararCrudos(rutas, carpeta, txt(p.para), limites));
+      return ok(`Preparando los crudos de ${rutas.join(" y ")} en ${carpeta}. Consultá con video_estado id=${id}; cuando esté, leé ${path.join(carpeta, "INVENTARIO.md")}.`);
     }
 
     if (tool === "virales_buscar" || tool === "virales_autor" || tool === "virales_tendencias" || tool === "virales_bajar" || tool === "virales_fichar") {
@@ -1351,6 +1467,8 @@ Descargar (vence ${f.vence.toISOString()}): ${URL_BASE()}/api/public/archivo?t=$
       }
       if (!meta.ok) return mal(`Drive ${meta.status} al abrir el link`);
       const m = (await meta.json()) as F;
+      // Con un pedido cerrado a sus crudos, de Drive sale el logo (una imagen suelta) o un link que esté en el pedido.
+      if (limites?.solo && !m.mimeType.startsWith("image/") && !limites.texto.includes(id)) return mal(SOLO_ESOS);
       const tipo = txt(p.tipo) || "todo";
       const sirve = (mime: string) => (tipo !== "video" && mime.startsWith("image/")) || (tipo !== "foto" && mime.startsWith("video/"));
       let archivos: F[] = [];
@@ -1804,14 +1922,16 @@ Descargar (vence ${f.vence.toISOString()}): ${URL_BASE()}/api/public/archivo?t=$
       let proyecto: string | null = null;
       try { proyecto = guardarProyecto(archivo); } catch (err) { console.warn("[video] no se pudo guardar el proyecto:", err instanceof Error ? err.message : err); }
       const { pieza: piezaCorrida } = await tareaDeCorrida(db, ctx.runId);
-      await db.insert(agentDeliverables).values({
+      const [entregada] = await db.insert(agentDeliverables).values({
         companyId: ctx.companyId, clientId: c.id, agentId: ctx.agentId || null, kind: "video",
         title: `Video: ${titulo}`.slice(0, 200), content: txt(p.guion) || titulo, url: e.driveLink,
         metadata: { via: "productor-video", archivo, duracion: await duracion(archivo), issueRef: txt(p.issueId) || null, taskId: clickupTaskId ?? null, pieza: piezaCorrida, proyecto, reemplaza: txt(p.reemplaza) || null, ...(plantilla ? { plantilla } : {}), ...fichaDeProyecto(archivo), revision: calidad.revisionParaPieza(rev, txt(p.sinRevision)) },
-      });
+      }).returning({ id: agentDeliverables.id });
+      // El proyecto para Premiere y DaVinci sale aparte: si falla, el video ya está entregado.
+      const editable = entregada ? await pedirEditable(db, entregada.id) : null;
       if (clickupTaskId) await avisarEnClickUp(clickupTaskId, `🎬 Video listo (Productor de contenido): ${e.driveLink}\n\n${calidad.lineaDeRevision(rev, txt(p.sinRevision))}\n\n${txt(p.guion).slice(0, 1500)}`, true);
       const enlace = e.enlace ? (e.enlace.ok ? " Quedó en «Enlace de publicación» de la tarea." : ` No se pudo cargar en la tarea: ${e.enlace.motivo}.`) : "";
-      return ok(`Entregado en Drive (Super Redes/${c.name}/VIDEOS): ${e.driveLink}.${enlace} ${calidad.lineaDeRevision(rev, txt(p.sinRevision))} Dejá el link, el guion y esa línea del control en el issue. No se publicó nada.`);
+      return ok(`Entregado en Drive (Super Redes/${c.name}/VIDEOS): ${e.driveLink}.${enlace} ${calidad.lineaDeRevision(rev, txt(p.sinRevision))}${editable?.ok ? " El proyecto editable (Premiere y DaVinci) se arma solo y aparece en el panel, en Contenido." : ""} Dejá el link, el guion y esa línea del control en el issue. No se publicó nada.`);
     }
   } catch (e) {
     return mal(`${tool} falló: ${e instanceof Error ? e.message : String(e)}`);

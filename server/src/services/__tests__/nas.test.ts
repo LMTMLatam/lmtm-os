@@ -25,6 +25,23 @@ describe("link firmado del NAS", () => {
 
   it("no deja «..» en la ruta", () => {
     expect(rutaNas("/LMTM/../etc")).toBeNull();
+    expect(rutaNas("\\\\lmtmnas\\LMTM\\Clientes\\..\\..\\homes")).toBeNull();
+  });
+
+  it("acepta la ruta como la copia una PC de la oficina (02/12)", () => {
+    const bien = "/LMTM/Clientes/Cosa/VIDEO/Bv. Avellaneda 100 Bis & Junín";
+    for (const r of [
+      bien,
+      "LMTM/Clientes/Cosa/VIDEO/Bv. Avellaneda 100 Bis & Junín",
+      "\\\\lmtmnas\\LMTM\\Clientes\\Cosa\\VIDEO\\Bv. Avellaneda 100 Bis & Junín",
+      '"Z:\\Clientes\\Cosa\\VIDEO\\Bv. Avellaneda 100 Bis & Junín\\"',
+      "smb://100.106.250.26/LMTM/Clientes/Cosa/VIDEO/Bv.%20Avellaneda%20100%20Bis%20&%20Jun%C3%ADn",
+      "/Volumes/LMTM/Clientes/Cosa/VIDEO/Bv. Avellaneda 100 Bis & Junín",
+      "/lmtm/clientes/Cosa/VIDEO/Bv. Avellaneda 100 Bis & Junín",
+    ]) expect(rutaNas(r)).toBe(bien);
+    // Una carpeta de la PC no se disfraza de carpeta del NAS; una «Clientes» de más adentro no se toca.
+    expect(rutaNas("C:\\Users\\gus\\Videos")).toBe("/C:/Users/gus/Videos");
+    expect(rutaNas("/LMTM/RECURSOS/Clientes/x")).toBe("/LMTM/RECURSOS/Clientes/x");
   });
 });
 

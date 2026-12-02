@@ -6,6 +6,9 @@ ancla que se verifica; si el kit cambió y un ancla no está, frena en vez de de
 Qué cambia contra el kit:
   · transcribe con el Whisper de HyperFrames (whisper.cpp) si faster-whisper no está instalado (el contenedor no lo trae);
   · auto-editor es opcional (solo sirve para exportar XML en una PC);
+  · cada reel deja su <reel>.premiere.json (los cortes sobre el crudo, con la ruta del NAS): de ahí arma el servidor el
+    editable para Premiere y DaVinci, también cuando el crudo ya no está bajado (02/12);
+  · `jornada --plan` cruza el guion con las tomas y no edita (02/12);
   · VERSION propia, para saber en el log cuál corre.
 El kit y el agente son productos separados (Naza 09/11): esto copia código, no decisiones; una mejora se decide aparte.
 """
@@ -24,7 +27,7 @@ def cambiar(viejo: str, nuevo: str):
     t = t.replace(viejo, nuevo)
 
 
-cambiar('VERSION = "1.5"', 'VERSION = "1.6-lmtm-os"  # desde el kit 1.5 con desde-kit.py (17/11)')
+cambiar('VERSION = "1.6"', 'VERSION = "1.7-lmtm-os"  # desde el kit 1.6 con desde-kit.py (02/12)')
 
 cambiar('AUTOEDITOR = shutil.which("auto-editor", path=str(Path(sys.executable).parent)) or shutil.which("auto-editor")\n',
         'AUTOEDITOR = shutil.which("auto-editor", path=str(Path(sys.executable).parent)) or shutil.which("auto-editor")\n'
@@ -177,6 +180,138 @@ cambiar('    print(f"autotest OK (kit {VERSION})")\n',
         '    assert k[0] < 1 < k[2], k  # calido: baja el rojo y sube el azul\n'
         '    assert ajuste_de_luz(0.5, (0.6, 0.5, 0.45), 0.01)[1] == (1.0, 1.0, 1.0)  # pocos grises: no adivina\n'
         '    print(f"autotest OK (kit {VERSION})")\n')
+
+# El editable (02/12): el crudo vive en el NAS y en el servidor se borra, así que el armado guarda sus medidas y su ruta.
+cambiar('def xmeml(nombre, formato, fps, pistas_video, pistas_audio, info):\n',
+        'def origen_nas(archivo):\n'
+        '    """Ruta en el NAS de un crudo bajado (.nas.json al lado, lo escribe el servidor), o None. Un __luz apunta a su\n'
+        '    original: mismos tiempos y medidas."""\n'
+        '    p = Path(archivo)\n'
+        '    try:\n'
+        '        mapa = json.loads((p.parent / ".nas.json").read_text(encoding="utf-8"))\n'
+        '    except (OSError, ValueError):\n'
+        '        return None\n'
+        '    return next((r for n, r in mapa.items() if Path(n).stem == p.stem.replace("__luz", "")), None)\n\n\n'
+        'def xmeml(nombre, formato, fps, pistas_video, pistas_audio, info, rutas=None):\n')
+cambiar('    info(archivo) -> (duracion, ancho, alto, tiene_audio)."""\n',
+        '    info(archivo) -> (duracion, ancho, alto, tiene_audio). rutas: {archivo: donde lo tiene el editor}."""\n')
+cambiar('    archivos = {}\n    for clip, (cid, media, t, _) in lugares:\n',
+        '    archivos = {}\n    en_editor = lambda f: (rutas or {}).get(str(f)) or Path(f).resolve().as_posix()  # noqa: E731\n'
+        '    for clip, (cid, media, t, _) in lugares:\n')
+cambiar('        sub(ci, "name", Path(clip["archivo"]).name)\n', '        sub(ci, "name", Path(en_editor(clip["archivo"])).name)\n')
+cambiar('            sub(f, "name", Path(clave).name)\n'
+        '            sub(f, "pathurl", "file://localhost/" + quote(Path(clave).as_posix().lstrip("/"), safe="/:"))\n',
+        '            sub(f, "name", Path(en_editor(clip["archivo"])).name)\n'
+        '            sub(f, "pathurl", "file://localhost/" + quote(en_editor(clip["archivo"]).lstrip("/"), safe="/:"))\n')
+cambiar('    xml = Path(final).with_suffix(".xml")\n'
+        '    xml.write_text(xmeml(Path(final).stem, a.formato, fps_real(entradas[0]), [video], audio, info_media),\n',
+        '    fps = fps_real(entradas[0])\n'
+        '    usados = {str(c["archivo"]) for p in [video, *audio] for c in p}\n'
+        '    rutas = {f: r for f in usados if (r := origen_nas(f))}\n'
+        '    Path(final).with_suffix(".premiere.json").write_text(json.dumps({\n'
+        '        "nombre": Path(final).stem, "formato": a.formato, "fps": fps, "video": [video], "audio": audio,\n'
+        '        "info": {f: info_media(f) for f in usados}, "rutas": rutas}, ensure_ascii=False, default=str), encoding="utf-8")\n'
+        '    if not a.premiere:\n'
+        '        return\n'
+        '    xml = Path(final).with_suffix(".xml")\n'
+        '    xml.write_text(xmeml(Path(final).stem, a.formato, fps, [video], audio, info_media, rutas),\n')
+cambiar('        if a.premiere:\n'
+        '            efectos = None\n'
+        '            if sfx:  # la pista de efectos vive en la carpeta temporal: se guarda al lado para que el XML la encuentre\n'
+        '                efectos = Path(final).with_suffix(".efectos.wav")\n'
+        '                shutil.copy(sfx, efectos)\n'
+        '            premiere_de_tramos(entradas, tramos, a, final, efectos, offset)\n',
+        '        efectos = None\n'
+        '        if sfx:  # la pista de efectos vive en la carpeta temporal: se guarda al lado para que el XML la encuentre\n'
+        '            efectos = Path(final).with_suffix(".efectos.wav")\n'
+        '            shutil.copy(sfx, efectos)\n'
+        '        premiere_de_tramos(entradas, tramos, a, final, efectos, offset)\n')
+cambiar('    faltan = sorted({str(c["archivo"]) for p in video + audio for c in p if not Path(c["archivo"]).is_file()})\n'
+        '    if faltan:\n',
+        '    sabidos = {str(armado.parent / f): tuple(v) for f, v in d.get("info", {}).items()}  # crudos que ya no estan bajados\n'
+        '    info = lambda f: sabidos.get(str(f)) or info_media(f)  # noqa: E731\n'
+        '    faltan = sorted({str(c["archivo"]) for p in video + audio for c in p\n'
+        '                     if str(c["archivo"]) not in sabidos and not Path(c["archivo"]).is_file()})\n'
+        '    if faltan:\n')
+cambiar('            c["hasta"] = min(c["hasta"], duracion(c["archivo"]))\n', '            c["hasta"] = min(c["hasta"], info(c["archivo"])[0])\n')
+cambiar('                         video, audio, info_media), encoding="utf-8")\n    if d.get("subtitulos"):\n',
+        '                         video, audio, info, {str(armado.parent / f): r for f, r in d.get("rutas", {}).items()}),\n'
+        '                   encoding="utf-8")\n'
+        '    if d.get("palabras"):\n'
+        '        escribir_srt(armar_cues([tuple(p) for p in d["palabras"]], ANCHO_SUBS[formato]), armado.with_suffix(".srt"))\n'
+        '    elif d.get("subtitulos"):\n')
+cambiar('        assert Path(tmp, "premiere.srt").read_text(encoding="utf-8").startswith("1\\n00:00:00,000 --> 00:00:01,000")\n',
+        '        assert Path(tmp, "premiere.srt").read_text(encoding="utf-8").startswith("1\\n00:00:00,000 --> 00:00:01,000")\n'
+        '        # El reel deja su armado con la ruta del NAS, y el editable sale igual cuando el crudo ya no esta\n'
+        '        Path(tmp, ".nas.json").write_text(json.dumps({"a.mp4": "/LMTM/Clientes/X & Y/CRUDOS/A 1.MP4"}), encoding="utf-8")\n'
+        '        ns = argparse.Namespace(formato="9:16", modo="fondo", zoom=0, musica=None, vol_musica=-18, premiere=False)\n'
+        '        premiere_de_tramos([Path(tmp, "a.mp4")], [(0, 0.2, 0.8)], ns, Path(tmp, "reel.mp4"), None, 0.6)\n'
+        '        assert not Path(tmp, "reel.xml").exists()\n'
+        '        armado = json.loads(Path(tmp, "reel.premiere.json").read_text(encoding="utf-8"))\n'
+        '        Path(tmp, "reel.premiere.json").write_text(json.dumps({**armado, "palabras": [[0, 0.5, "Hola"]]}), encoding="utf-8")\n'
+        '        Path(tmp, "a.mp4").unlink()\n'
+        '        c_premiere(argparse.Namespace(armado=str(Path(tmp, "reel.premiere.json")), render=None))\n'
+        '        f = ET.fromstring(Path(tmp, "reel.premiere.xml").read_bytes()).find(".//clipitem/file")\n'
+        '        assert f.find("pathurl").text == "file://localhost/LMTM/Clientes/X%20%26%20Y/CRUDOS/A%201.MP4", f.find("pathurl").text\n'
+        '        assert f.find("name").text == "A 1.MP4" and "Hola" in Path(tmp, "reel.premiere.srt").read_text(encoding="utf-8")\n')
+
+# Cortes sin cuadros negros ni pisados (inicio y largo se redondeaban por separado) y pistas estéreo como las escribe
+# Premiere: dos pistas «explotadas» por cada una. DaVinci lee una sola por archivo, por eso es opcional (clip["canal"]).
+cambiar('    seq = sub(raiz, "sequence", id="secuencia")\n',
+        '    estereo = any(c.get("canal") for p in pistas_audio for c in p)\n'
+        '    seq = sub(raiz, "sequence", id="secuencia", **({"explodedTracks": "true"} if estereo else {}))\n')
+cambiar('    pistas_xml.update({("audio", t): sub(audio, "track") for t in range(1, len(pistas_audio) + 1)})\n',
+        '    for t, pista in enumerate(pistas_audio, 1):\n'
+        '        canal = pista[0].get("canal") if pista else None\n'
+        '        pistas_xml[("audio", t)] = sub(audio, "track", **({} if not canal else {\n'
+        '            "currentExplodedTrackIndex": str(canal - 1), "totalExplodedTrackCount": "2", "premiereTrackType": "Stereo"}))\n'
+        '        if canal:\n'
+        '            sub(pistas_xml[("audio", t)], "outputchannelindex", canal)\n')
+cambiar('    for clip, (cid, media, t, _) in lugares:\n        dur, fw, fh, con_audio = info(clip["archivo"])\n        ini = fr(clip["en"])\n'
+        '        ci = sub(pistas_xml[(media, t)], "clipitem", id=cid)\n',
+        '    for clip, (cid, media, t, n) in lugares:\n        dur, fw, fh, con_audio = info(clip["archivo"])\n        ini = fr(clip["en"])\n'
+        '        largo = max(1, fr(clip["hasta"]) - fr(clip["desde"]))\n'
+        '        for sig in (pistas_video if media == "video" else pistas_audio)[t - 1][n:n + 1]:\n'
+        '            if abs(fr(sig["en"]) - ini - largo) == 1:\n'
+        '                largo = fr(sig["en"]) - ini\n'
+        '        ci = sub(pistas_xml[(media, t)], "clipitem", id=cid, **({"premiereChannelType": "stereo"} if clip.get("canal") else {}))\n')
+cambiar('        for tag, txt in (("start", ini), ("end", ini + fr(clip["hasta"]) - fr(clip["desde"])),\n'
+        '                         ("in", fr(clip["desde"])), ("out", fr(clip["hasta"]))):\n',
+        '        for tag, txt in (("start", ini), ("end", ini + largo), ("in", fr(clip["desde"])), ("out", fr(clip["desde"]) + largo)):\n')
+cambiar('            sub(st, "trackindex", 1)\n', '            sub(st, "trackindex", clip.get("canal", 1))\n')
+cambiar('        assert f.find("name").text == "A 1.MP4" and "Hola" in Path(tmp, "reel.premiere.srt").read_text(encoding="utf-8")\n',
+        '        assert f.find("name").text == "A 1.MP4" and "Hola" in Path(tmp, "reel.premiere.srt").read_text(encoding="utf-8")\n'
+        '        # 0,05 s a 30 cuadros son 1,5: los cortes quedan pegados igual, y el estereo va en dos pistas\n'
+        '        pegados = [{"archivo": "x.mp4", "desde": 0.05 * i, "hasta": 0.05 * (i + 1) + 1, "en": 1.05 * i} for i in range(9)]\n'
+        '        sec = ET.fromstring(xmeml("p", "9:16", 30, [pegados], [[{"archivo": "x.mp4", "desde": 0, "hasta": 2, "en": 0, "canal": k}]\n'
+        '                                                              for k in (1, 2)], lambda f: (60, 1080, 1920, True)).encode("utf-8"))\n'
+        '        cortes = [(int(c.find("start").text), int(c.find("end").text)) for c in sec.iter("clipitem") if c.get("id")[0] == "v"]\n'
+        '        assert all(x[1] == y[0] for x, y in zip(cortes, cortes[1:])), cortes\n'
+        '        assert [t.get("premiereTrackType") for t in sec.findall(".//audio/track")] == ["Stereo", "Stereo"]\n'
+        '        assert [t.text for t in sec.findall(".//sourcetrack/trackindex")] == ["1", "2"]\n')
+
+# El guion del pedido contra lo grabado, sin editar (02/12): lo lee el agente en INVENTARIO.md.
+cambiar('    videos = videos_de(a.carpeta)\n    if not videos:\n        sys.exit(f"ERROR: no hay videos en {a.carpeta}")\n    todas = []\n',
+        '    videos = videos_de(a.carpeta)\n    if a.plan:\n        videos = [v for v in videos if v.name in a.plan]\n'
+        '    if not videos:\n        sys.exit(f"ERROR: no hay videos en {a.carpeta}")\n    todas = []\n')
+cambiar('    usadas, hechos = {}, 0\n    for i, b in enumerate(bloques, 1):\n',
+        '    if a.plan:\n'
+        '        for i, b in enumerate(bloques, 1):\n'
+        '            print(f"== {b[\'nombre\'] or f\'REEL{i}\'}")\n'
+        '            for linea, par in zip(b["lineas"], elegir_por_guion(b["lineas"], todas)):\n'
+        '                print(f"- «{linea}»")\n'
+        '                if not par:\n'
+        '                    print("    FALTA: nadie dice algo parecido")\n'
+        '                    continue\n'
+        '                k, t = par\n'
+        '                print(f"    {videos[k].name} · toma {t[\'n\']} · {hms(t[\'palabras\'][0][0])} a {hms(t[\'palabras\'][-1][1])}"\n'
+        '                      f" · dice: «{t[\'texto\'][:300]}»")\n'
+        '        return\n'
+        '    usadas, hechos = {}, 0\n    for i, b in enumerate(bloques, 1):\n')
+cambiar('                   "siguiente; opcional al principio de cada uno: \\"# nombre\\" y \\"gancho: Frase\\"")\n    produccion(s)\n',
+        '                   "siguiente; opcional al principio de cada uno: \\"# nombre\\" y \\"gancho: Frase\\"")\n'
+        '    s.add_argument("--plan", nargs="+", metavar="VIDEO", help="no edita: muestra que toma de estos videos de la carpeta "\n'
+        '                   "le toca a cada linea del guion, y cuales faltan")\n    produccion(s)\n')
 
 for x in ("import tempfile", "import json", "import subprocess", "import os"):
     assert f"\n{x}\n" in t or t.startswith(x) or f"\n{x}" in t, f"el kit ya no importa {x}"

@@ -91,7 +91,12 @@ Los crudos de camara (4K, rotados 90°, HEVC o 10 bits, audio PCM) se leen bien:
 
 ## Jornada con guion
 `guion.txt`: una frase por linea, en el orden del video. La salida dice que toma uso para cada linea y marca `FALTA`
-las que no encontro: contalo en el issue, no las inventes.
+las que no encontro: contalo en el issue, no las inventes. Con `--plan` no edita: solo dice que toma le toca a cada linea
+(`lmtmCrudosPreparar` ya lo corre y lo deja en INVENTARIO.md cuando el pedido trae guion).
+
+`reel` y `jornada` dejan al lado de cada video un `.premiere.json` con los cortes: de ahi sale el proyecto editable de
+Premiere y DaVinci. No lo borres ni lo muevas, y baja los crudos con `lmtmNasBajar` o `lmtmCrudosPreparar`, que anotan de
+donde salio cada uno (`.nas.json`).
 
 Para sacar varios reels de la misma jornada, separalos con una linea `---`. Opcional al principio de cada uno:
 `# Nombre` y `gancho: Frase con *clave*` (el gancho no va si despues lleva motion). Si una toma se usa en dos reels, la

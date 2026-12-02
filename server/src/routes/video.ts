@@ -4,13 +4,17 @@
 // video-higgsfield.ts. Estas rutas son la otra puerta: el botón del panel y el
 // estado de la cola, para el que no está mirando ClickUp.
 
+import fs from "node:fs";
+import path from "node:path";
 import { Router } from "express";
+import multer from "multer";
 import type { Db } from "@paperclipai/db";
 import { agentDeliverables, agents, clients } from "@paperclipai/db";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { barrerPendientes, estadoCuenta, generarVideoDePieza, piezasPendientes, previsualizarPieza, TAG_PEDIDO } from "../services/video-higgsfield.js";
 import { hayMagnific } from "../services/magnific.js";
 import { contenidoGenerado, generarContenidoLibre, type PedidoLibre } from "../services/contenido-generado.js";
+import { limpiarReferencias, nombreDeReferencia, nuevoGrupo, referenciasSubidas, REFERENCIA_MAX_MB, REFERENCIA_OK, REFERENCIAS } from "../services/editor-pedido.js";
 import { assertAdminEmpresa, assertMiembro, assertBoard } from "./authz.js";
 import { AGENTE_EQUIPO } from "./conector-mcp.js";
 import { forbidden } from "../errors.js";
@@ -197,21 +201,52 @@ export function videoRoutes(db: Db): Router {
     res.json({ pedidos: await pedidosDelProductor(db, AGENTE_EDITOR) });
   });
 
-  // POST /api/contenido/editor/pedido { clientId, ruta, pedido? }
+  // POST /api/contenido/editor/referencia?grupo= — un archivo por pedido (fotos, videos, audio, tipografías), a disco.
+  const subirReferencia = multer({
+    storage: multer.diskStorage({
+      destination: (req, _f, cb) => {
+        const dir = path.join(REFERENCIAS, req.res!.locals.grupo as string);
+        fs.mkdir(dir, { recursive: true }, (e) => cb(e, dir));
+      },
+      filename: (_req, f, cb) => cb(null, nombreDeReferencia(f.originalname)),
+    }),
+    defParamCharset: "utf8", // los nombres con acento llegaban rotos (la opción existe en multer 2; a @types le falta)
+    limits: { fileSize: REFERENCIA_MAX_MB * 1024 * 1024, files: 1 },
+    fileFilter: (_req, f, cb) => cb(null, REFERENCIA_OK.test(f.originalname)),
+  } as multer.Options).single("archivo");
+  router.post("/contenido/editor/referencia", (req, res) => {
+    assertBoard(req);
+    const grupo = nuevoGrupo(req.query.grupo);
+    res.locals.grupo = grupo;
+    const dir = path.join(REFERENCIAS, grupo);
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length >= 10) return res.status(422).json({ error: "Son 10 archivos de referencia como mucho." });
+    subirReferencia(req, res, (err: unknown) => {
+      if (err) {
+        const grande = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
+        return res.status(grande ? 413 : 500).json({ error: grande ? `Ese archivo pesa más de ${REFERENCIA_MAX_MB} MB.` : "No se pudo guardar el archivo. Probá de nuevo." });
+      }
+      if (!req.file) return res.status(422).json({ error: "Ese tipo de archivo no sirve de referencia: fotos, videos, audio o tipografías (.ttf, .otf, .woff2)." });
+      try { limpiarReferencias(); } catch (e) { console.error("[editor] limpiar referencias:", e); }
+      res.json({ grupo, archivo: req.file.filename });
+    });
+  });
+
+  // POST /api/contenido/editor/pedido { clientId, ruta (una por línea), pedido?, guion?, completar?, referencias? }
   router.post("/contenido/editor/pedido", async (req, res) => {
     assertBoard(req);
-    const b = (req.body ?? {}) as { clientId?: string; ruta?: string; pedido?: string };
-    const { rutaNas } = await import("../services/nas.js");
-    const ruta = rutaNas(b.ruta);
-    if (!b.clientId || !ruta || !ruta.startsWith("/LMTM/")) return res.status(422).json({ error: "Falta el cliente o la carpeta del NAS con los crudos (empieza con /LMTM/)." });
-    const [c] = await db.select({ id: clients.id, name: clients.name }).from(clients).where(eq(clients.id, b.clientId)).limit(1);
+    const b = (req.body ?? {}) as { clientId?: string; ruta?: string; pedido?: string; guion?: string; completar?: boolean; referencias?: unknown };
+    const texto = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+    if (!texto(b.clientId) || !texto(b.ruta)) return res.status(422).json({ error: "Falta el cliente o la carpeta del NAS con los crudos." });
+    const [c] = await db.select({ id: clients.id, name: clients.name }).from(clients).where(eq(clients.id, texto(b.clientId))).limit(1);
     if (!c) return res.status(404).json({ error: "No encuentro ese cliente." });
-    const { encargarAlEditor, AGENTE_EDITOR } = await import("../services/video-agente.js");
+    const { pedirAlEditor, AGENTE_EDITOR } = await import("../services/video-agente.js");
     const [a] = await db.select({ companyId: agents.companyId }).from(agents).where(eq(agents.name, AGENTE_EDITOR)).limit(1);
     if (!a) return res.status(503).json({ error: "No está el agente Editor de video." });
-    const pedido = typeof b.pedido === "string" ? b.pedido.trim().slice(0, 4000) : "";
-    const r = await encargarAlEditor(db, { companyId: a.companyId, clientId: c.id, clienteNombre: c.name, ruta, pedido, aPedido: true });
-    res.status(r.ok ? 200 : 502).json(r);
+    const r = await pedirAlEditor(db, {
+      companyId: a.companyId, clientId: c.id, clienteNombre: c.name, aPedido: true,
+      rutas: texto(b.ruta), pedido: texto(b.pedido), guion: texto(b.guion), completar: b.completar === true, referencias: referenciasSubidas(b.referencias),
+    });
+    res.status(r.ok ? 200 : 422).json(r.ok ? r : { ...r, error: r.mensaje });
   });
 
   // ── Engranar (plan 21/11): gancho + propiedad + cierre de una inmobiliaria, sin agente ──
@@ -303,6 +338,16 @@ export function videoRoutes(db: Db): Router {
     const { pedirCambiosDeVideo } = await import("../services/video-agente.js");
     const r = await pedirCambiosDeVideo(db, { deliverableId: b.deliverableId, cambios: cambios.slice(0, 3000) });
     res.status(r.ok ? 200 : 404).json(r);
+  });
+
+  // POST /api/contenido/editable { deliverableId } — el proyecto de Premiere y DaVinci de un reel filmado ya entregado.
+  router.post("/contenido/editable", async (req, res) => {
+    assertBoard(req);
+    const id = (req.body as { deliverableId?: unknown } | undefined)?.deliverableId;
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) return res.status(422).json({ error: "Falta el video." });
+    const { pedirEditable } = await import("../services/video-agente.js");
+    const r = await pedirEditable(db, id);
+    res.status(r.ok ? 200 : 422).json(r.ok ? r : { ...r, error: r.mensaje });
   });
 
   // POST /api/contenido/veredicto { deliverableId, sirve, porque } — una persona dice si la pieza sirvió (15/11).

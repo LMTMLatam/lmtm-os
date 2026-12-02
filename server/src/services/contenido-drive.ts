@@ -139,13 +139,13 @@ async function subirBytes(bytes: Buffer, nombre: string, carpetaId: string, mime
 /** Sube un archivo remoto (URL) a PLACAS o VIDEOS del cliente. */
 export async function subirDesdeUrl(
   db: Db,
-  input: { clientId: string; clienteNombre: string; url: string; nombreArchivo: string; destino: "placas" | "videos" },
+  input: { clientId: string; clienteNombre: string; url: string; nombreArchivo: string; destino: "placas" | "videos"; mime?: string },
 ): Promise<{ id: string; link: string }> {
   const carpetas = await carpetasDe(db, input.clientId, input.clienteNombre);
   // Los reels salen de ffmpeg como file://, y el fetch de Node no soporta ese
   // esquema — se lee del disco.
   let bytes: Buffer;
-  let mime = input.destino === "videos" ? "video/mp4" : "image/png";
+  let mime = input.mime ?? (input.destino === "videos" ? "video/mp4" : "image/png");
   if (input.url.startsWith("file://")) {
     bytes = readFileSync(fileURLToPath(input.url));
   } else {

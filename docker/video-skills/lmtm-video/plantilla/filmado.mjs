@@ -134,6 +134,11 @@ if (G.base) {
   }
   // Una vez copiada, la base no depende del crudo: un pedido de cambios no necesita volver a bajarlo.
   fs.copyFileSync(palabrasBase, BASE_PAL);
+  // El armado de los cortes sobre el crudo y los efectos: de ahí sale el editable (video-editable.ts).
+  for (const ext of [".premiere.json", ".efectos.wav"]) {
+    const origen = String(G.base).replace(/\.\w+$/, ext);
+    if (fs.existsSync(origen)) fs.copyFileSync(origen, `assets/base/base${ext}`);
+  }
   datos = JSON.parse(fs.readFileSync(BASE_PAL, "utf8"));
 } else {
   const h = huella(G.tramos);
@@ -177,6 +182,9 @@ if (G.base) {
 const COLA = Number(C?.cola ?? (C ? 2.2 : 0));
 const pista = await pistaDe(G, DIR);
 if (!pista) avisos.push("sin música: el estándar lleva siempre (musica.archivo o musica.prompt)");
+// La música sola viaja con el proyecto: es una pista aparte en el editable.
+const musicaSola = pista ? `assets/base/musica${path.extname(pista)}` : null;
+if (pista && path.resolve(pista) !== path.resolve(musicaSola)) fs.copyFileSync(pista, musicaSola);
 const volMusica = Number(G.musica?.volDb ?? -18);
 const stOrigen = fs.statSync("assets/base/origen.mp4");
 const hBase = huella([stOrigen.size, COLA, pista ? [path.basename(pista), fs.statSync(pista).size] : null, volMusica]);
@@ -346,6 +354,7 @@ const spec = {
   cortes: (datos.cortes ?? []).filter((c) => c > 0.5 && c < FIN), marca: M,
   acento: hayAcento ? acentoCrudo : (M.claro && hexOk(M.claro) ? M.claro : "#ffffff"), acentoLegible: hayAcento, tintaCta, fondo: fondoInserto,
   titulos, tarjetas, insertos: insertosListos, cierre, panel: MOVIMIENTOS[G.movimiento]?.panel,
+  editable: { cola: COLA, musica: musicaSola, volMusica, palabras: PAL.map((p) => [p.ini, p.fin, p.w]) },
 };
 fs.writeFileSync("filmado.json", JSON.stringify(spec, null, 1));
 const pl = spawnSync("node", [path.join(P, "plantilla-filmado.mjs"), "filmado.json"], { encoding: "utf8" });

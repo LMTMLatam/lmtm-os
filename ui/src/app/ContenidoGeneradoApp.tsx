@@ -5,11 +5,12 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, ExternalLink, FolderOpen, Link2, Loader2, OctagonAlert, Scissors, Search, Sparkles, Wand2 } from "lucide-react";
+import { Clapperboard, ExternalLink, FolderOpen, Link2, Loader2, OctagonAlert, Paperclip, Scissors, Search, Sparkles, Wand2, X } from "lucide-react";
 import { Link } from "@/lib/router";
 import { columnasEnMarcha, type PedidoAgente } from "./contenido-en-marcha";
 import { api } from "../api/client";
 import { clientsApi } from "../api/clients";
+import type { Marca } from "../components/MarcaCard";
 import { Encabezado } from "./Shell";
 import { PestanasProduccion } from "./ProduccionApp";
 import { Tarjeta, TituloFranja } from "./HoyApp";
@@ -36,6 +37,8 @@ export interface PiezaGenerada {
   origen: string | null;
   gasto: TotalHerramienta[] | null;
   delProductor?: boolean;
+  /** El proyecto para Premiere y DaVinci de un reel filmado; null si de esta pieza no hay. */
+  editable?: { estado: "listo" | "armando" | "fallo" | "posible"; link?: string; error?: string } | null;
   reemplaza?: string | null;
   movimiento?: string | null;
   postLink?: string | null;
@@ -340,73 +343,204 @@ function FormProductor() {
 
 interface CarpetaCrudos { cliente: string; clientId: string; carpeta: string; videos: number; mb: number; fecha: string }
 
-/** Plan 17/11: «en el cliente X, carpeta X, tenés los crudos de hoy: dejalos listos para redes». */
+interface Referencias { grupo: string; archivos: string[] }
+const MB_REFERENCIA = 300;
+
+/** Fotos, videos, audio o tipografías que muestran el estilo buscado. Suben de a una: cada una puede pesar 300 MB. */
+function CampoReferencias({ value, onChange, onSubiendo }: { value: Referencias | null; onChange: (r: Referencias | null) => void; onSubiendo: (v: boolean) => void }) {
+  const [aviso, setAviso] = useState("");
+  const [error, setError] = useState("");
+  const subir = async (lista: File[]) => {
+    setError("");
+    onSubiendo(true);
+    let actual = value;
+    try {
+      for (const [i, f] of lista.entries()) {
+        if (f.size > MB_REFERENCIA * 1024 * 1024) { setError(`${f.name} pesa más de ${MB_REFERENCIA} MB.`); continue; }
+        setAviso(`Subiendo ${i + 1} de ${lista.length}: ${f.name}`);
+        const form = new FormData();
+        form.append("archivo", f);
+        const r = await api.postForm<{ grupo: string; archivo: string }>(`/contenido/editor/referencia${actual ? `?grupo=${actual.grupo}` : ""}`, form);
+        actual = { grupo: r.grupo, archivos: [...new Set([...(actual?.archivos ?? []), r.archivo])] };
+        onChange(actual);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo subir.");
+    } finally {
+      setAviso("");
+      onSubiendo(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[13px] font-medium text-l-tinta-2" id="referencias-editor">Referencias (opcional): un video con el estilo que buscás, fotos, la música o la tipografía</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className={`inline-flex min-h-11 items-center gap-2 rounded-[12px] border border-l-linea-2 px-4 text-[14px] focus-within:border-l-marca ${aviso ? "opacity-50" : "cursor-pointer hover:border-l-tinta-3"}`}>
+          <Paperclip className="h-4 w-4" aria-hidden /> Subir archivos
+          <input
+            type="file"
+            multiple
+            disabled={!!aviso}
+            aria-describedby="referencias-editor"
+            accept="image/*,video/mp4,video/quicktime,video/webm,audio/*,.heic,.ttf,.otf,.woff,.woff2"
+            className="sr-only"
+            onChange={(e) => { const l = [...(e.target.files ?? [])]; e.target.value = ""; if (l.length) void subir(l); }}
+          />
+        </label>
+        {value?.archivos.map((n) => (
+          <span key={n} className="inline-flex min-h-9 max-w-full items-center gap-1 rounded-full bg-l-papel pl-3 text-[13px]">
+            <span className="truncate">{n}</span>
+            <button
+              type="button"
+              aria-label={`Quitar ${n}`}
+              onClick={() => { const archivos = value.archivos.filter((x) => x !== n); onChange(archivos.length ? { ...value, archivos } : null); }}
+              className="grid h-9 w-9 place-items-center rounded-full text-l-tinta-3 hover:text-l-tinta"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </span>
+        ))}
+      </div>
+      {aviso && <p className="flex items-center gap-2 text-[13px] text-l-tinta-2" role="status"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> {aviso}</p>}
+      {error && <p className="text-[13px] text-l-critico-texto" role="alert">{error}</p>}
+      <p className="text-[12px] text-l-tinta-3">Muestran cómo lo querés: el Editor copia el estilo, no las mete en el video (salvo que lo pidas). Hasta 10 archivos de {MB_REFERENCIA} MB.</p>
+    </div>
+  );
+}
+
+/** La identidad que el Editor va a usar, la misma de «Marca y productos» del cliente. */
+function IdentidadVisual({ clientId }: { clientId: string }) {
+  const clientes = useQuery({ queryKey: ["clients", "para-pedidos"], queryFn: () => clientsApi.list("active") });
+  const slug = clientes.data?.clients.find((c) => c.id === clientId)?.slug;
+  const q = useQuery({ queryKey: ["lmtm", "marca", slug], enabled: !!slug, queryFn: () => api.get<{ marca: Marca | null }>(`/clients/${slug}/productos`) });
+  if (!slug || !q.data) return null;
+  const m = q.data.marca;
+  const faltan = [!m?.logoUrl && "el logo", !m?.colores.length && "los colores", !m?.tipografias.length && "la tipografía"].filter((x): x is string => !!x);
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[14px] border border-l-linea-2 p-3 text-[13px]">
+      <span className="font-medium text-l-tinta-2">Identidad que va a usar</span>
+      {!!m?.colores.length && (
+        <span className="flex gap-1.5">
+          {m.colores.slice(0, 6).map((c) => <span key={c} title={c} className="h-5 w-5 rounded-full border border-l-linea-2" style={{ background: c }}><span className="sr-only">{c}</span></span>)}
+        </span>
+      )}
+      {!!m?.tipografias.length && <span className="text-l-tinta">{m.tipografias.join(", ")}</span>}
+      {faltan.length > 0 && <span className="text-l-atencion-texto">Falta cargar {faltan.join(", ").replace(/, ([^,]*)$/, " y $1")}.</span>}
+      <Link to={`/clientes/${slug}/productos`} className="text-l-tinta-2 underline underline-offset-2 hover:text-l-tinta">{faltan.length ? "Cargarla" : "Cambiarla"}</Link>
+    </div>
+  );
+}
+
+/**
+ * Plan 17/11: «en el cliente X, carpeta X, tenés los crudos de hoy: dejalos listos para redes». Rehecho el 02/12 con lo
+ * que encontró Gustavo: la ruta se pega directo (como la copia Windows), va el guion, las referencias, y por defecto el
+ * Editor no sale de esas carpetas.
+ */
 function FormEditor() {
   const qc = useQueryClient();
   const [clientId, setClientId] = useState("");
   const [ruta, setRuta] = useState("");
+  const [guion, setGuion] = useState("");
   const [pedido, setPedido] = useState("");
+  const [referencias, setReferencias] = useState<Referencias | null>(null);
+  const [subiendo, setSubiendo] = useState(false);
+  const [solo, setSolo] = useState(true);
   // Sin cliente: lo nuevo de todos (7 días). Con cliente: sus carpetas de crudos de 60 días, para no tipear la ruta.
   const crudos = useQuery({
     queryKey: ["lmtm", "contenido", "crudos", clientId],
     queryFn: () => api.get<{ carpetas: CarpetaCrudos[] }>(`/contenido/crudos-nuevos?${clientId ? `dias=60&clientId=${encodeURIComponent(clientId)}` : "dias=7"}`),
   });
   const pedir = useMutation({
-    mutationFn: () => api.post<RespuestaPedido>("/contenido/editor/pedido", { clientId, ruta: ruta.trim(), pedido }),
+    mutationFn: () => api.post<RespuestaPedido>("/contenido/editor/pedido", { clientId, ruta, pedido, guion, completar: !solo, referencias }),
     onSuccess: (r) => {
-      if (r.ok) { setPedido(""); setRuta(""); }
+      if (r.ok) { setPedido(""); setRuta(""); setGuion(""); setReferencias(null); setSolo(true); }
       void qc.invalidateQueries({ queryKey: ["lmtm", "contenido", "editor"] });
     },
   });
   const nuevas = (crudos.data?.carpetas ?? []).filter((c) => !clientId || c.clientId === clientId).slice(0, clientId ? 12 : 6);
-  const valida = !!clientId && ruta.trim().startsWith("/LMTM/");
+  const rutas = ruta.split("\n").map((l) => l.trim()).filter(Boolean);
+  const elegir = (c: CarpetaCrudos) => {
+    const otras = clientId && clientId !== c.clientId ? [] : rutas;
+    setClientId(c.clientId);
+    setRuta((otras.includes(c.carpeta) ? otras.filter((r) => r !== c.carpeta) : [...otras, c.carpeta]).join("\n"));
+  };
+  const falta = !clientId ? "Elegí el cliente." : !rutas.length ? "Pegá la ruta de los crudos." : subiendo ? "Esperá a que suban las referencias." : "";
   return (
-    <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (valida) pedir.mutate(); }}>
+    <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); if (!falta) pedir.mutate(); }}>
       <ElegirCliente id="cliente-editor" value={clientId} onChange={setClientId} />
-      {nuevas.length > 0 && (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1.5 text-[13px] font-medium text-l-tinta-2">{clientId ? "Crudos de este cliente en el NAS (60 días)" : "Crudos nuevos en el NAS (7 días)"}: tocá uno</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {nuevas.map((c) => {
-              const elegida = ruta === c.carpeta;
-              return (
-                <button
-                  key={c.carpeta}
-                  type="button"
-                  onClick={() => { setClientId(c.clientId); setRuta(c.carpeta); }}
-                  aria-pressed={elegida}
-                  className={`min-w-0 rounded-[14px] border p-3 text-left text-[13px] ${elegida ? "border-l-marca bg-l-marca-suave" : "border-l-linea-2 hover:border-l-tinta-3"}`}
-                >
-                  <span className="flex items-baseline justify-between gap-2">
-                    <span className="truncate font-semibold text-l-tinta">{c.cliente}</span>
-                    <span className="shrink-0 text-[12px] text-l-tinta-3">{c.fecha}</span>
-                  </span>
-                  <span className="mt-0.5 block text-l-tinta-2">{c.videos} videos · {c.mb >= 1000 ? `${(c.mb / 1000).toFixed(1)} GB` : `${c.mb} MB`}</span>
-                  <span className="mt-0.5 block truncate text-[12px] text-l-tinta-3" title={c.carpeta}>{c.carpeta.replace(/^\/LMTM\/Clientes\/[^/]+\//, "…/")}</span>
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
-      )}
-      {clientId && crudos.isSuccess && nuevas.length === 0 && (
-        <p className="text-[13px] text-l-tinta-3">No hay carpetas de crudos de este cliente en el NAS en los últimos 60 días: escribí la ruta.</p>
-      )}
       <div className="flex flex-col gap-1.5">
-        <label className="text-[13px] font-medium text-l-tinta-2" htmlFor="ruta-crudos">Carpeta del NAS con los crudos</label>
-        <input id="ruta-crudos" value={ruta} onChange={(e) => setRuta(e.target.value)} placeholder="/LMTM/Clientes/<Cliente>/VIDEO/PROYECTOS/<proyecto>/RECURSOS/CRUDOS" className={`${campo} h-11`} />
+        <label className="text-[13px] font-medium text-l-tinta-2" htmlFor="ruta-crudos">Dónde están los crudos en el NAS</label>
+        <textarea
+          id="ruta-crudos"
+          value={ruta}
+          onChange={(e) => setRuta(e.target.value)}
+          rows={2}
+          spellCheck={false}
+          placeholder={"\\\\NAS\\LMTM\\Clientes\\Cliente\\VIDEO\\PROYECTOS\\proyecto\\CRUDOS"}
+          aria-describedby="ruta-ayuda"
+          className={`${campo} py-2.5`}
+        />
+        <p id="ruta-ayuda" className="text-[12px] text-l-tinta-3">Pegala como la copia el explorador de Windows o el Finder. Si son varias carpetas o videos sueltos, uno por línea. Las subcarpetas entran solas.</p>
+        {nuevas.length > 0 && (
+          <details className="mt-1">
+            <summary className="inline-flex min-h-9 cursor-pointer items-center text-[13px] text-l-tinta-2 hover:text-l-tinta">¿No tenés la ruta a mano? {clientId ? "Crudos de este cliente, últimos 60 días" : "Crudos nuevos, últimos 7 días"}</summary>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {nuevas.map((c) => {
+                const elegida = rutas.includes(c.carpeta);
+                return (
+                  <button
+                    key={c.carpeta}
+                    type="button"
+                    onClick={() => elegir(c)}
+                    aria-pressed={elegida}
+                    className={`min-w-0 rounded-[14px] border p-3 text-left text-[13px] ${elegida ? "border-l-marca bg-l-marca-suave" : "border-l-linea-2 hover:border-l-tinta-3"}`}
+                  >
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="truncate font-semibold text-l-tinta">{c.cliente}</span>
+                      <span className="shrink-0 text-[12px] text-l-tinta-3">{c.fecha}</span>
+                    </span>
+                    <span className="mt-0.5 block text-l-tinta-2">{c.videos} videos · {c.mb >= 1000 ? `${(c.mb / 1000).toFixed(1)} GB` : `${c.mb} MB`}</span>
+                    <span className="mt-0.5 block break-words text-[12px] text-l-tinta-3">{c.carpeta.replace(/^\/LMTM\/Clientes\/[^/]+\//, "…/")}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </details>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label className="text-[13px] font-medium text-l-tinta-2" htmlFor="guion-editor">Guion (opcional): el Editor busca qué toma le corresponde a cada línea</label>
+        <textarea
+          id="guion-editor"
+          value={guion}
+          onChange={(e) => setGuion(e.target.value)}
+          rows={5}
+          placeholder={"# Reel 1\nEsta casa tiene tres dormitorios y un patio enorme.\nLa cocina es nueva.\nEscribinos y coordinamos una visita.\n---\n# Reel 2\n…"}
+          aria-describedby="guion-ayuda"
+          className={`${campo} py-2.5`}
+        />
+        <p id="guion-ayuda" className="text-[12px] text-l-tinta-3">Una frase por línea y --- entre un video y el siguiente. Si una línea no está grabada, te avisa en la tarea en vez de taparla con otra cosa.</p>
       </div>
       <div className="flex flex-col gap-1.5">
         <label className="text-[13px] font-medium text-l-tinta-2" htmlFor="pedido-editor">Algo puntual (opcional): cuántas piezas, de qué producto, para qué</label>
         <textarea id="pedido-editor" value={pedido} onChange={(e) => setPedido(e.target.value)} rows={2} placeholder="Sacá 3 reels: uno de cada ambiente y un testimonio" className={`${campo} py-2.5`} />
       </div>
+      <CampoReferencias value={referencias} onChange={setReferencias} onSubiendo={setSubiendo} />
+      <label className="flex cursor-pointer items-start gap-2.5 text-[14px]">
+        <input type="checkbox" checked={solo} onChange={(e) => setSolo(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0" />
+        <span>
+          Usar solo estos crudos
+          <span className="block text-[12px] text-l-tinta-3">{solo ? "No busca material en otras carpetas, en Drive ni en la web. Lo que falte, lo avisa." : "Puede completar con otro material del cliente, y cuenta qué tomó y de dónde."}</span>
+        </span>
+      </label>
+      {clientId && <IdentidadVisual clientId={clientId} />}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={!valida || pedir.isPending} className={botonPedir}>
+        <button type="submit" disabled={!!falta || pedir.isPending} className={botonPedir}>
           {pedir.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <FolderOpen className="h-4 w-4" aria-hidden />} Pasarle los crudos
         </button>
-        <Resultado m={pedir} />
+        {falta && !pedir.data ? <span className="text-[13px] text-l-tinta-2">{falta}</span> : <Resultado m={pedir} />}
       </div>
-      <p className="text-[12px] text-l-tinta-3">Las piezas vuelven a «Lo que entregaron», más abajo, y quedan en Drive, en la carpeta VIDEOS del cliente.</p>
+      <p className="text-[12px] text-l-tinta-3">Las piezas vuelven a «Lo que entregaron», más abajo, y quedan en Drive, en la carpeta VIDEOS del cliente, con su proyecto editable para Premiere y DaVinci.</p>
     </form>
   );
 }
@@ -616,6 +750,37 @@ export function Calidad({ p }: { p: Pick<PiezaGenerada, "id" | "revision" | "ver
   );
 }
 
+/** El proyecto para Premiere y DaVinci: corregir a mano sin gastar créditos. */
+function BotonEditable({ p }: { p: PiezaGenerada }) {
+  const qc = useQueryClient();
+  const armar = useMutation({
+    mutationFn: () => api.post<RespuestaPedido>("/contenido/editable", { deliverableId: p.id }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["lmtm", "contenido", "generado"] }),
+  });
+  const e = p.editable;
+  if (!e) return null;
+  const clase = "inline-flex min-h-9 items-center gap-1 rounded-[8px] border border-l-linea-2 px-2.5";
+  if (e.estado === "listo" && e.link) {
+    return (
+      <a href={e.link} target="_blank" rel="noreferrer noopener" title="Para corregirlo a mano, sin gastar créditos" className={`${clase} hover:border-l-tinta-3`}>
+        <Scissors className="h-3.5 w-3.5" aria-hidden /> Editable (Premiere y DaVinci)
+      </a>
+    );
+  }
+  if (e.estado === "armando" || armar.data?.ok) {
+    return <span className={`${clase} text-l-tinta-2`} role="status"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> Armando el editable</span>;
+  }
+  const error = armar.error instanceof Error ? armar.error.message : e.estado === "fallo" ? e.error : null;
+  return (
+    <>
+      <button type="button" disabled={armar.isPending} onClick={() => armar.mutate()} className={`${clase} hover:border-l-tinta-3 disabled:opacity-50`}>
+        <Scissors className="h-3.5 w-3.5" aria-hidden /> Armar editable
+      </button>
+      {error && <span className="text-[12px] text-l-atencion-texto" role="alert">El editable no salió: {error}</span>}
+    </>
+  );
+}
+
 export function FilaPieza({ p }: { p: PiezaGenerada }) {
   const archivos = p.links.length > 1 ? p.links : p.driveLink ? [p.driveLink] : [];
   const qc = useQueryClient();
@@ -676,6 +841,7 @@ export function FilaPieza({ p }: { p: PiezaGenerada }) {
             Tarea <ExternalLink className="h-3.5 w-3.5" aria-hidden />
           </a>
         )}
+        <BotonEditable p={p} />
         {p.delProductor && p.kind === "video" && (
           <button
             type="button"

@@ -8,13 +8,18 @@
 //
 // Log in with grow@bylmtm.com when the browser opens. The script prints the
 // refresh_token at the end.
+//
+// Directo a producción, sin mostrar el token (toma el cliente OAuth de Railway y
+// guarda el token nuevo ahí; el servidor lo ve en el próximo deploy):
+//   railway run --service lmtm-os node scripts/google-oauth-token.mjs --railway
 
 import http from "node:http";
 import { URL, URLSearchParams } from "node:url";
-import { exec } from "node:child_process";
+import { exec, execSync } from "node:child_process";
 
-const CLIENT_ID = process.argv[2];
-const CLIENT_SECRET = process.argv[3];
+const A_RAILWAY = process.argv[2] === "--railway";
+const CLIENT_ID = A_RAILWAY ? process.env.GOOGLE_OAUTH_CLIENT_ID : process.argv[2];
+const CLIENT_SECRET = A_RAILWAY ? process.env.GOOGLE_OAUTH_CLIENT_SECRET : process.argv[3];
 if (!CLIENT_ID || !CLIENT_SECRET) {
   console.error("Usage: node google-oauth-token.mjs <CLIENT_ID> <CLIENT_SECRET>");
   process.exit(1);
@@ -86,6 +91,23 @@ const server = http.createServer(async (req, res) => {
   }
 
   const tokens = await exchangeCode(code);
+  if (A_RAILWAY && tokens.refresh_token) {
+    let ok = true;
+    try {
+      execSync("railway variable set GOOGLE_OAUTH_REFRESH_TOKEN --stdin --skip-deploys --service lmtm-os", {
+        input: tokens.refresh_token,
+        stdio: ["pipe", "ignore", "inherit"],
+      });
+    } catch {
+      ok = false;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(ok ? "<h2>Listo: guardado en Railway. Ya podés cerrar esta pestaña.</h2>" : "<h2>Google autorizó, pero no se pudo guardar en Railway. Mirá la terminal.</h2>");
+    console.log(ok ? "\nGuardado en Railway (GOOGLE_OAUTH_REFRESH_TOKEN). Falta el deploy de lmtm-os para que lo tome." : "\nNo se pudo guardar en Railway: ¿estás logueado? (railway login)");
+    server.close();
+    setTimeout(() => process.exit(ok ? 0 : 1), 500);
+    return;
+  }
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
   if (tokens.refresh_token) {
     res.end(

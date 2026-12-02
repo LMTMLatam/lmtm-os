@@ -6,7 +6,8 @@
 // `hyperframes render` y devuelve el .mp4. Uno por vez: dos renders juntos
 // en el mismo contenedor se pisan la memoria.
 //
-// POST /render?calidad=draft|looks|delivery   (x-render-token, cuerpo .tar.gz)
+// POST /render?calidad=draft|looks|delivery&formato=mp4|mov   (x-render-token, cuerpo .tar.gz)
+// mov = ProRes con transparencia: la capa de gráfica del proyecto editable (02/12).
 // GET  /salud
 
 import http from "node:http";
@@ -48,7 +49,7 @@ function correr(cmd, args, cwd) {
   });
 }
 
-async function renderizar(req, calidad) {
+async function renderizar(req, calidad, formato) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "render-"));
   try {
     const tar = path.join(dir, "proyecto.tar.gz");
@@ -62,8 +63,8 @@ async function renderizar(req, calidad) {
     fs.mkdirSync(proyecto);
     const x = await correr("tar", ["-xzf", tar, "-C", proyecto], dir);
     if (x.code !== 0) return { ok: false, error: `no se pudo abrir el proyecto: ${x.salida.slice(-500)}` };
-    const salida = path.join(dir, `${randomUUID()}.mp4`);
-    const r = await correr("taskset", ["-c", `0-${CPUS - 1}`, "hyperframes", "render", "--quality", calidad, "--workers", WORKERS, "--output", salida], proyecto);
+    const salida = path.join(dir, `${randomUUID()}.${formato}`);
+    const r = await correr("taskset", ["-c", `0-${CPUS - 1}`, "hyperframes", "render", "--quality", calidad, "--workers", WORKERS, "--format", formato, "--output", salida], proyecto);
     if (r.code !== 0 || !fs.existsSync(salida) || fs.statSync(salida).size === 0) {
       return { ok: false, error: `el render falló:\n${r.salida.slice(-3000)}` };
     }
@@ -92,9 +93,10 @@ http.createServer((req, res) => {
     res.writeHead(400);
     return res.end("calidad: draft, looks o delivery");
   }
+  const formato = url.searchParams.get("formato") === "mov" ? "mov" : "mp4";
   const t0 = Date.now();
-  console.log(`[render] pedido (${calidad}, ${req.headers["content-length"] ?? "?"} bytes)`);
-  const turno = ocupado.then(() => renderizar(req, calidad));
+  console.log(`[render] pedido (${calidad}, ${formato}, ${req.headers["content-length"] ?? "?"} bytes)`);
+  const turno = ocupado.then(() => renderizar(req, calidad, formato));
   ocupado = turno.then(() => undefined, () => undefined);
   turno.then((r) => {
     console.log(`[render] ${r.ok ? "listo" : "falló"} en ${Math.round((Date.now() - t0) / 1000)} s${r.ok ? "" : `: ${String(r.error).slice(0, 300)}`}`);
@@ -102,7 +104,7 @@ http.createServer((req, res) => {
       res.writeHead(500, { "content-type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: r.error }));
     }
-    res.writeHead(200, { "content-type": "video/mp4", "content-length": fs.statSync(r.archivo).size, "x-render-resumen": encodeURIComponent(r.resumen.slice(-400)) });
+    res.writeHead(200, { "content-type": formato === "mov" ? "video/quicktime" : "video/mp4", "content-length": fs.statSync(r.archivo).size, "x-render-resumen": encodeURIComponent(r.resumen.slice(-400)) });
     const s = fs.createReadStream(r.archivo);
     s.pipe(res);
     s.on("close", () => fs.rmSync(r.dir, { recursive: true, force: true }));

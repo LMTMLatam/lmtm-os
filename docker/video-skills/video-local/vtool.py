@@ -19,7 +19,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-VERSION = "1.6-lmtm-os"  # desde el kit 1.5 con desde-kit.py (17/11)
+VERSION = "1.7-lmtm-os"  # desde el kit 1.6 con desde-kit.py (02/12)
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".m4v", ".avi", ".webm"}
 IMAGEN_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 FORMATOS = {"9:16": (1080, 1920), "1:1": (1080, 1080), "4:5": (1080, 1350), "16:9": (1920, 1080)}
@@ -94,6 +94,20 @@ def medidas(video):
 def fps_de(video):
     n, d = stream_video(video).get("avg_frame_rate", "30/1").split("/")
     return min(60, round(int(n) / max(int(d), 1))) or 30
+
+
+def fps_real(video):
+    """Sin redondear (29.97, 59.94): en un timeline de Premiere, 30 en vez de 29.97 corre los cortes un cuadro por minuto."""
+    n, d = stream_video(video).get("avg_frame_rate", "30/1").split("/")
+    return int(n) / max(int(d), 1) or 30.0
+
+
+def info_media(archivo):
+    """(duracion, ancho, alto como se ve, tiene audio) de un video o audio."""
+    d = sondear(archivo)
+    tipos = {s["codec_type"] for s in d["streams"]}
+    w, h = medidas(archivo) if "video" in tipos else (0, 0)
+    return float(d["format"]["duration"]), w, h, "audio" in tipos
 
 
 def seg(t):
@@ -416,6 +430,172 @@ def armar_cues(palabras, ancho=42, max_dur=3.5, pausa=0.7):
 def escribir_srt(cues, destino):
     bloques = [f"{i}\n{srt_tiempo(a)} --> {srt_tiempo(b)}\n{t}\n" for i, (a, b, t) in enumerate(cues, 1)]
     Path(destino).write_text("\n".join(bloques), encoding="utf-8")
+
+
+# ---------- timeline para Premiere (FCP7 XML; logica pura, testeada en autotest) ----------
+
+def origen_nas(archivo):
+    """Ruta en el NAS de un crudo bajado (.nas.json al lado, lo escribe el servidor), o None. Un __luz apunta a su
+    original: mismos tiempos y medidas."""
+    p = Path(archivo)
+    try:
+        mapa = json.loads((p.parent / ".nas.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return next((r for n, r in mapa.items() if Path(n).stem == p.stem.replace("__luz", "")), None)
+
+
+def xmeml(nombre, formato, fps, pistas_video, pistas_audio, info, rutas=None):
+    """Secuencia FCP7 XML (xmeml v4): Premiere (Archivo > Importar), Resolve y Final Cut 7 la abren con cada clip
+    editable. pistas_*: [[clip]]; clip = {archivo, desde, hasta, en} en segundos (tramo del archivo y lugar en la
+    secuencia) + opcionales escala (%), ganancia (lineal), activo, enlace (une el video y el audio de un mismo tramo).
+    info(archivo) -> (duracion, ancho, alto, tiene_audio). rutas: {archivo: donde lo tiene el editor}."""
+    import xml.etree.ElementTree as ET
+    from urllib.parse import quote
+    tb = round(fps)
+    fr = lambda s: round(s * fps)  # noqa: E731
+
+    def sub(padre, tag, texto=None, **attrs):
+        e = ET.SubElement(padre, tag, **attrs)
+        if texto is not None:
+            e.text = str(texto)
+        return e
+
+    def rate(padre):
+        r = sub(padre, "rate")
+        sub(r, "timebase", tb)
+        sub(r, "ntsc", "TRUE" if abs(fps - tb) > 0.01 else "FALSE")
+
+    def efecto(padre, nombre_ef, efid, categoria, media, param, valor):
+        ef = sub(sub(padre, "filter"), "effect")
+        for tag, txt in (("name", nombre_ef), ("effectid", efid), ("effectcategory", categoria),
+                         ("effecttype", categoria), ("mediatype", media)):
+            sub(ef, tag, txt)
+        p = sub(ef, "parameter")
+        sub(p, "parameterid", param)
+        sub(p, "name", param.capitalize())
+        sub(p, "value", valor)
+
+    # 1a pasada: id y lugar de cada clip, para que el video y el audio de un tramo queden enlazados
+    lugares, grupos = [], {}
+    for media, pistas in (("video", pistas_video), ("audio", pistas_audio)):
+        for t, pista in enumerate(pistas, 1):
+            for c, clip in enumerate(pista, 1):
+                lugar = (f"{media[0]}{t}-{c}", media, t, c)
+                lugares.append((clip, lugar))
+                if clip.get("enlace") is not None:
+                    grupos.setdefault(clip["enlace"], []).append(lugar)
+    w, h = FORMATOS[formato]
+    total = max((c["en"] + c["hasta"] - c["desde"] for c, _ in lugares), default=0)
+    raiz = ET.Element("xmeml", version="4")
+    estereo = any(c.get("canal") for p in pistas_audio for c in p)
+    seq = sub(raiz, "sequence", id="secuencia", **({"explodedTracks": "true"} if estereo else {}))
+    sub(seq, "name", nombre)
+    sub(seq, "duration", fr(total))
+    rate(seq)
+    medios = sub(seq, "media")
+    video, audio = sub(medios, "video"), sub(medios, "audio")
+    sc = sub(sub(video, "format"), "samplecharacteristics")
+    rate(sc)
+    for tag, txt in (("width", w), ("height", h), ("pixelaspectratio", "square"), ("anamorphic", "FALSE")):
+        sub(sc, tag, txt)
+    sub(audio, "numOutputChannels", 2)
+    sc = sub(sub(audio, "format"), "samplecharacteristics")
+    sub(sc, "depth", 16)
+    sub(sc, "samplerate", 48000)
+    pistas_xml = {("video", t): sub(video, "track") for t in range(1, len(pistas_video) + 1)}
+    for t, pista in enumerate(pistas_audio, 1):
+        canal = pista[0].get("canal") if pista else None
+        pistas_xml[("audio", t)] = sub(audio, "track", **({} if not canal else {
+            "currentExplodedTrackIndex": str(canal - 1), "totalExplodedTrackCount": "2", "premiereTrackType": "Stereo"}))
+        if canal:
+            sub(pistas_xml[("audio", t)], "outputchannelindex", canal)
+    archivos = {}
+    en_editor = lambda f: (rutas or {}).get(str(f)) or Path(f).resolve().as_posix()  # noqa: E731
+    for clip, (cid, media, t, n) in lugares:
+        dur, fw, fh, con_audio = info(clip["archivo"])
+        ini = fr(clip["en"])
+        largo = max(1, fr(clip["hasta"]) - fr(clip["desde"]))
+        for sig in (pistas_video if media == "video" else pistas_audio)[t - 1][n:n + 1]:
+            if abs(fr(sig["en"]) - ini - largo) == 1:
+                largo = fr(sig["en"]) - ini
+        ci = sub(pistas_xml[(media, t)], "clipitem", id=cid, **({"premiereChannelType": "stereo"} if clip.get("canal") else {}))
+        sub(ci, "name", Path(en_editor(clip["archivo"])).name)
+        sub(ci, "enabled", "TRUE" if clip.get("activo", True) else "FALSE")
+        sub(ci, "duration", fr(dur))
+        rate(ci)
+        for tag, txt in (("start", ini), ("end", ini + largo), ("in", fr(clip["desde"])), ("out", fr(clip["desde"]) + largo)):
+            sub(ci, tag, txt)
+        clave = str(Path(clip["archivo"]).resolve())
+        if clave in archivos:  # Premiere exige el archivo completo la primera vez y despues solo la referencia
+            sub(ci, "file", id=archivos[clave])
+        else:
+            archivos[clave] = f"archivo-{len(archivos) + 1}"
+            f = sub(ci, "file", id=archivos[clave])
+            sub(f, "name", Path(en_editor(clip["archivo"])).name)
+            sub(f, "pathurl", "file://localhost/" + quote(en_editor(clip["archivo"]).lstrip("/"), safe="/:"))
+            rate(f)
+            sub(f, "duration", fr(dur))
+            fm = sub(f, "media")
+            if fw:
+                fsc = sub(sub(fm, "video"), "samplecharacteristics")
+                sub(fsc, "width", fw)
+                sub(fsc, "height", fh)
+            if con_audio:
+                fa = sub(fm, "audio")
+                sub(fa, "channelcount", 2)
+        if media == "audio":
+            st = sub(ci, "sourcetrack")
+            sub(st, "mediatype", "audio")
+            sub(st, "trackindex", clip.get("canal", 1))
+            if clip.get("ganancia") is not None:
+                efecto(ci, "Audio Levels", "audiolevels", "audiolevels", "audio", "level", round(clip["ganancia"], 4))
+        elif clip.get("escala") is not None:
+            efecto(ci, "Basic Motion", "basic", "motion", "video", "scale", clip["escala"])
+        for lid, lmedia, lt, lc in grupos.get(clip.get("enlace"), []):
+            ln = sub(ci, "link")
+            for tag, txt in (("linkclipref", lid), ("mediatype", lmedia), ("trackindex", lt), ("clipindex", lc)):
+                sub(ln, tag, txt)
+    ET.indent(raiz, space="  ")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n' + ET.tostring(raiz, encoding="unicode") + "\n"
+
+
+def premiere_de_tramos(entradas, tramos, a, final, efectos, largo):
+    """El mismo corte del reel como secuencia: tramos del crudo en V1 + A1 (enlazados), musica en A2, efectos en A3.
+    La voz va cruda (sin limpieza ni nivel) y la musica a volumen fijo (sin bajar cuando se habla): eso lo ajusta
+    el editor. El fondo desenfocado del modo fondo no va: el clip queda entero y centrado."""
+    w, h = FORMATOS[a.formato]
+    ajuste = max if a.modo == "recorte" else min
+    video, voz, pos = [], [], 0.0
+    for i, (k, ini, fin) in enumerate(tramos):
+        sw, sh = medidas(entradas[k])
+        escala = ajuste(w / sw, h / sh) * 100 * (a.zoom if a.zoom and i % 2 else 1)
+        video.append({"archivo": entradas[k], "desde": ini, "hasta": fin, "en": pos, "escala": round(escala, 2),
+                      "enlace": i})
+        voz.append({"archivo": entradas[k], "desde": ini, "hasta": fin, "en": pos, "enlace": i})
+        pos += fin - ini
+    audio = [voz]
+    if a.musica:  # se repite hasta cubrir el reel, como en el render
+        dm, mus, t = duracion(a.musica), [], 0.0
+        while t < largo - 0.01:
+            mus.append({"archivo": a.musica, "desde": 0, "hasta": min(dm, largo - t), "en": t,
+                        "ganancia": 10 ** (a.vol_musica / 20)})
+            t += dm
+        audio.append(mus)
+    if efectos:
+        audio.append([{"archivo": efectos, "desde": 0, "hasta": largo, "en": 0}])
+    fps = fps_real(entradas[0])
+    usados = {str(c["archivo"]) for p in [video, *audio] for c in p}
+    rutas = {f: r for f in usados if (r := origen_nas(f))}
+    Path(final).with_suffix(".premiere.json").write_text(json.dumps({
+        "nombre": Path(final).stem, "formato": a.formato, "fps": fps, "video": [video], "audio": audio,
+        "info": {f: info_media(f) for f in usados}, "rutas": rutas}, ensure_ascii=False, default=str), encoding="utf-8")
+    if not a.premiere:
+        return
+    xml = Path(final).with_suffix(".xml")
+    xml.write_text(xmeml(Path(final).stem, a.formato, fps, [video], audio, info_media, rutas),
+                   encoding="utf-8")
+    print(f"PREMIERE -> {xml}  (Archivo > Importar; los subtitulos: importar el .srt de al lado)")
 
 
 def ass_color(hexa):
@@ -826,6 +1006,11 @@ def producir(entradas, elegidas, a, final):
         render(entradas, tramos, final, a.formato, a.modo, post_v, voz,
                "loudnorm=I=-14:TP=-1.5:LRA=11", DESTINOS["reels"], cwd=tmp, musica=a.musica, vol_musica=a.vol_musica,
                zoom=a.zoom, sfx=sfx)
+        efectos = None
+        if sfx:  # la pista de efectos vive en la carpeta temporal: se guarda al lado para que el XML la encuentre
+            efectos = Path(final).with_suffix(".efectos.wav")
+            shutil.copy(sfx, efectos)
+        premiere_de_tramos(entradas, tramos, a, final, efectos, offset)
         nivelar(final, Path(tmp, "nivelado.mp4"))  # el loudnorm de arriba, en un reel corto, queda en -16/-17
         shutil.move(str(Path(tmp, "nivelado.mp4")), str(final))
     # Las palabras en el tiempo del video FINAL y sus cortes: de aca salen los titulos y las tarjetas sincronizadas.
@@ -1182,6 +1367,8 @@ def c_jornada(a):
     Con --guion, una toma por linea del guion y en ese orden."""
     usar_perfil(a)
     videos = videos_de(a.carpeta)
+    if a.plan:
+        videos = [v for v in videos if v.name in a.plan]
     if not videos:
         sys.exit(f"ERROR: no hay videos en {a.carpeta}")
     todas = []
@@ -1200,6 +1387,18 @@ def c_jornada(a):
     bloques = bloques_guion(Path(guion).read_text(encoding="utf-8"))
     if not bloques:
         sys.exit(f"ERROR: {guion} no tiene lineas")
+    if a.plan:
+        for i, b in enumerate(bloques, 1):
+            print(f"== {b['nombre'] or f'REEL{i}'}")
+            for linea, par in zip(b["lineas"], elegir_por_guion(b["lineas"], todas)):
+                print(f"- «{linea}»")
+                if not par:
+                    print("    FALTA: nadie dice algo parecido")
+                    continue
+                k, t = par
+                print(f"    {videos[k].name} · toma {t['n']} · {hms(t['palabras'][0][0])} a {hms(t['palabras'][-1][1])}"
+                      f" · dice: «{t['texto'][:300]}»")
+        return
     usadas, hechos = {}, 0
     for i, b in enumerate(bloques, 1):
         titulo = b["nombre"] or f"REEL{i}"
@@ -1224,6 +1423,41 @@ def c_jornada(a):
         hechos += 1
     if not hechos:
         sys.exit("ERROR: no hay tomas para usar.")
+
+
+def c_premiere(a):
+    """premiere.json (lo escribe build.mjs de la skill lmtm-reels) -> secuencia editable + .srt al lado.
+    Con --render, el cierre animado entra desde el MP4 final en V2 (lo animado de HTML no se puede pasar a Premiere)."""
+    armado = Path(a.armado).resolve()
+    d = json.loads(armado.read_text(encoding="utf-8-sig"))
+    formato = d.get("formato", "9:16")
+    pistas = lambda ps: [[{**c, "archivo": armado.parent / c["archivo"]} for c in p] for p in ps]  # noqa: E731
+    video, audio = pistas(d.get("video", [])), pistas(d.get("audio", []))
+    sabidos = {str(armado.parent / f): tuple(v) for f, v in d.get("info", {}).items()}  # crudos que ya no estan bajados
+    info = lambda f: sabidos.get(str(f)) or info_media(f)  # noqa: E731
+    faltan = sorted({str(c["archivo"]) for p in video + audio for c in p
+                     if str(c["archivo"]) not in sabidos and not Path(c["archivo"]).is_file()})
+    if faltan:
+        sys.exit("ERROR: faltan archivos: " + ", ".join(faltan))
+    if not any(video):
+        sys.exit(f"ERROR: {armado.name} no tiene clips de video")
+    for p in video + audio:  # un archivo mas corto que lo pedido se corta en su final
+        for c in p:
+            c["hasta"] = min(c["hasta"], info(c["archivo"])[0])
+    if a.render and d.get("cierre"):
+        ini, fin = d["cierre"]
+        video.append([{"archivo": Path(a.render).resolve(), "desde": ini, "hasta": fin, "en": ini}])
+    xml = armado.with_suffix(".xml")
+    xml.write_text(xmeml(d.get("nombre", armado.stem), formato, d.get("fps") or fps_real(video[0][0]["archivo"]),
+                         video, audio, info, {str(armado.parent / f): r for f, r in d.get("rutas", {}).items()}),
+                   encoding="utf-8")
+    if d.get("palabras"):
+        escribir_srt(armar_cues([tuple(p) for p in d["palabras"]], ANCHO_SUBS[formato]), armado.with_suffix(".srt"))
+    elif d.get("subtitulos"):
+        escribir_srt([(x, y, partir_lineas(t, ANCHO_SUBS[formato])) for x, y, t in d["subtitulos"]],
+                     armado.with_suffix(".srt"))
+    ok(xml, "Premiere: Archivo > Importar" + ("; subtitulos en el .srt" if d.get("subtitulos") else "")
+       + ("; cierre desde el render en V2" if a.render and d.get("cierre") else ""))
 
 
 # ---------- perfiles por nicho ----------
@@ -1423,6 +1657,7 @@ def c_lote(a):
 
 
 def c_autotest(_):
+    import xml.etree.ElementTree as ET
     assert seg("1:05") == 65 and seg("00:01:05.5") == 65.5 and seg("90") == 90
     assert srt_tiempo(3725.5) == "01:02:05,500" and ass_tiempo(3725.5) == "1:02:05.50"
     assert ass_color("#FFD400") == "&H0000D4FF&"
@@ -1527,6 +1762,54 @@ def c_autotest(_):
         render([Path(tmp, "a.mp4"), Path(tmp, "b.mp4")], [(0, 0, 1), (1, 0, 1)], Path(tmp, "o.mp4"), "9:16",
                "fondo", zoom=1.12, sfx=Path(tmp, "s.wav"), final_a="loudnorm=I=-14", extra=["-preset", "ultrafast"])
         assert medidas(Path(tmp, "o.mp4")) == (1080, 1920) and duracion(Path(tmp, "o.mp4")) > 1.9
+        # 1.6: el reel animado como secuencia para Premiere, con archivos reales (premiere.json como el de build.mjs)
+        Path(tmp, "premiere.json").write_text(json.dumps({
+            "nombre": "prueba", "formato": "9:16", "duracion": 2, "cierre": [1.5, 2],
+            "video": [[{"archivo": "a.mp4", "desde": 0, "hasta": 1, "en": 0}, {"archivo": "b.mp4", "desde": 0, "hasta": 5, "en": 1}]],
+            "audio": [[{"archivo": "s.wav", "desde": 0, "hasta": 2, "en": 0, "ganancia": 0.3}]],
+            "subtitulos": [[0, 1, "Hola mundo"]]}), encoding="utf-8")
+        c_premiere(argparse.Namespace(armado=str(Path(tmp, "premiere.json")), render=str(Path(tmp, "o.mp4"))))
+        sec = ET.fromstring(Path(tmp, "premiere.xml").read_bytes())
+        assert [len(t.findall("clipitem")) for t in sec.iter("track")] == [2, 1, 1]  # V1 planos, V2 cierre, A1
+        # b.mp4 dura ~1 s y se pidieron 5: se corta en su final
+        assert sec.find(".//clipitem[@id='v1-2']/out").text == str(round(duracion(Path(tmp, "b.mp4")) * 30))
+        assert Path(tmp, "premiere.srt").read_text(encoding="utf-8").startswith("1\n00:00:00,000 --> 00:00:01,000")
+        # El reel deja su armado con la ruta del NAS, y el editable sale igual cuando el crudo ya no esta
+        Path(tmp, ".nas.json").write_text(json.dumps({"a.mp4": "/LMTM/Clientes/X & Y/CRUDOS/A 1.MP4"}), encoding="utf-8")
+        ns = argparse.Namespace(formato="9:16", modo="fondo", zoom=0, musica=None, vol_musica=-18, premiere=False)
+        premiere_de_tramos([Path(tmp, "a.mp4")], [(0, 0.2, 0.8)], ns, Path(tmp, "reel.mp4"), None, 0.6)
+        assert not Path(tmp, "reel.xml").exists()
+        armado = json.loads(Path(tmp, "reel.premiere.json").read_text(encoding="utf-8"))
+        Path(tmp, "reel.premiere.json").write_text(json.dumps({**armado, "palabras": [[0, 0.5, "Hola"]]}), encoding="utf-8")
+        Path(tmp, "a.mp4").unlink()
+        c_premiere(argparse.Namespace(armado=str(Path(tmp, "reel.premiere.json")), render=None))
+        f = ET.fromstring(Path(tmp, "reel.premiere.xml").read_bytes()).find(".//clipitem/file")
+        assert f.find("pathurl").text == "file://localhost/LMTM/Clientes/X%20%26%20Y/CRUDOS/A%201.MP4", f.find("pathurl").text
+        assert f.find("name").text == "A 1.MP4" and "Hola" in Path(tmp, "reel.premiere.srt").read_text(encoding="utf-8")
+        # 0,05 s a 30 cuadros son 1,5: los cortes quedan pegados igual, y el estereo va en dos pistas
+        pegados = [{"archivo": "x.mp4", "desde": 0.05 * i, "hasta": 0.05 * (i + 1) + 1, "en": 1.05 * i} for i in range(9)]
+        sec = ET.fromstring(xmeml("p", "9:16", 30, [pegados], [[{"archivo": "x.mp4", "desde": 0, "hasta": 2, "en": 0, "canal": k}]
+                                                              for k in (1, 2)], lambda f: (60, 1080, 1920, True)).encode("utf-8"))
+        cortes = [(int(c.find("start").text), int(c.find("end").text)) for c in sec.iter("clipitem") if c.get("id")[0] == "v"]
+        assert all(x[1] == y[0] for x, y in zip(cortes, cortes[1:])), cortes
+        assert [t.get("premiereTrackType") for t in sec.findall(".//audio/track")] == ["Stereo", "Stereo"]
+        assert [t.text for t in sec.findall(".//sourcetrack/trackindex")] == ["1", "2"]
+    # 1.6: estructura que Premiere necesita (sin Premiere a mano): 29.97 NTSC, archivo completo una sola vez, enlaces
+    clip = lambda d, h, en, **x: {"archivo": "C:/crudos/toma 1.mp4", "desde": d, "hasta": h, "en": en, **x}  # noqa: E731
+    texto = xmeml("t", "9:16", 30000 / 1001, [[clip(2, 4, 0, escala=56.25, enlace=0), clip(6, 7, 2, enlace=1)]],
+                  [[clip(2, 4, 0, enlace=0), clip(6, 7, 2, enlace=1)],
+                   [{"archivo": "C:/m.mp3", "desde": 0, "hasta": 3, "en": 0, "ganancia": 0.125}]],
+                  lambda f: (10.0, 1920, 1080, True))
+    sec = ET.fromstring(texto.encode("utf-8"))
+    assert sec.find("sequence/duration").text == "90" and sec.find("sequence/rate/ntsc").text == "TRUE"
+    assert sec.find(".//video/format/samplecharacteristics/height").text == "1920"
+    v1 = sec.find(".//clipitem[@id='v1-1']")
+    assert [v1.find(t).text for t in ("start", "end", "in", "out")] == ["0", "60", "60", "120"]
+    assert v1.find("file/pathurl").text == "file://localhost/C:/crudos/toma%201.mp4"
+    assert sec.find(".//clipitem[@id='v1-2']/file").findall("*") == []  # la segunda vez, solo la referencia
+    assert [l.find("linkclipref").text for l in v1.findall("link")] == ["v1-1", "a1-1"]
+    assert sec.find(".//clipitem[@id='a2-1']//parameter/value").text == "0.125"
+    assert v1.find(".//parameter/value").text == "56.25"
     try:
         import faster_whisper  # noqa: F401
         assert AUTOEDITOR, "falta auto-editor (pip install -r requirements.txt)"
@@ -1597,6 +1880,8 @@ def main():
         s.add_argument("--sfx", action="store_true", help="whoosh en los cortes y pop en el gancho, sin ametralladora")
         s.add_argument("--sin-sfx", action="store_true", help="apaga los efectos aunque el perfil los pida")
         s.add_argument("--vol-sfx", type=float, default=-20, help="volumen de los efectos en dB (-20)")
+        s.add_argument("--premiere", action="store_true",
+                       help="ademas del MP4, la secuencia editable para Premiere (.xml al lado, con los cortes del crudo)")
 
     cmd("info", c_info, "Resumen de una linea: duracion, resolucion, rotacion, fps, audio, peso.")
 
@@ -1627,7 +1912,14 @@ def main():
     s.add_argument("--guion", help="archivo .txt con una frase por linea, en el orden del video "
                    "(si no se indica, usa guion.txt de la carpeta si existe). Una linea --- separa un reel del "
                    "siguiente; opcional al principio de cada uno: \"# nombre\" y \"gancho: Frase\"")
+    s.add_argument("--plan", nargs="+", metavar="VIDEO", help="no edita: muestra que toma de estos videos de la carpeta "
+                   "le toca a cada linea del guion, y cuales faltan")
     produccion(s)
+
+    s = cmd("premiere", c_premiere, "Reel animado (skill lmtm-reels) como secuencia editable para Premiere: lee el "
+            "premiere.json que escribe build.mjs.", video=False)
+    s.add_argument("armado", help="premiere.json del proyecto")
+    s.add_argument("--render", help="el MP4 final: el cierre animado entra desde ahi en V2")
 
     s = cmd("subtitulos", c_subtitulos, "Genera .srt con Whisper (42 caracteres x 2 lineas).")
     s.add_argument("--idioma", default="es", help="es, en, pt... o auto (es)")
@@ -1722,7 +2014,7 @@ def main():
     a = p.parse_args()
     if getattr(a, "video", None) and not Path(a.video).is_file():
         sys.exit(f"ERROR: no existe {a.video}")
-    for campo in ("musica", "guion", "media", "srt", "palabras", "generado", "original"):
+    for campo in ("musica", "guion", "media", "srt", "palabras", "generado", "original", "armado", "render"):
         if getattr(a, campo, None) and not Path(getattr(a, campo)).is_file():
             sys.exit(f"ERROR: no existe {getattr(a, campo)}")
     if getattr(a, "carpeta", None) and not Path(a.carpeta).is_dir():

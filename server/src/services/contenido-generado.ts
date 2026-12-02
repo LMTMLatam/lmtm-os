@@ -19,6 +19,7 @@ import type { Db } from "@paperclipai/db";
 import { agentDeliverables, clients, contenidoGastos, piezaMetricas } from "@paperclipai/db";
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { conGasto, generarImagen, generarVideo, type ContextoGasto, type Generado } from "./higgsfield.js";
+import { armandoDeVerdad, tieneEditable, type EstadoEditable } from "./video-editable.js";
 
 const COMPANY_ID = "00000000-0000-4000-8000-000000000001";
 export const KINDS_GENERADOS = ["video", "placa", "carrusel", "imagen"];
@@ -80,6 +81,15 @@ export function resumirGastos(filas: FilaGasto[], entregadas: Set<string>) {
   return { porHerramienta: [...porHerramienta.values()], porPieza, porCliente };
 }
 
+/** Lo que el panel muestra del proyecto editable; null si de esta pieza no se puede. */
+function estadoDelEditable(m: Record<string, unknown>): { estado: "listo" | "armando" | "fallo" | "posible"; link?: string; error?: string } | null {
+  const e = m.editable as EstadoEditable | undefined;
+  if (e?.estado === "listo") return { estado: "listo", link: e.link };
+  if (armandoDeVerdad(e)) return { estado: "armando" };
+  if (!tieneEditable(m.proyecto)) return null;
+  return e ? { estado: "fallo", error: e.error ?? "Se cortó a la mitad." } : { estado: "posible" };
+}
+
 /** La pieza de un entregable: la tarea de ClickUp o la clave de la generación libre. */
 const piezaDe = (metadata: unknown): string | null => {
   const m = (metadata ?? {}) as { pieza?: unknown; taskId?: unknown };
@@ -139,6 +149,8 @@ export async function contenidoGenerado(db: Db, opts: { dias: number; clientId?:
         gasto: m.via === "engranado" ? [] : pieza ? r.porPieza.get(pieza) ?? null : null,
         // Video del Productor: se le pueden pedir cambios desde el panel.
         delProductor: m.via === "productor-video",
+        // El proyecto para Premiere y DaVinci (02/12): el link, o si se puede armar.
+        editable: estadoDelEditable(m),
         reemplaza: typeof m.reemplaza === "string" ? m.reemplaza : null,
         movimiento: typeof m.movimiento === "string" ? m.movimiento : null,
         postLink: typeof m.postLink === "string" ? m.postLink : null,

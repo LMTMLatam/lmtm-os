@@ -6,10 +6,13 @@
 //
 // El diseño está acá y no se toca. Los datos los calcula filmado.mjs desde guion.json:
 //   node plantilla-filmado.mjs filmado.json   → index.html
+//   … filmado.json --grafica                  → index.html con los títulos, tarjetas, insertos y cierre solos, sin fondo:
+//                                               la capa de gráfica del editable de Premiere y DaVinci (02/12)
 import fs from "node:fs";
 import { CSS_MOTION, TIPOS_INSERTO, inserto, temaDe } from "./motion.mjs";
 
 const S = JSON.parse(fs.readFileSync(process.argv[2] || "filmado.json", "utf8"));
+const GRAFICA = process.argv.includes("--grafica");
 const FIN = Number(S.duracion);
 const M = S.marca ?? {};
 const f = (n) => Number(Number(n).toFixed(3));
@@ -34,8 +37,8 @@ const medio = (id, archivo, desde, hasta, pista) => (esFoto(archivo)
   : `<video id="${id}" class="clip medio" src="${esc(archivo)}" muted playsinline data-start="${f(desde)}" data-duration="${f(hasta - desde)}" data-media-start="0" data-track-index="${pista}"></video>`);
 
 // ── La toma: un salto de encuadre en cada corte esconde el corte ────────────
-tl.push(`tl.set("#toma", { scale: 1 }, 0);`);
-(S.cortes ?? []).forEach((c, i) => tl.push(`tl.set("#toma", { scale: ${i % 2 ? 1 : 1.07} }, ${f(c)});`));
+if (!GRAFICA) tl.push(`tl.set("#toma", { scale: 1 }, 0);`);
+(GRAFICA ? [] : S.cortes ?? []).forEach((c, i) => tl.push(`tl.set("#toma", { scale: ${i % 2 ? 1 : 1.07} }, ${f(c)});`));
 
 // ── Títulos ─────────────────────────────────────────────────────────────────
 const titulos = (S.titulos ?? []).map((T, i) => {
@@ -141,8 +144,8 @@ const html = `<!doctype html>
     <style>
       ${caraFuente(M.fuenteArchivo)}
       :root { --acento: ${acento}; --fondo: ${fondo}; }
-      html, body { margin: 0; background: #000; }
-      #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: ${fuente}, sans-serif; }
+      html, body { margin: 0; background: ${GRAFICA ? "transparent" : "#000"}; }
+      #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: ${GRAFICA ? "transparent" : "#000"}; font-family: ${fuente}, sans-serif; }
       #toma, #toma video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       #toma { transform-origin: 50% 38%; }
       #marca { position: absolute; left: 76px; top: 280px; width: ${Number(M.anchoLogo ?? 150)}px; }
@@ -193,13 +196,13 @@ ${(S.insertos ?? []).some((I) => TIPOS_INSERTO.includes(I.tipo)) ? CSS_MOTION : 
   </head>
   <body>
     <div id="root" data-composition-id="main" data-start="0" data-width="1080" data-height="1920" data-duration="${FIN}">
-      <div id="toma"><video id="base" class="clip" src="${esc(S.video)}" muted playsinline data-start="0" data-duration="${FIN}" data-media-start="0" data-track-index="0"></video></div>
+      ${GRAFICA ? "" : `<div id="toma"><video id="base" class="clip" src="${esc(S.video)}" muted playsinline data-start="0" data-duration="${FIN}" data-media-start="0" data-track-index="0"></video></div>`}
       ${M.logo ? `<div id="marca"><img src="${esc(M.logo)}" alt="" /></div>` : ""}
       ${insertos}
       ${titulos}
       ${tarjetas}
       ${cierre}
-      <audio id="sonido" src="${esc(S.audio)}" data-start="0" data-duration="${FIN}" data-track-index="5" data-volume="1"></audio>
+      ${GRAFICA ? "" : `<audio id="sonido" src="${esc(S.audio)}" data-start="0" data-duration="${FIN}" data-track-index="5" data-volume="1"></audio>`}
     </div>
     <script>
       const tl = gsap.timeline({ paused: true });
