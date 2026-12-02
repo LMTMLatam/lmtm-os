@@ -70,10 +70,15 @@ export function topeDePendientes(posteos30Dias: number): number {
   return Math.max(4, Math.min(12, Math.round(posteos30Dias / 2)));
 }
 
-/** Puro. ¿Hay más ideas esperando revisión que el tope? A diferencia del freno viejo, no importa si alguna se aprobó. */
-export function colaLlena(feedback: string | null | undefined, tope: number): boolean {
-  const m = /(\d+) pendientes/.exec(feedback ?? "");
-  return m ? Number(m[1]) >= tope : false;
+/** De dónde viene una idea de esta versión en content_ideas: separa lo nuevo de lo viejo para frenar y para comparar. */
+export const FUENTE_V2 = "ai-daily-v2";
+
+/**
+ * Puro. Cuántas ideas de ESTA versión esperan que el equipo las mire. Las anteriores no cuentan: al 02/12 había unas 12 por
+ * cliente sin revisar de los últimos 30 días y, contándolas, casi ninguno habría recibido una idea nueva.
+ */
+export function sinRevisar(ideas: Array<{ source: string | null; aprobacion: string | null; puntaje: number | null; at: Date }>, ahora: number): number {
+  return ideas.filter((i) => i.source === FUENTE_V2 && !i.aprobacion && i.puntaje == null && i.at.getTime() > ahora - 30 * DIA).length;
 }
 
 /** Puro. El caption listo para publicar que viene dentro de la idea cerrada (bloque «COPY DEL POSTEO»), o null. */
@@ -139,12 +144,12 @@ export function loQueSePublica(copy: string | null | undefined): string {
   return (copy ?? "").replace(/(^|\n)\s*IDEA\s*:[^]*?(?=COPY DEL POSTEO)/i, "$1").replace(/\n\s*ANGULO\s*:.*$/im, "").trim();
 }
 
-export interface ContextoV2 { previos: string[]; publicado: string[]; ideas: string[]; formato: Familia | null; tope: number }
+export interface ContextoV2 { previos: string[]; publicado: string[]; ideas: string[]; formato: Familia | null; tope: number; sinRevisar: number }
 
 /** Lo que el cliente ya tiene: sus ideas de 180 días y lo que el equipo cargó en su calendario. */
 export async function contextoV2(db: Db, clientId: string, ahora = Date.now()): Promise<ContextoV2> {
   const [ideas, posteos] = await Promise.all([
-    db.select({ title: contentIdeas.title, format: contentIdeas.format, at: contentIdeas.createdAt }).from(contentIdeas)
+    db.select({ title: contentIdeas.title, format: contentIdeas.format, at: contentIdeas.createdAt, source: contentIdeas.source, aprobacion: contentIdeas.aprobacion, puntaje: contentIdeas.puntaje }).from(contentIdeas)
       .where(and(eq(contentIdeas.clientId, clientId), gte(contentIdeas.createdAt, new Date(ahora - 180 * DIA)))),
     db.select({ nombre: calendarioPosteos.nombre, formato: calendarioPosteos.formato, fecha: calendarioPosteos.fecha }).from(calendarioPosteos)
       .where(and(eq(calendarioPosteos.clientId, clientId), gte(calendarioPosteos.fecha, new Date(ahora - 120 * DIA)), lt(calendarioPosteos.fecha, new Date(ahora + 30 * DIA)))),
@@ -164,6 +169,7 @@ export async function contextoV2(db: Db, clientId: string, ahora = Date.now()): 
     ideas: [...ideas].sort((a, b) => b.at.getTime() - a.at.getTime()).map((i) => i.title).slice(0, 90),
     formato: formatoQueToca(cuenta(posteos.map((p) => p.formato)), cuenta(recientes.map((i) => i.format))),
     tope: topeDePendientes(posteos.filter((p) => p.fecha.getTime() > ahora - 30 * DIA && p.fecha.getTime() <= ahora).length),
+    sinRevisar: sinRevisar(ideas, ahora),
   };
 }
 

@@ -17,7 +17,7 @@ import { memoriaEnTexto } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
 import { NON_LATIN_RE } from "./entrega-checks.js";
 import { bloqueDeAngulos } from "./angulos-creativos.js";
-import { colaLlena, contextoV2, copyDelPosteo, CRITERIO_DATOS, escribirConModelo, fallasDeIdea, ideasV2Para, jsonConSaltosEscapados, loQueSePublica, reglasV2, soloDeForma } from "./ideas-v2.js";
+import { contextoV2, copyDelPosteo, CRITERIO_DATOS, escribirConModelo, fallasDeIdea, FUENTE_V2, ideasV2Para, jsonConSaltosEscapados, loQueSePublica, reglasV2, soloDeForma } from "./ideas-v2.js";
 
 /** Formatted block of the client's curated video references (from the team's
  * reference sheet) so idea generation can riff on formats the team likes.
@@ -661,8 +661,7 @@ export async function generateDailyIdeaForClient(
   // entera el modelo inventaba lo que no veía y el control rechazaba datos que sí eran del cliente (02/12).
   const fichaEntera = v2 ? await getEnfoqueTecnicoContext(db, clientId).then((x) => x.markdown.slice(0, 40_000)).catch(() => "") : "";
   if (!opts.prueba) {
-    if (colaDeIdeasFrenada(feedback?.content)) return { created: false };
-    if (v2 && colaLlena(feedback?.content, v2.tope)) return { created: false };
+    if (v2 ? v2.sinRevisar >= v2.tope : colaDeIdeasFrenada(feedback?.content)) return { created: false };
 
     // One idea per client per day (idempotent across restarts/redeploys).
     const startOfDay = new Date();
@@ -674,7 +673,7 @@ export async function generateDailyIdeaForClient(
       .limit(1);
     if (today) return { created: false };
   } else if (v2) {
-    notas.push(`tope de ideas sin revisar: ${v2.tope}${colaLlena(feedback?.content, v2.tope) ? " (hoy está lleno: no generaría)" : ""}`, `formato que toca: ${v2.formato ?? "libre (poco publicado para saber la mezcla)"}`);
+    notas.push(`ideas de esta versión sin revisar: ${v2.sinRevisar} (tope ${v2.tope})`, `formato que toca: ${v2.formato ?? "libre (poco publicado para saber la mezcla)"}`);
   }
 
   const comps = await db.select().from(competitors).where(eq(competitors.clientId, clientId));
@@ -793,7 +792,7 @@ export async function generateDailyIdeaForClient(
   const batchId = randomUUID();
   await db.insert(contentIdeas).values({
     companyId, clientId, kind: "posteo", format: idea.format ?? null, title: idea.title,
-    copy: idea.copy ?? null, rationale: idea.rationale ?? null, source: aiRaw ? "ai-daily" : "fallback-daily", batchId,
+    copy: idea.copy ?? null, rationale: idea.rationale ?? null, source: v2 ? FUENTE_V2 : aiRaw ? "ai-daily" : "fallback-daily", batchId,
   });
   await pushIdeasToSuperRedes(db, clientId, [idea]).catch(() => {});
   return { created: true };

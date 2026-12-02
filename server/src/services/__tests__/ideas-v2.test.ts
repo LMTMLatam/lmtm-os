@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colaLlena, copyDelPosteo, jsonConSaltosEscapados, loQueSePublica, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, soloDeForma, topeDePendientes } from "../ideas-v2.js";
+import { copyDelPosteo, jsonConSaltosEscapados, loQueSePublica, fallasDeIdea, familiaDeFormato, formatoQueToca, ideasV2Para, repetidaDe, sinRevisar, soloDeForma, topeDePendientes } from "../ideas-v2.js";
 
 describe("ideas v2", () => {
   it("apagado si no se prende, y se prende por cliente", () => {
@@ -31,14 +31,11 @@ describe("ideas v2", () => {
     expect(formatoQueToca({ placa: 2, carrusel: 1, video: 0 }, { placa: 0, carrusel: 0, video: 0 })).toBeNull();
   });
 
-  it("la cola se llena según lo que el cliente publica, aunque haya ideas aprobadas", () => {
-    expect(topeDePendientes(0)).toBe(4);
-    expect(topeDePendientes(16)).toBe(8);
-    expect(topeDePendientes(60)).toBe(12);
-    const f = "146 en la lista → 76 aprobadas, 25 tomadas (revisión/producción), 25 pendientes, 20 vencidas";
-    expect(colaLlena(f, 8)).toBe(true);
-    expect(colaLlena(f, 30)).toBe(false);
-    expect(colaLlena(null, 8)).toBe(false);
+  it("frena por lo que el equipo no revisó de esta versión, no por lo viejo", () => {
+    const ahora = 1_800_000_000_000;
+    const i = (source: string, dias: number, r: { aprobacion?: string; puntaje?: number } = {}) => ({ source, at: new Date(ahora - dias * 86_400_000), aprobacion: r.aprobacion ?? null, puntaje: r.puntaje ?? null });
+    const ideas = [...Array.from({ length: 56 }, () => i("ai-daily", 3)), i("ai-daily-v2", 1), i("ai-daily-v2", 2), i("ai-daily-v2", 2, { aprobacion: "APROBADO" }), i("ai-daily-v2", 2, { puntaje: 3 }), i("ai-daily-v2", 45)];
+    expect(sinRevisar(ideas, ahora)).toBe(2);
   });
 
   it("separa el caption listo para publicar del resto de la idea", () => {
@@ -71,7 +68,7 @@ describe("ideas v2", () => {
   });
 
   it("distingue lo que se arregla completando la idea de lo que pide otra", () => {
-    const c = { previos: ["Cómo elegir el fuelle de dirección"], publicado: [], ideas: [], formato: null, tope: 8 };
+    const c = { previos: ["Cómo elegir el fuelle de dirección"], publicado: [], ideas: [], formato: null, tope: 8, sinRevisar: 0 };
     const copy = "COPY DEL POSTEO: Un caption corto y listo para publicar en la cuenta.";
     expect(soloDeForma(fallasDeIdea({ title: "Tres sistemas, una misión", format: "Carrusel", copy }, c))).toBe(true);
     expect(soloDeForma(fallasDeIdea({ title: "Cómo elegir el fuelle de dirección", format: "Carrusel", copy }, c))).toBe(false);
@@ -79,14 +76,14 @@ describe("ideas v2", () => {
   });
 
   it("un carrusel sin el texto de las placas no pasa", () => {
-    const c = { previos: [], publicado: [], ideas: [], formato: null, tope: 8 };
+    const c = { previos: [], publicado: [], ideas: [], formato: null, tope: 8, sinRevisar: 0 };
     const copy = "COPY DEL POSTEO: Un caption corto y listo para publicar en la cuenta.";
     expect(fallasDeIdea({ title: "Tres pasos para ordenar el patrimonio", format: "Carrusel", copy }, c)).toHaveLength(1);
     expect(fallasDeIdea({ title: "Tres pasos para ordenar el patrimonio", format: "Carrusel", copy: copy + "\nSLIDES:\nSLIDE 1 — Texto: Hola" }, c)).toEqual([]);
   });
 
   it("dice qué incumple una idea, sin llamar a ningún modelo", () => {
-    const c = { previos: ["5 señales de que tu batería está por fallar"], publicado: [], ideas: [], formato: "placa" as const, tope: 8 };
+    const c = { previos: ["5 señales de que tu batería está por fallar"], publicado: [], ideas: [], formato: "placa" as const, tope: 8, sinRevisar: 0 };
     const buena = { title: "Cómo guardar el auto en vacaciones sin que se descargue", format: "Post", copy: "COPY DEL POSTEO: Antes de irte, desconectá el borne negativo y avisanos si querés que la revisemos.\nCTA: Escribinos" };
     expect(fallasDeIdea(buena, c)).toEqual([]);
     const mala = { title: "Las 5 señales de que tu batería va a fallar", format: "Reel", copy: "IDEA: sin caption" };
