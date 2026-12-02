@@ -743,10 +743,11 @@ export async function generateDailyIdeaForClient(
       if (fallas.length === 0 && (brain || fichaEntera)) {
         const { gateBinario } = await import("./entrega-checks.js");
         const v = await gateBinario({ criterio: CRITERIO_DATOS, contenido: `${i.title}\n${loQueSePublica(i.copy)}`, contexto: [fichaEntera, brain].filter(Boolean).join("\n\n"), topeContexto: 60_000 }).catch(() => ({ ok: true, motivo: "" }));
-        if (!v.ok) fallas.push(`dato o tono que no es del cliente: ${v.motivo}`);
+        if (!v.ok) { inventoDatos = true; fallas.push(`dato o tono que no es del cliente: ${v.motivo}`); }
       }
       return fallas;
     };
+    let inventoDatos = false;
     // Hasta tres intentos: en la prueba del 02/12 con dos no pasó ninguna de 5 (dato inventado, tema repetido o el
     // copy fuera de forma), y la tercera suele salir bien porque ya recibió los dos motivos.
     const rechazos: string[] = [];
@@ -759,7 +760,11 @@ export async function generateDailyIdeaForClient(
         console.warn(`[ideas-v2] ${client.name}: sin idea hoy (${fallas.join("; ")})`);
         return { created: false, ...(opts.prueba ? { idea: idea ?? undefined, notas, paso: false } : {}) };
       }
-      const otraRaw: string | null = await aiNarrative(system + `\nOJO: tus intentos anteriores se rechazaron:\n${rechazos.map((r) => `- ${r}`).join("\n")}\nHacé OTRA idea, con otro tema, que cumpla todo. Respetá el formato de respuesta: el array JSON y, dentro de "copy", los bloques IDEA, COPY DEL POSTEO y los que correspondan al formato.`, user).catch(() => null);
+      // Con fichas sin casos concretos el modelo inventa uno en cada intento (Empresariosxfunes, 02/12): el último no cuenta nada del cliente.
+      const educativa = intento === 2 && inventoDatos
+        ? "\nESTE INTENTO ES EDUCATIVO: enseñá algo útil del rubro (explicar, comparar, desmentir un mito, lista de control). No cuentes nada que el cliente haya hecho, firmado, logrado, medido o entregado, ni describas sus equipos, procesos o comisiones."
+        : "";
+      const otraRaw: string | null = await aiNarrative(system + `\nOJO: tus intentos anteriores se rechazaron:\n${rechazos.map((r) => `- ${r}`).join("\n")}\nHacé OTRA idea, con otro tema, que cumpla todo. Respetá el formato de respuesta: el array JSON y, dentro de "copy", los bloques IDEA, COPY DEL POSTEO y los que correspondan al formato.${educativa}`, user).catch(() => null);
       idea = otraRaw ? parseIdeas(otraRaw, true)[0] ?? null : null;
     }
     if (idea) idea.caption = copyDelPosteo(idea.copy) ?? undefined;

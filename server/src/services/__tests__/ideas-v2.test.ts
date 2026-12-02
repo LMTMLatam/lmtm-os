@@ -58,6 +58,11 @@ describe("ideas v2", () => {
     expect(JSON.parse(jsonConSaltosEscapados(crudo))[0].copy).toBe("IDEA: uno\nCOPY DEL POSTEO: dos\n tres");
   });
 
+  it("y aunque cite la ficha con comillas sin escapar", () => {
+    const crudo = '[{"copy":"DATOS USADOS:\n- "desde la matriz" y "hasta la pieza"","format":"Carrusel"}]';
+    expect(JSON.parse(jsonConSaltosEscapados(crudo))[0]).toEqual({ copy: 'DATOS USADOS:\n- "desde la matriz" y "hasta la pieza"', format: "Carrusel" });
+  });
+
   it("un carrusel sin el texto de las placas no pasa", () => {
     const c = { previos: [], publicado: [], ideas: [], formato: null, tope: 8 };
     const copy = "COPY DEL POSTEO: Un caption corto y listo para publicar en la cuenta.";
