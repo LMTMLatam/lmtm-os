@@ -48,7 +48,7 @@ describe("ideas v2", () => {
   });
 
   it("dice qué incumple una idea, sin llamar a ningún modelo", () => {
-    const c = { previos: ["5 señales de que tu batería está por fallar"], publicado: [], formato: "placa" as const, tope: 8 };
+    const c = { previos: ["5 señales de que tu batería está por fallar"], publicado: [], ideas: [], formato: "placa" as const, tope: 8 };
     const buena = { title: "Cómo guardar el auto en vacaciones sin que se descargue", format: "Post", copy: "COPY DEL POSTEO: Antes de irte, desconectá el borne negativo y avisanos si querés que la revisemos.\nCTA: Escribinos" };
     expect(fallasDeIdea(buena, c)).toEqual([]);
     const mala = { title: "Las 5 señales de que tu batería va a fallar", format: "Reel", copy: "IDEA: sin caption" };

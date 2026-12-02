@@ -85,7 +85,7 @@ export function copyDelPosteo(copy: string | null | undefined): string | null {
 
 export const LARGO_COPY = 600;
 
-export interface ContextoV2 { previos: string[]; publicado: string[]; formato: Familia | null; tope: number }
+export interface ContextoV2 { previos: string[]; publicado: string[]; ideas: string[]; formato: Familia | null; tope: number }
 
 /** Lo que el cliente ya tiene: sus ideas de 180 días y lo que el equipo cargó en su calendario. */
 export async function contextoV2(db: Db, clientId: string, ahora = Date.now()): Promise<ContextoV2> {
@@ -106,6 +106,8 @@ export async function contextoV2(db: Db, clientId: string, ahora = Date.now()): 
   return {
     previos: [...ideas.map((i) => i.title), ...conTema],
     publicado: conTema.slice(-30),
+    // Las más nuevas primero: son las que el modelo tiene que ver para no volver sobre el mismo tema.
+    ideas: [...ideas].sort((a, b) => b.at.getTime() - a.at.getTime()).map((i) => i.title).slice(0, 90),
     formato: formatoQueToca(cuenta(posteos.map((p) => p.formato)), cuenta(recientes.map((i) => i.format))),
     tope: topeDePendientes(posteos.filter((p) => p.fecha.getTime() > ahora - 30 * DIA && p.fecha.getTime() <= ahora).length),
   };
@@ -117,6 +119,8 @@ export function reglasV2(c: ContextoV2): string {
     c.formato ? `FORMATO OBLIGATORIO de esta idea: ${formatoDe(c.formato)}. Es lo que le toca al cliente según lo que publica; no elijas otro.` : "",
     `El bloque «COPY DEL POSTEO» es el caption tal cual se publica: como máximo ${LARGO_COPY} caracteres, sin explicaciones, sin indicaciones de diseño y sin el guion adentro.`,
     "No ataques ni ridiculices a la competencia. No afirmes horarios, precios, servicios, cobertura ni público que no figuren en el contexto del cliente.",
+    "CIFRAS: solo las que estén escritas tal cual en el contexto del cliente. Nada de porcentajes, cantidades, plazos ni nombres de documentos armados para que suene concreto; si no hay un dato, la idea se arma sin números.",
+    c.ideas.length ? `\nTODAS LAS IDEAS QUE ESTE CLIENTE YA RECIBIÓ (6 meses). El equipo las marca como repetitivas: el TEMA de la idea nueva no puede ser el de ninguna de estas, ni dicho con otras palabras:\n${c.ideas.map((p) => `- ${p}`).join("\n")}` : "",
     c.publicado.length ? `\nLO QUE EL EQUIPO YA PUBLICÓ O TIENE PROGRAMADO para este cliente. PROHIBIDO repetir el tema de cualquiera de estos:\n${c.publicado.map((p) => `- ${p}`).join("\n")}` : "",
   ].filter(Boolean).join("\n");
 }

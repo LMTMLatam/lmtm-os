@@ -760,7 +760,7 @@ export async function generateDailyIdeaForClient(
   // relleno — mañana vuelve a intentar.
   if (!idea) {
     console.warn(`[content-ideas] sin idea de IA para ${client.name} — se omite (no se genera relleno)`);
-    return { created: false };
+    return { created: false, ...(opts.prueba ? { notas: [...notas, "el modelo no devolvió ninguna idea"] } : {}) };
   }
   if (!idea.objetivo) idea.objetivo = "ENGAGMENT";
   if (opts.prueba) return { created: false, idea, notas };
