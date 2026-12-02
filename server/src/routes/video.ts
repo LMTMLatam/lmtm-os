@@ -153,12 +153,15 @@ export function videoRoutes(db: Db): Router {
   router.post("/contenido/super-redes/:clientId/:taskId/revisar", async (req, res) => {
     assertAdminEmpresa(req); // en prueba: todavía no es del equipo (regla del 01/12)
     const { clientId, taskId } = req.params;
-    if (!/^[0-9a-f-]{36}$/i.test(clientId) || !/^[a-z0-9]{4,20}$/i.test(taskId)) return res.status(400).json({ error: "Pedido inválido." });
+    const propia = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(taskId); // idea que vive en LMTM-OS, no en ClickUp
+    if (!/^[0-9a-f-]{36}$/i.test(clientId) || (!propia && !/^[a-z0-9]{4,20}$/i.test(taskId))) return res.status(400).json({ error: "Pedido inválido." });
     const b = (req.body ?? {}) as Record<string, unknown>;
     const puntaje = b.puntaje === null ? null : Number(b.puntaje);
     if (b.puntaje !== undefined && puntaje !== null && !(Number.isInteger(puntaje) && puntaje >= 1 && puntaje <= 5)) return res.status(400).json({ error: "El puntaje va de 1 a 5." });
     try {
-      const { revisarIdea } = await import("../services/clickup-sync.js");
+      const revisarIdea = propia
+        ? (await import("../services/ideas-propias.js")).revisarIdeaPropia
+        : (await import("../services/clickup-sync.js")).revisarIdea;
       const r = await revisarIdea(db, clientId, taskId, {
         ...(typeof b.aprobacion === "string" ? { aprobacion: b.aprobacion.slice(0, 40) } : {}),
         ...(b.puntaje !== undefined ? { puntaje } : {}),

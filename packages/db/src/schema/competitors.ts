@@ -102,6 +102,11 @@ export const contentIdeas = pgTable(
     rationale: text("rationale"),
     source: text("source"),
     batchId: uuid("batch_id"),
+    /** La revisión del equipo cuando la idea vive solo en LMTM-OS (migración 0172): PENDIENTE, APROBADO, REVISION o DESCARTADA. */
+    aprobacion: text("aprobacion"),
+    puntaje: integer("puntaje"),
+    devolucion: text("devolucion"),
+    revisadaAt: timestamp("revisada_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({ clientIdx: index("content_ideas_client_idx").on(t.clientId, t.kind) }),

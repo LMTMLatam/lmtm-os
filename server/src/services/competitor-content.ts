@@ -1000,7 +1000,11 @@ async function vencerEnClickUp(listId: string, ids: string[]): Promise<number> {
 export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{ updated: boolean; pending?: number }> {
   const companyId = await resolveCompanyId(db, clientId);
   if (!companyId) return { updated: false };
-  const leidas = await readSuperRedesTasks(db, clientId).catch(() => null);
+  // Un cliente sin carpeta de ClickUp aprende de lo que el equipo revisó en LMTM-OS (etapa 5).
+  const [conCarpeta] = await db.select({ folder: clients.clickupFolderId }).from(clients).where(eq(clients.id, clientId));
+  const leidas = conCarpeta?.folder
+    ? await readSuperRedesTasks(db, clientId).catch(() => null)
+    : { listId: "", tasks: await import("./ideas-propias.js").then((m) => m.ideasParaAprender(db, clientId)) };
   if (!leidas) return { updated: false };
   const { listId, tasks } = leidas;
   const ours = tasks.filter((t) => t.ours);
@@ -1031,7 +1035,7 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
   const descartadas = discarded.length + cerradas.length;
   // Hasta 40 por vuelta (~1 min de ClickUp por cliente): las ~130 viejas de cada cliente se cierran en unos días.
   const porCerrar = vencidas.filter((t) => !t.cerrada && t.id).slice(0, 40).map((t) => t.id as string);
-  if (porCerrar.length > 0) {
+  if (porCerrar.length > 0 && listId) {
     const n = await vencerEnClickUp(listId, porCerrar).catch(() => 0);
     console.log(`[ideas] ${n} de ${porCerrar.length} ideas vencidas cerradas en ClickUp (cliente ${clientId})`);
   }

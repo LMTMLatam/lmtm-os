@@ -172,12 +172,16 @@ export interface IdeaSuperRedes {
  * La lista Super Redes de un cliente, para la ficha (pedido de Naza 20/11: «en el lugar de ideas de contenido»).
  * shortcut: la primera página de ClickUp (las 100 más nuevas); si una lista tiene más y hacen falta las viejas, paginar.
  */
-export async function ideasSuperRedes(db: Db, clientId: string): Promise<{ listaId: string | null; ideas: IdeaSuperRedes[] }> {
+export async function ideasSuperRedes(db: Db, clientId: string): Promise<{ listaId: string | null; ideas: IdeaSuperRedes[]; propias?: boolean }> {
   if (!cuToken()) throw new Error("falta CLICKUP_API_TOKEN en el servidor");
   const [c] = await db.select({ folder: clients.clickupFolderId }).from(clients).where(eq(clients.id, clientId));
   if (!c) throw new Error("cliente no encontrado");
   const listaId = await listaSuperRedes(db, clientId, c.folder);
-  if (!listaId) return { listaId: null, ideas: [] };
+  if (!listaId) {
+    // Sin lista en ClickUp (cliente dado de alta en LMTM-OS): sus ideas viven acá.
+    const { ideasPropias } = await import("./ideas-propias.js");
+    return { listaId: null, propias: true, ideas: await ideasPropias(db, clientId) };
+  }
   const j = await cu<{ tasks: any[] }>(`/list/${encodeURIComponent(listaId)}/task?subtasks=false&include_closed=true&order_by=created&page=0`);
   // Los pedidos al Productor llevan la marca `clickup:<id>` en la descripción (crearTareaProductor).
   const { issues } = await import("@paperclipai/db");

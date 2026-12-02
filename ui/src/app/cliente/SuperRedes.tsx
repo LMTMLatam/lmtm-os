@@ -47,7 +47,7 @@ export function SuperRedesTab({ client }: { client: Client }) {
   const clave = ["lmtm", "super-redes", client.id];
   const q = useQuery({
     queryKey: clave,
-    queryFn: () => api.get<{ listaId: string | null; ideas: IdeaSuperRedes[] }>(`/contenido/super-redes/${client.id}`),
+    queryFn: () => api.get<{ listaId: string | null; ideas: IdeaSuperRedes[]; propias?: boolean }>(`/contenido/super-redes/${client.id}`),
     staleTime: 2 * 60_000,
   });
   // Las ideas nuevas las arman los agentes y caen en esta misma lista (pushIdeasToSuperRedes).
@@ -94,13 +94,13 @@ export function SuperRedesTab({ client }: { client: Client }) {
           <OctagonAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {q.error instanceof Error ? q.error.message : "No se pudo leer la lista."}
         </p>
       )}
-      {q.data && !q.data.listaId && (
+      {q.data && !q.data.listaId && !q.data.propias && (
         <p className="rounded-2xl border border-l-linea bg-l-sup px-4 py-5 text-[14px] text-l-tinta-2">
           Este cliente no tiene una lista «Super Redes» en su carpeta de ClickUp. Se crea en ClickUp (con ese nombre) y aparece acá sola.
         </p>
       )}
 
-      {q.data?.listaId && (
+      {(q.data?.listaId || q.data?.propias) && (
         <>
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filtrar ideas">
             {FILTROS.map((f) => {
@@ -206,6 +206,8 @@ function FilaIdea({ i, clientId }: { i: IdeaSuperRedes; clientId: string }) {
             <span className="text-[13px] text-l-tinta-2">
               Pedido al Productor · {i.productor.identifier} · <span className="font-semibold text-l-tinta">{ESTADO_PEDIDO[i.productor.status] ?? i.productor.status}</span>
             </span>
+          ) : /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(i.id) ? (
+            <span className="text-[13px] text-l-tinta-3">Idea de LMTM-OS: aprobala y la pieza se pide desde Producción</span>
           ) : /^\s*vivo/i.test(i.tipo ?? "") ? (
             <span className="text-[13px] text-l-tinta-3">Es un vivo: no se genera</span>
           ) : pedir.data ? (

@@ -1,0 +1,71 @@
+// Ideas que viven solo en LMTM-OS (plan 30/11, etapa 5). Para un cliente SIN lista «Super Redes» en ClickUp (los que
+// se dan de alta desde LMTM-OS), las ideas del agente se muestran desde content_ideas y la revisión del equipo
+// (aprobar, puntaje, devolución) se guarda ahí. Un cliente con lista en ClickUp no pasa por acá: sigue como siempre.
+import { and, desc, eq, gte } from "drizzle-orm";
+import type { Db } from "@paperclipai/db";
+import { contentIdeas } from "@paperclipai/db";
+import type { IdeaSuperRedes } from "./video-higgsfield.js";
+import type { SrTask } from "./competitor-content.js";
+
+const DIA = 86_400_000;
+/** Lo mismo que la lista de ClickUp: pasado este tiempo sin revisar, la idea deja de mostrarse. */
+export const VIGENCIA_DIAS = 30;
+
+type Fila = typeof contentIdeas.$inferSelect;
+
+/** Puro. Una idea guardada, con la forma que usa la ficha del cliente. */
+export function ideaParaLaFicha(f: Fila): IdeaSuperRedes {
+  return {
+    id: f.id, nombre: f.title, url: null, status: null, creada: f.createdAt.toISOString(),
+    tipo: f.format, estado: "IDEA", aprobacion: f.aprobacion ?? "PENDIENTE",
+    copy: f.copy && f.copy.length > 900 ? `${f.copy.slice(0, 900)}…` : f.copy,
+    pedida: false, generada: false, productor: null,
+  };
+}
+
+/** Puro. La misma idea, con la forma que lee el circuito de aprendizaje (lo que aprueba y puntúa el equipo). */
+export function ideaParaAprender(f: Fila, ahora = Date.now()): SrTask {
+  const revisada = Boolean(f.aprobacion && f.aprobacion !== "PENDIENTE") || f.puntaje != null || Boolean(f.devolucion);
+  return {
+    id: f.id, name: f.title, ours: true, objetivo: null, estado: "IDEA",
+    aprobacion: f.aprobacion ?? "PENDIENTE",
+    enCurso: f.aprobacion === "REVISION", cerrada: f.aprobacion === "DESCARTADA",
+    creada: f.createdAt.getTime(), pedida: false,
+    vencida: !revisada && ahora - f.createdAt.getTime() > VIGENCIA_DIAS * DIA,
+    score: f.puntaje, devolucion: f.devolucion,
+  };
+}
+
+const vigentes = (clientId: string, ahora: number, dias: number) =>
+  and(eq(contentIdeas.clientId, clientId), eq(contentIdeas.kind, "posteo"), gte(contentIdeas.createdAt, new Date(ahora - dias * DIA)));
+
+/** Las ideas del cliente para su ficha: las de los últimos 30 días y las que alguien revisó en los últimos 90. */
+export async function ideasPropias(db: Db, clientId: string, ahora = Date.now()): Promise<IdeaSuperRedes[]> {
+  const filas = await db.select().from(contentIdeas).where(vigentes(clientId, ahora, 90)).orderBy(desc(contentIdeas.createdAt)).limit(200);
+  return filas
+    .filter((f) => f.aprobacion !== "DESCARTADA" && (f.revisadaAt != null || ahora - f.createdAt.getTime() <= VIGENCIA_DIAS * DIA))
+    .map(ideaParaLaFicha);
+}
+
+/** Las mismas ideas para el circuito de aprendizaje (180 días: lo descartado y lo vencido también enseñan). */
+export async function ideasParaAprender(db: Db, clientId: string, ahora = Date.now()): Promise<SrTask[]> {
+  const filas = await db.select().from(contentIdeas).where(vigentes(clientId, ahora, 180));
+  return filas.map((f) => ideaParaAprender(f, ahora));
+}
+
+export const APROBACIONES = ["PENDIENTE", "APROBADO", "REVISION", "DESCARTADA"];
+
+/** El equipo revisa una idea propia: lo que antes escribía en los campos de la tarea de ClickUp. */
+export async function revisarIdeaPropia(
+  db: Db, clientId: string, id: string, r: { aprobacion?: string; puntaje?: number | null; devolucion?: string },
+): Promise<{ ok: true; avisos: string[] } | { ok: false; motivo: string }> {
+  if (r.aprobacion !== undefined && !APROBACIONES.includes(r.aprobacion.toUpperCase())) return { ok: false, motivo: `La aprobación tiene que ser una de: ${APROBACIONES.join(", ")}.` };
+  const cambios = {
+    ...(r.aprobacion !== undefined ? { aprobacion: r.aprobacion.toUpperCase() } : {}),
+    ...(r.puntaje !== undefined ? { puntaje: r.puntaje } : {}),
+    ...(r.devolucion !== undefined ? { devolucion: r.devolucion.trim() || null } : {}),
+    revisadaAt: new Date(),
+  };
+  const filas = await db.update(contentIdeas).set(cambios).where(and(eq(contentIdeas.id, id), eq(contentIdeas.clientId, clientId))).returning({ id: contentIdeas.id });
+  return filas.length ? { ok: true, avisos: [] } : { ok: false, motivo: "Esa idea no es de este cliente." };
+}
