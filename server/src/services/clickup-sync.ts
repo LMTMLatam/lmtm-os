@@ -34,8 +34,9 @@
 
 import type { Db } from "@paperclipai/db";
 import { calendarioPosteos, clients, clientContextCache } from "@paperclipai/db";
-import { eq, and, gte, lte } from "drizzle-orm";
+import { eq, and, gte, lte, sql } from "drizzle-orm";
 import { CAMPOS_REDES } from "./apps-script-config.js";
+import { deClickUpOCopia, leeDeClickUp, type TareaCopiada } from "./clickup-copia.js";
 
 const CU_API = "https://api.clickup.com/api/v2";
 const CU_API_V3 = "https://api.clickup.com/api/v3";
@@ -153,8 +154,8 @@ export async function getRedesPostStats(
   untilMs: number,
 ): Promise<RedesStats | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
-  if (client && !client.clickupListRedesId) {
-    // Cliente sin ClickUp (etapa 5): su calendario vive en LMTM-OS.
+  if (client && (!client.clickupListRedesId || !leeDeClickUp())) {
+    // Cliente sin ClickUp, o ClickUp apagado (etapa 5): el calendario sale de LMTM-OS.
     const propios = await posteosPropios(db, clientId, sinceMs, untilMs);
     if (propios.length === 0) return null;
     const byStatus: Record<string, number> = {};
@@ -237,7 +238,7 @@ export async function getRedesScheduledContent(
   untilMs: number,
 ): Promise<ScheduledContentItem[] | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
-  if (client && !client.clickupListRedesId) {
+  if (client && (!client.clickupListRedesId || !leeDeClickUp())) {
     return (await posteosPropios(db, clientId, sinceMs, untilMs)).map((p) => ({
       name: p.name, status: p.status, published: p.published, sentToMake: p.sentToMake, startDate: p.date, plannedDate: p.date,
       overdue: !p.published && Date.parse(p.date) < Date.now(), url: null,
@@ -424,7 +425,7 @@ export async function getRedesCalendar(
   opts: { todas?: boolean } = {},
 ): Promise<RedesCalendarItem[] | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
-  if (client && !client.clickupListRedesId) return posteosPropios(db, clientId, sinceMs, untilMs);
+  if (client && (!client.clickupListRedesId || !leeDeClickUp())) return posteosPropios(db, clientId, sinceMs, untilMs);
   if (!client?.clickupListRedesId) return null;
   const pagina = (page: number) => cu<{ last_page?: boolean; tasks: Array<{
     id: string;
@@ -1035,7 +1036,7 @@ export async function getEnfoqueTecnicoContext(
   db: Db,
   clientId: string,
   opts: { forceRefresh?: boolean; maxAgeMs?: number } = {},
-): Promise<{ markdown: string; cached: boolean; stale: boolean }> {
+): Promise<{ markdown: string; cached: boolean; stale: boolean; /** Editado en LMTM-OS: ClickUp ya no manda. */ propio?: boolean }> {
   const maxAgeMs = opts.maxAgeMs ?? 60 * 60 * 1000; // 1h default
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) throw new Error(`Client ${clientId} not found`);
@@ -1048,10 +1049,13 @@ export async function getEnfoqueTecnicoContext(
   const now = Date.now();
   const isStale = !cached.length || (now - new Date(cached[0].fetchedAt).getTime()) > maxAgeMs;
 
-  if (cached.length && !isStale && !opts.forceRefresh) {
-    const p = cached[0].payload as { markdown?: string };
-    return { markdown: p.markdown ?? "", cached: true, stale: false };
+  // Editado en LMTM-OS (etapa 5), o ClickUp apagado: manda lo guardado, no se vuelve a leer el documento.
+  const fijo = !leeDeClickUp() || (cached[0]?.payload as { propio?: boolean } | undefined)?.propio === true;
+  if (cached.length && (fijo || (!isStale && !opts.forceRefresh))) {
+    const p = cached[0].payload as { markdown?: string; propio?: boolean };
+    return { markdown: p.markdown ?? "", cached: true, stale: false, propio: p.propio === true };
   }
+  if (fijo) return { markdown: "", cached: false, stale: true };
 
   // Stale or missing — make sure we know the doc id, then refresh.
   if (!client.clickupListEnfoqueTecnicoId) {
@@ -1080,6 +1084,58 @@ export async function getEnfoqueTecnicoContext(
   }
 }
 
+/**
+ * Guarda el Enfoque Técnico editado en LMTM-OS. Desde ahí el documento de ClickUp deja de leerse para ese cliente
+ * (`propio`). Con texto vacío se vuelve a ClickUp.
+ */
+export async function guardarEnfoquePropio(db: Db, clientId: string, markdown: string): Promise<{ propio: boolean; chars: number }> {
+  const donde = and(eq(clientContextCache.clientId, clientId), eq(clientContextCache.source, "clickup-enfoque-tecnico"));
+  const texto = markdown.trim();
+  if (!texto) {
+    // Vencida a propósito: la próxima lectura trae el documento de ClickUp. El texto queda por si ClickUp no contesta.
+    await db.update(clientContextCache).set({ payload: sql`${clientContextCache.payload} || '{"propio":false}'::jsonb`, fetchedAt: new Date(0), updatedAt: new Date() }).where(donde);
+    return { propio: false, chars: 0 };
+  }
+  const payload = { source: "lmtm-os", propio: true, markdown: texto } as Record<string, unknown>;
+  const ahora = new Date();
+  await db.insert(clientContextCache).values({ clientId, source: "clickup-enfoque-tecnico", externalId: "lmtm-os", payload, fetchedAt: ahora, updatedAt: ahora })
+    .onConflictDoUpdate({ target: [clientContextCache.clientId, clientContextCache.source], set: { payload, fetchedAt: ahora, updatedAt: ahora } });
+  return { propio: true, chars: texto.length };
+}
+
+// ── Copia completa de una lista (clickup-copia.ts) ──────────────────────────
+
+export const listasDeLaCarpeta = (folderId: string) => listListsInFolder(folderId);
+
+/** Todas las tareas de una lista, enteras: texto sin recortar, etiquetas y campos con su nombre. Hasta 3.000. */
+export async function tareasCompletas(listId: string): Promise<TareaCopiada[]> {
+  type T = {
+    id: string; name: string; status?: { status?: string; type?: string }; date_created?: string | null; date_updated?: string | null; due_date?: string | null;
+    url?: string | null; description?: string | null; text_content?: string | null; tags?: Array<{ name?: string }>; custom_fields?: CampoLista[];
+  };
+  const iso = (ms: string | null | undefined) => (ms ? new Date(Number(ms)).toISOString() : null);
+  const out: TareaCopiada[] = [];
+  for (let page = 0; page < 30; page++) {
+    const r = await cu<{ tasks?: T[]; last_page?: boolean }>(`/list/${encodeURIComponent(listId)}/task`, { query: { archived: false, include_closed: true, subtasks: true, page } });
+    for (const t of r.tasks ?? []) {
+      const campos: Record<string, string> = {};
+      for (const cf of t.custom_fields ?? []) {
+        if (cf.value == null || cf.value === "" || !cf.name) continue;
+        const v = cf.type === "labels" ? labelsFromField(cf).join(", ") : cf.type === "drop_down" ? dropdownLabel(cf) ?? "" : cf.type === "date" ? iso(String(cf.value)) ?? ""
+          : typeof cf.value === "object" ? JSON.stringify(cf.value) : String(cf.value).trim();
+        if (v && v !== "[]") campos[cf.name.trim()] = v;
+      }
+      out.push({
+        id: t.id, nombre: t.name, estado: t.status?.status ?? "sin estado", cerrada: t.status?.type === "closed" || t.status?.type === "done",
+        creada: iso(t.date_created), actualizada: iso(t.date_updated), vence: iso(t.due_date), url: t.url ?? null,
+        texto: (t.description ?? t.text_content ?? "").trim(), etiquetas: (t.tags ?? []).map((x) => x.name ?? "").filter(Boolean), campos,
+      });
+    }
+    if (r.last_page !== false || !(r.tasks ?? []).length) break;
+  }
+  return out;
+}
+
 // ── Plan de Marketing (pedido 20/7): reuniones, planificaciones y estrategia
 // que el equipo carga en la lista "Plan de Marketing" del folder del cliente.
 // Nutrición para agentes (Propuesta CM, estrategia) — el doc del jefe lo pide
@@ -1094,7 +1150,15 @@ export interface PlanMktItem {
 
 const planMktListCache = new Map<string, { at: number; listId: string | null }>();
 
+/** Puro. Un ítem del plan sacado de la copia, con la misma forma que el de ClickUp. */
+export const planDeCopia = (t: TareaCopiada): PlanMktItem => ({ name: t.nombre, status: t.estado, updatedAt: t.actualizada?.slice(0, 10) ?? null, description: t.texto.slice(0, 600) || null });
+
 export async function getPlanMarketing(db: Db, clientId: string, limit = 30): Promise<PlanMktItem[] | null> {
+  return deClickUpOCopia(db, clientId, "clickup-plan-marketing", () => planDeClickUp(db, clientId, limit),
+    (copia) => [...copia].sort((a, b) => (b.actualizada ?? "").localeCompare(a.actualizada ?? "")).slice(0, limit).map(planDeCopia));
+}
+
+async function planDeClickUp(db: Db, clientId: string, limit: number): Promise<PlanMktItem[] | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client?.clickupFolderId) return null;
 
@@ -1141,7 +1205,18 @@ export interface VideoTask {
   tieneGuion: boolean;
 }
 
+const tieneGuionDe = (desc: string) => desc.length >= 250 || /guion|guión|escena \d|voz en off|\bvo:|\bhook\b|toma \d/i.test(desc);
+
+/** Puro. Una tarea de video sacada de la copia, con la misma forma que la de ClickUp. */
+export const videoDeCopia = (t: TareaCopiada): VideoTask => ({
+  id: t.id, name: t.nombre, status: t.estado, dueDate: t.vence?.slice(0, 10) ?? null, url: t.url, descripcion: t.texto.slice(0, 500) || null, tieneGuion: tieneGuionDe(t.texto),
+});
+
 export async function getVideoTasks(db: Db, clientId: string): Promise<VideoTask[] | null> {
+  return deClickUpOCopia(db, clientId, "clickup-videos", () => videosDeClickUp(db, clientId), (copia) => copia.filter((t) => !t.cerrada).map(videoDeCopia));
+}
+
+async function videosDeClickUp(db: Db, clientId: string): Promise<VideoTask[] | null> {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client?.clickupListVideoId) return null;
   const r = await cu<{ tasks: Array<{
@@ -1157,7 +1232,7 @@ export async function getVideoTasks(db: Db, clientId: string): Promise<VideoTask
   });
   return (r.tasks ?? []).map((t) => {
     const desc = (t.description ?? t.text_content ?? "").trim();
-    const tieneGuion = desc.length >= 250 || /guion|guión|escena \d|voz en off|\bvo:|\bhook\b|toma \d/i.test(desc);
+    const tieneGuion = tieneGuionDe(desc);
     return {
       id: t.id,
       name: t.name,

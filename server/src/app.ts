@@ -387,6 +387,11 @@ export async function createApp(
     const { initCalendarioPropio } = await import("./services/calendario-propio.js");
     initCalendarioPropio(db);
   } catch (e) { console.warn("[calendario-propio] init failed:", e); }
+  // Copia diaria de videos, plan de marketing e ideas de ClickUp (plan 30/11, etapa 5): solo lee. Se apaga con LMTM_COPIA_CLICKUP=off.
+  try {
+    const { initCopiaClickUp } = await import("./services/clickup-copia.js");
+    initCopiaClickUp(db);
+  } catch (e) { console.warn("[clickup-copia] init failed:", e); }
   // Despacho propio (plan 30/11, etapas 4 y 6): en sombra para todos hasta cambiar el modo de un cliente. Se apaga con LMTM_DESPACHO=off.
   try {
     const { initDespacho } = await import("./services/despacho.js");

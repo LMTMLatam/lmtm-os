@@ -335,7 +335,8 @@ let reloj: ReturnType<typeof setInterval> | null = null;
 
 /** Copia todos los calendarios cada hora. Se apaga con LMTM_CALENDARIO_PROPIO=off. */
 export function initCalendarioPropio(db: Db): void {
-  if (reloj || process.env.LMTM_CALENDARIO_PROPIO === "off") return;
+  // Con ClickUp apagado no hay de dónde copiar: el calendario ya es el de acá.
+  if (reloj || process.env.LMTM_CALENDARIO_PROPIO === "off" || process.env.LMTM_CLICKUP_LEER === "off") return;
   const tick = () => sincronizarCalendarios(db)
     .then((r) => console.log(`[calendario-propio] ${r.clientes} clientes, ${r.posteos} posteos${r.fallaron.length ? `, fallaron: ${r.fallaron.join(", ")}` : ""}`))
     .catch((e) => console.warn("[calendario-propio] falló:", e instanceof Error ? e.message : e));

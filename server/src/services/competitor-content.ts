@@ -10,7 +10,8 @@ import type { Db } from "@paperclipai/db";
 import { competitors, contentIdeas, clients, clientMemory, videoReferences, contentPerformance } from "@paperclipai/db";
 import { and, desc, eq, gte, lte, ne } from "drizzle-orm";
 import { aiNarrative } from "./agency-ops.js";
-import { getRedesCalendar } from "./clickup-sync.js";
+import { getEnfoqueTecnicoContext, getRedesCalendar } from "./clickup-sync.js";
+import { leeDeClickUp } from "./clickup-copia.js";
 import { getClientBrain, upsertMemory } from "./customer-brain.js";
 import { memoriaEnTexto } from "./cerebro.js";
 import { resolveCompanyId, activeClients } from "./intel-common.js";
@@ -656,6 +657,9 @@ export async function generateDailyIdeaForClient(
   // Ideas v2 (02/12): solo para los clientes de LMTM_IDEAS_V2, o en una prueba en seco, que no guarda ni manda nada.
   const v2 = opts.prueba || ideasV2Para(client.slug) ? await contextoV2(db, clientId) : null;
   const notas: string[] = [];
+  // La memoria guarda solo los primeros 4.000 caracteres del Enfoque Técnico, y tiene 24.000 en promedio. Sin la ficha
+  // entera el modelo inventaba lo que no veía y el control rechazaba datos que sí eran del cliente (02/12).
+  const fichaEntera = v2 ? await getEnfoqueTecnicoContext(db, clientId).then((x) => x.markdown.slice(0, 40_000)).catch(() => "") : "";
   if (!opts.prueba) {
     if (colaDeIdeasFrenada(feedback?.content)) return { created: false };
     if (v2 && colaLlena(feedback?.content, v2.tope)) return { created: false };
@@ -700,6 +704,7 @@ export async function generateDailyIdeaForClient(
   const user = [
     clientLine(client),
     brain ? `\nContexto del cliente (Enfoque Técnico + memoria):\n${brain}` : "",
+    fichaEntera ? `\nFICHA COMPLETA DEL CLIENTE (Enfoque Técnico). De acá salen los datos: servicios, condiciones, público, tono y lo que no se dice:\n${fichaEntera}` : "",
     `\nCompetencia:\n${compBlock}`,
     vids,
     await ideasRecientesBlock(db, clientId).catch(() => ""),
@@ -735,9 +740,9 @@ export async function generateDailyIdeaForClient(
   if (v2) {
     const revisar = async (i: GeneratedIdea): Promise<string[]> => {
       const fallas = fallasDeIdea(i, v2);
-      if (fallas.length === 0 && brain) {
+      if (fallas.length === 0 && (brain || fichaEntera)) {
         const { gateBinario } = await import("./entrega-checks.js");
-        const v = await gateBinario({ criterio: CRITERIO_DATOS, contenido: `${i.title}\n${loQueSePublica(i.copy)}`, contexto: brain }).catch(() => ({ ok: true, motivo: "" }));
+        const v = await gateBinario({ criterio: CRITERIO_DATOS, contenido: `${i.title}\n${loQueSePublica(i.copy)}`, contexto: [fichaEntera, brain].filter(Boolean).join("\n\n"), topeContexto: 60_000 }).catch(() => ({ ok: true, motivo: "" }));
         if (!v.ok) fallas.push(`dato o tono que no es del cliente: ${v.motivo}`);
       }
       return fallas;
@@ -1002,11 +1007,13 @@ export async function runSuperRedesFeedback(db: Db, clientId: string): Promise<{
   if (!companyId) return { updated: false };
   // Un cliente sin carpeta de ClickUp aprende de lo que el equipo revisó en LMTM-OS (etapa 5).
   const [conCarpeta] = await db.select({ folder: clients.clickupFolderId }).from(clients).where(eq(clients.id, clientId));
-  const leidas = conCarpeta?.folder
+  const leidas = conCarpeta?.folder && leeDeClickUp()
     ? await readSuperRedesTasks(db, clientId).catch(() => null)
     : { listId: "", tasks: await import("./ideas-propias.js").then((m) => m.ideasParaAprender(db, clientId)) };
   if (!leidas) return { updated: false };
   const { listId, tasks } = leidas;
+  // Las estrellas y devoluciones del equipo quedan también en nuestra base (etapa 5). Si falla, el aprendizaje sigue.
+  if (listId) await import("./ideas-propias.js").then((m) => m.espejarRevisiones(db, clientId, tasks)).catch((e) => console.warn("[ideas] no se pudo espejar la revisión:", e instanceof Error ? e.message : e));
   const ours = tasks.filter((t) => t.ours);
   const team = tasks.filter((t) => !t.ours);
   if (ours.length === 0) {

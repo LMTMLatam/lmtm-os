@@ -139,6 +139,8 @@ export const clientsApi = {
     api.post<{ folderId: string | null; redes: string | null; video: string | null; enfoqueTecnico: string | null; teamId: string | null; warnings: string[] }>(`/clients/${idOrSlug}/clickup/sync`, null),
   clickupEnfoqueTecnicoRefresh: (idOrSlug: string) =>
     api.post<{ chars: number; pages: number }>(`/clients/${idOrSlug}/clickup/enfoque-tecnico/refresh`, null),
+  enfoque: (idOrSlug: string) => api.get<{ markdown: string; propio?: boolean }>(`/clients/${idOrSlug}/clickup/enfoque-tecnico`),
+  guardarEnfoque: (idOrSlug: string, markdown: string) => api.put<{ propio: boolean; chars: number }>(`/clients/${idOrSlug}/enfoque`, { markdown }),
   setNotifyWhatsapp: (idOrSlug: string, whatsapp: string) =>
     api.put<{ ok: boolean; notifyWhatsapp: string | null }>(`/clients/${idOrSlug}/notify`, { whatsapp }),
   runAlerts: (idOrSlug: string) =>

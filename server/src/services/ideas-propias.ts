@@ -74,6 +74,35 @@ export async function ideasParaAprender(db: Db, clientId: string, ahora = Date.n
 
 export const APROBACIONES = ["PENDIENTE", "APROBADO", "REVISION", "DESCARTADA"];
 
+const clave = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 200);
+
+/**
+ * Puro. Lo que el equipo revisó en ClickUp y todavía no está en nuestra base: aprobación, estrellas y devolución de cada
+ * idea, apareadas por título. Así, el día que ClickUp se apague, ninguna revisión se pierde.
+ */
+export function revisionesParaEspejar(
+  ideas: Array<{ id: string; title: string; aprobacion: string | null; puntaje: number | null; devolucion: string | null }>, tareas: SrTask[],
+): Array<{ id: string; aprobacion: string | null; puntaje: number | null; devolucion: string | null }> {
+  const porTitulo = new Map(tareas.filter((t) => t.ours).map((t) => [clave(t.name), t]));
+  return ideas.flatMap((i) => {
+    const t = porTitulo.get(clave(i.title));
+    if (!t) return [];
+    const marcada = (t.aprobacion ?? "").toUpperCase();
+    const aprobacion = t.cerrada && !t.vencida && !t.pedida && marcada !== "APROBADO" ? "DESCARTADA" : ["APROBADO", "REVISION"].includes(marcada) ? marcada : i.aprobacion;
+    const puntaje = t.score != null ? Math.round(t.score) : i.puntaje;
+    const devolucion = t.devolucion ?? i.devolucion;
+    return aprobacion === i.aprobacion && puntaje === i.puntaje && devolucion === i.devolucion ? [] : [{ id: i.id, aprobacion, puntaje, devolucion }];
+  });
+}
+
+export async function espejarRevisiones(db: Db, clientId: string, tareas: SrTask[]): Promise<number> {
+  const ideas = await db.select({ id: contentIdeas.id, title: contentIdeas.title, aprobacion: contentIdeas.aprobacion, puntaje: contentIdeas.puntaje, devolucion: contentIdeas.devolucion })
+    .from(contentIdeas).where(and(eq(contentIdeas.clientId, clientId), eq(contentIdeas.kind, "posteo")));
+  const cambios = revisionesParaEspejar(ideas, tareas);
+  for (const { id, ...r } of cambios) await db.update(contentIdeas).set({ ...r, revisadaAt: new Date() }).where(eq(contentIdeas.id, id));
+  return cambios.length;
+}
+
 /** El equipo revisa una idea propia: lo que antes escribía en los campos de la tarea de ClickUp. */
 export async function revisarIdeaPropia(
   db: Db, clientId: string, id: string, r: { aprobacion?: string; puntaje?: number | null; devolucion?: string },

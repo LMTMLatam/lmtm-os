@@ -174,14 +174,14 @@ export interface Veredicto {
  * Gate binario post-generación: un juez LLM chico responde sí/no a UN criterio.
  * `contexto` son los datos fuente contra los que se juzga (para grounding).
  */
-export async function gateBinario(args: { criterio: string; contenido: string; contexto?: string }): Promise<Veredicto> {
+export async function gateBinario(args: { criterio: string; contenido: string; contexto?: string; /** Cuánto del contexto ve el juez. */ topeContexto?: number }): Promise<Veredicto> {
   const system =
     "Sos un verificador estricto de una agencia de marketing. Evaluás UN criterio sobre un contenido y respondés " +
     'ÚNICAMENTE con JSON: {"ok": true|false, "motivo": "1 frase concreta si ok=false, vacío si ok=true"}. ' +
     "Sin escalas ni matices: sí o no. Si dudás, ok=false con el motivo.";
   const user = [
     `CRITERIO: ${args.criterio}`,
-    args.contexto ? `\nDATOS FUENTE:\n${args.contexto.slice(0, 6000)}` : "",
+    args.contexto ? `\nDATOS FUENTE:\n${args.contexto.slice(0, args.topeContexto ?? 6000)}` : "",
     `\nCONTENIDO A EVALUAR:\n${args.contenido.slice(0, 6000)}`,
   ].join("\n");
   const raw = await llmExtract(system, user);

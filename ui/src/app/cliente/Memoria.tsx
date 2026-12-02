@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ExternalLink, RefreshCcw, Loader2, Plus } from "lucide-react";
 import { DecisorCard } from "@/components/DecisorCard";
+import { useEsAdmin } from "../Shell";
 
 function AddBrainNote({ client, onSaved }: { client: Client; onSaved: () => void }) {
   const [content, setContent] = useState("");
@@ -113,8 +114,49 @@ function VideoProfile({ client }: { client: Client }) {
   );
 }
 
+/** El Enfoque Técnico escrito en LMTM-OS (plan 30/11, etapa 5). En prueba: solo admin. */
+function EnfoqueEditable({ client }: { client: Client }) {
+  const qc = useQueryClient();
+  const [abierto, setAbierto] = useState(false);
+  const [texto, setTexto] = useState<string | null>(null);
+  const clave = ["client", client.slug, "enfoque"];
+  const q = useQuery({ queryKey: clave, queryFn: () => clientsApi.enfoque(client.slug), enabled: abierto });
+  const guardar = useMutation({
+    mutationFn: (markdown: string) => clientsApi.guardarEnfoque(client.slug, markdown),
+    onSuccess: () => { setTexto(null); void qc.invalidateQueries({ queryKey: clave }); },
+  });
+  const valor = texto ?? q.data?.markdown ?? "";
+  return (
+    <Card className="p-3 space-y-2">
+      <button type="button" onClick={() => setAbierto((a) => !a)} aria-expanded={abierto} className="text-sm font-medium">{abierto ? "Cerrar el Enfoque Técnico" : "Ver y editar el Enfoque Técnico acá"}</button>
+      {abierto && q.isLoading && <p className="text-sm text-muted-foreground">Cargando…</p>}
+      {abierto && q.isError && <p className="text-sm text-destructive" role="alert">{(q.error as Error).message}</p>}
+      {abierto && q.data && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {q.data.propio
+              ? "Este cliente usa el texto de LMTM-OS. El documento de ClickUp ya no se lee."
+              : "Es el documento de ClickUp. Si guardás un cambio acá, desde ese momento manda este texto y lo que se edite en ClickUp no llega a los agentes."}
+          </p>
+          <textarea value={valor} onChange={(e) => setTexto(e.target.value)} aria-label="Enfoque Técnico" spellCheck={false}
+            className="w-full h-[420px] rounded-md border border-border bg-transparent px-3 py-2 text-[13px] leading-relaxed font-mono resize-y focus:outline-none focus:ring-1 focus:ring-violet-500/40" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={guardar.isPending || texto === null || !valor.trim() || valor === q.data.markdown} onClick={() => guardar.mutate(valor)}>
+              {guardar.isPending && <Loader2 className="h-3 w-3 mr-1 animate-spin" />} Guardar en LMTM-OS
+            </Button>
+            {q.data.propio && <Button size="sm" variant="outline" disabled={guardar.isPending} onClick={() => guardar.mutate("")}>Volver al documento de ClickUp</Button>}
+            {guardar.isError && <span className="text-xs text-destructive" role="alert">{(guardar.error as Error).message}</span>}
+            {guardar.isSuccess && texto === null && <span className="text-xs text-muted-foreground" role="status">Guardado.</span>}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function MemoriaTab({ client }: { client: Client }) {
   const qc = useQueryClient();
+  const esAdmin = useEsAdmin();
   const intelQuery = useQuery({
     queryKey: ["client", client.slug, "intel"],
     queryFn: () => clientsApi.intel(client.slug),
@@ -144,6 +186,8 @@ export function MemoriaTab({ client }: { client: Client }) {
       </div>
 
       <AddBrainNote client={client} onSaved={() => qc.invalidateQueries({ queryKey: ["client", client.slug, "intel"] })} />
+
+      {esAdmin && <EnfoqueEditable client={client} />}
 
       {/* Va antes que el perfil de video: a quién le hablamos manda sobre qué
           formato usamos, y es lo primero que alguien tiene que poder cargar. */}

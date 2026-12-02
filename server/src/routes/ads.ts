@@ -3078,6 +3078,18 @@ export function adsRoutes(db: Db): Router {
     }
   });
 
+  // PUT /api/clients/:id/enfoque { markdown } — el Enfoque Técnico editado en LMTM-OS (plan 30/11, etapa 5). Desde ahí
+  // el documento de ClickUp deja de leerse para ese cliente; con texto vacío se vuelve a ClickUp. Solo admin.
+  router.put("/clients/:id/enfoque", async (req, res) => {
+    assertAdminEmpresa(req);
+    const id = String(req.params.id);
+    const [c] = await db.select({ id: clients.id }).from(clients).where(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? eq(clients.id, id) : eq(clients.slug, id)).limit(1);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    if (typeof req.body?.markdown !== "string" || req.body.markdown.length > 400_000) return res.status(400).json({ error: "Falta el texto, o es demasiado largo." });
+    const { guardarEnfoquePropio } = await import("../services/clickup-sync.js");
+    res.json(await guardarEnfoquePropio(db, c.id, req.body.markdown));
+  });
+
   // ── WhatsApp alerts ──────────────────────────────────────────────
   // PUT /api/clients/:id/notify — set the WhatsApp number that receives
   // this client's automated alerts. Stored in clients.metadata.notifyWhatsapp.
