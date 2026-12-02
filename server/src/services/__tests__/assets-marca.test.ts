@@ -14,7 +14,7 @@ describe("kit de marca", () => {
 
   it("separa logos, tipografías y el resto por subcarpeta, con los logos primero", () => {
     const kit = kitDeMarca({
-      carpetas: [{ id: "k", ruta: "Assets/Assets_Brachetta" }, { id: "x", ruta: "BRACHETTA" }],
+      carpetas: [{ id: "sub", ruta: "Assets_Brachetta/logos_brachetta" }, { id: "k", ruta: "Assets/Assets_Brachetta" }, { id: "x", ruta: "BRACHETTA" }],
       archivos: [
         a("1", "Placa_10.png", "Assets/Assets_Brachetta/placas_2160x2700"), a("2", "Placa_9.png", "Assets/Assets_Brachetta/placas_2160x2700"),
         a("3", "isotipo_rojo.svg", "Assets/Assets_Brachetta/logos_oficiales", "logo"), a("4", "Cheyenne-Bold.ttf", "Assets/Assets_Brachetta/Cheyenne", "otro"),
@@ -22,7 +22,7 @@ describe("kit de marca", () => {
       ],
     })!;
     expect(kit.total).toBe(5);
-    expect(kit.carpetas.map((c) => c.id)).toEqual(["k"]);
+    expect(kit.carpetas.map((c) => c.id)).toEqual(["k", "sub"]);
     expect(kit.grupos.map((g) => g.nombre)).toEqual(["logos oficiales", "Tipografías", "placas 2160x2700", "sueltos"]);
     expect(kit.grupos[2]!.archivos.map((x) => x.n)).toEqual(["Placa_9.png", "Placa_10.png"]);
     const texto = bloqueDelKit(kit, (x) => `- ${x.n}`).join("\n");

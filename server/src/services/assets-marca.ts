@@ -14,7 +14,9 @@ export interface KitDeMarca { carpetas: Array<{ id: string; ruta: string }>; tot
 /** Puro. El kit de un cliente a partir de su índice de Drive, o null si no tiene. Los grupos son las subcarpetas del kit. */
 export function kitDeMarca(ix: Pick<IndiceDrive, "archivos" | "carpetas"> | null | undefined): KitDeMarca | null {
   const archivos = (ix?.archivos ?? []).filter((a) => esDelKit(a.ruta));
-  const carpetas = (ix?.carpetas ?? []).filter((c) => esDelKit(c.ruta));
+  // La carpeta principal primero: es la que abre «Abrir en Drive» (las subcarpetas con el nombre del cliente también son semillas).
+  const esPrincipal = (ruta: string) => /(^|\/)assets?[ _-]+[^/]+$/i.test(ruta);
+  const carpetas = (ix?.carpetas ?? []).filter((c) => esDelKit(c.ruta)).sort((x, y) => Number(esPrincipal(y.ruta)) - Number(esPrincipal(x.ruta)));
   if (archivos.length === 0) return null;
   const grupos = new Map<string, ArchivoDrive[]>();
   for (const a of archivos) {
