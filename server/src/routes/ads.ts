@@ -3124,8 +3124,12 @@ export function adsRoutes(db: Db): Router {
     const fileId = String(req.params.fileId);
     const { archivoDelCliente } = await import("../services/guia-contenido.js");
     if (!c || !/^[A-Za-z0-9_-]{10,80}$/.test(fileId) || !(await archivoDelCliente(db, c.id, fileId))) return res.status(404).json({ error: "not found" });
-    const { miniaturaDeDrive } = await import("../services/contenido-drive.js");
-    const m = await miniaturaDeDrive(fileId, 320).catch(() => null);
+    const { bajarDeDrive, miniaturaDeDrive } = await import("../services/contenido-drive.js");
+    // La miniatura de Drive pierde la transparencia (un logo blanco queda un bloque blanco): los PNG y SVG chicos se achican acá.
+    const propia = req.query.transparente === "1"
+      ? await bajarDeDrive(fileId).then(async ({ bytes }) => ({ bytes: await (await import("sharp")).default(bytes).resize(320, 320, { fit: "inside" }).png().toBuffer(), mime: "image/png" })).catch(() => null)
+      : null;
+    const m = propia ?? await miniaturaDeDrive(fileId, 320).catch(() => null);
     if (!m) return res.status(404).json({ error: "sin miniatura" });
     res.set({ "Content-Type": m.mime, "Cache-Control": "private, max-age=86400" }).send(m.bytes);
   });

@@ -18,10 +18,10 @@ function Pieza({ a, clientId }: { a: Archivo; clientId: string }) {
   return (
     <a href={enDrive(a.id)} target="_blank" rel="noreferrer noopener" title={`${a.n}${a.w && a.h ? ` · ${a.w}×${a.h}` : ""}`} className="group block min-w-0">
       {/* Fondo a cuadros: un logo blanco y transparente tiene que verse. */}
-      <span className="grid aspect-square place-items-center overflow-hidden rounded-[10px] border border-l-linea-2 bg-[repeating-conic-gradient(#8a8f99_0_25%,#a9adb5_0_50%)] bg-[length:16px_16px] group-hover:border-l-marca">
+      <span className="relative block aspect-square overflow-hidden rounded-[10px] border border-l-linea-2 bg-[repeating-conic-gradient(#8a8f99_0_25%,#a9adb5_0_50%)] bg-[length:16px_16px] group-hover:border-l-marca">
         {sinVista
           ? <span className="grid h-full w-full place-items-center bg-l-papel text-l-tinta-3"><FileType2 className="h-6 w-6" aria-hidden /></span>
-          : <img src={`/api/clients/${clientId}/assets/${a.id}/miniatura`} alt="" loading="lazy" onError={() => setSinVista(true)} className="h-full w-full object-contain p-1.5" />}
+          : <img src={`/api/clients/${clientId}/assets/${a.id}/miniatura${/\.(png|svg)$/i.test(a.n) && (a.mb ?? 9) <= 1 ? "?transparente=1" : ""}`} alt="" loading="lazy" onError={() => setSinVista(true)} className="absolute inset-0 h-full w-full object-contain p-1.5" />}
       </span>
       <span className="mt-1 block truncate text-[12px] text-l-tinta-2 group-hover:text-l-tinta">{a.n}</span>
     </a>
