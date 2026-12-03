@@ -2,17 +2,28 @@
 // auditor and the opportunities engine to anticipate content.
 
 // `movil` = [n, díaSemana (0 = domingo), díasDespués]: el n-ésimo día de la semana del mes de `md`.
+// `pascua` = días desde el domingo de Pascua (Carnaval y Semana Santa se corren con ella).
 // Las fechas que cambian de año en año van así; `md` queda como referencia.
-export interface Efemeride { md: string; name: string; rubros?: string[]; angulo?: string; movil?: [number, number, number?] }
+export interface Efemeride { md: string; name: string; rubros?: string[]; angulo?: string; movil?: [number, number, number?]; pascua?: number }
+
+/** Domingo de Pascua (cálculo gregoriano de Meeus). Pura. */
+function domingoDePascua(anio: number): Date {
+  const a = anio % 19, b = Math.floor(anio / 100), c = anio % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((8 * b + 13) / 25) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+  return new Date(Date.UTC(anio, Math.floor(n / 31) - 1, (n % 31) + 1));
+}
+const mmdd = (d: Date) => d.toISOString().slice(5, 10);
 
 /** "MM-DD" de la efeméride en ese año. Pura. */
 export function fechaEn(e: Efemeride, anio: number): string {
+  if (e.pascua !== undefined) return mmdd(new Date(domingoDePascua(anio).getTime() + e.pascua * 86_400_000));
   if (!e.movil) return e.md;
   const [n, dow, despues = 0] = e.movil;
   const mes = Number(e.md.slice(0, 2)) - 1;
   const primero = new Date(Date.UTC(anio, mes, 1)).getUTCDay();
-  const d = new Date(Date.UTC(anio, mes, 1 + ((dow - primero + 7) % 7) + (n - 1) * 7 + despues));
-  return `${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  return mmdd(new Date(Date.UTC(anio, mes, 1 + ((dow - primero + 7) % 7) + (n - 1) * 7 + despues)));
 }
 
 // md = "MM-DD". Keep it pragmatic; operators can extend later.
@@ -30,7 +41,6 @@ export const EFEMERIDES: Efemeride[] = [
   { md: "08-16", name: "Día del Niño", movil: [3, 0], rubros: ["retail-consumo", "entretenimiento-eventos"], angulo: "regalos, promos, familia" },
   { md: "08-17", name: "Feriado San Martín — finde largo", rubros: ["turismo-hoteleria"], angulo: "escapadas y reservas" },
   { md: "09-02", name: "Día de la Industria", rubros: ["industria-b2b", "insumo-industrial", "construccion-materiales"], angulo: "orgullo de planta, historia, B2B" },
-  { md: "09-26", name: "Día del Corredor Inmobiliario", rubros: ["inmobiliaria", "desarrollador"], angulo: "humanizar al equipo comercial" },
   { md: "09-21", name: "Día del Estudiante / Primavera" },
   { md: "10-12", name: "Día de la Diversidad Cultural" },
   { md: "10-18", name: "Día de la Madre", movil: [3, 0], rubros: ["retail-consumo", "entretenimiento-eventos", "turismo-hoteleria"], angulo: "frases icónicas de madres argentinas, regalos y experiencias" },
@@ -42,6 +52,40 @@ export const EFEMERIDES: Efemeride[] = [
   // Una sola por fiesta: Nochebuena y Navidad (y Fin de año y Año Nuevo) eran dos tareas iguales por cliente, con un día de diferencia.
   { md: "12-24", name: "Nochebuena / Navidad" },
   { md: "12-31", name: "Fin de año / Año Nuevo" },
+
+  // De la planilla «Fechas de redes importantes» del equipo (pedido de Marcos, 03/12/2026): solo las que le sirven a un
+  // rubro que manejamos. Una sin `rubros` es una tarea por cada cliente: las de oficio van siempre con rubro.
+  // El corredor inmobiliario estaba el 26/9: en la Argentina es el 1/12, y en 2026 no se avisó a ninguna inmobiliaria.
+  { md: "12-01", name: "Día del Corredor Inmobiliario", rubros: ["inmobiliaria", "desarrollador"], angulo: "humanizar al equipo comercial" },
+  { md: "11-08", name: "Día Mundial del Urbanismo", rubros: ["inmobiliaria", "desarrollador", "loteos"], angulo: "cómo cambia la zona donde está el proyecto" },
+  { md: "07-01", name: "Día del Arquitecto", rubros: ["desarrollador", "servicios-profesionales", "construccion-materiales", "muebles-amoblamientos"], angulo: "los profesionales con los que se trabaja" },
+  { md: "04-22", name: "Día del Trabajador de la Construcción", rubros: ["construccion-materiales", "desarrollador"], angulo: "la gente de la obra" },
+  { md: "03-19", name: "Día del Carpintero", rubros: ["muebles-amoblamientos", "construccion-materiales"], angulo: "el oficio detrás del producto" },
+  { md: "02-24", name: "Día del Mecánico", rubros: ["automotor-autopartes", "gomeria"], angulo: "reconocer al taller que elige la marca" },
+  { md: "06-10", name: "Día de la Seguridad Vial", rubros: ["automotor-autopartes", "gomeria"], angulo: "qué revisar antes de salir a la ruta" },
+  { md: "12-15", name: "Día del Camionero", rubros: ["automotor-autopartes", "gomeria"], angulo: "quienes mueven el país" },
+  { md: "04-28", name: "Día de la Seguridad y Salud en el Trabajo", rubros: ["industria-b2b", "insumo-industrial"], angulo: "cómo se cuida al equipo en planta" },
+  { md: "06-06", name: "Día de la Ingeniería Argentina", rubros: ["industria-b2b", "insumo-industrial", "construccion-materiales"], angulo: "el equipo técnico" },
+  { md: "09-07", name: "Día del Metalúrgico", rubros: ["industria-b2b", "insumo-industrial"], angulo: "el oficio en planta" },
+  { md: "06-27", name: "Día de las PyMEs", rubros: ["finanzas-servicios", "industria-b2b", "insumo-industrial", "agencia-marketing", "empresa"], angulo: "historias de clientes que son pyme" },
+  { md: "04-07", name: "Día Mundial de la Salud", rubros: ["insumo-medico"], angulo: "prevención" },
+  { md: "09-21", name: "Día de la Sanidad", rubros: ["insumo-medico"], angulo: "reconocer a los equipos de salud" },
+  { md: "11-21", name: "Día de la Enfermería", rubros: ["insumo-medico"], angulo: "reconocer a los equipos de salud" },
+  { md: "12-03", name: "Día del Médico", rubros: ["insumo-medico"], angulo: "reconocer a los equipos de salud" },
+  { md: "10-31", name: "Día Mundial del Ahorro", rubros: ["finanzas-servicios"], angulo: "educación financiera" },
+  { md: "12-17", name: "Día del Contador", rubros: ["finanzas-servicios"], angulo: "reconocer a los contadores con los que se trabaja" },
+  { md: "02-08", name: "Carnaval — finde largo", rubros: ["turismo-hoteleria", "entretenimiento-eventos"], angulo: "escapadas y reservas", pascua: -48 },
+  { md: "03-25", name: "Semana Santa — finde largo", rubros: ["turismo-hoteleria"], angulo: "escapadas y reservas", pascua: -3 },
+  { md: "04-27", name: "Día del Agente de Viajes", rubros: ["turismo-hoteleria"], angulo: "las agencias que traen huéspedes" },
+  { md: "08-02", name: "Día del Trabajador Hotelero y Gastronómico", rubros: ["turismo-hoteleria"], angulo: "el equipo del hotel" },
+  { md: "09-27", name: "Día Mundial del Turismo", rubros: ["turismo-hoteleria"], angulo: "por qué elegir el destino" },
+  { md: "01-06", name: "Día de Reyes", rubros: ["retail-consumo", "entretenimiento-eventos"], angulo: "regalos, familia" },
+  { md: "10-31", name: "Halloween", rubros: ["entretenimiento-eventos"], angulo: "fiestas y disfraces" },
+  { md: "06-03", name: "Día Mundial de la Bicicleta", rubros: ["bicicletas"], angulo: "salidas en grupo, cuidado de la bici" },
+  { md: "01-25", name: "Día del Community Manager", rubros: ["agencia-marketing"], angulo: "el equipo detrás de las cuentas", movil: [4, 1] },
+  { md: "05-17", name: "Día de Internet", rubros: ["tecnologia", "agencia-marketing"], angulo: "qué cambió en el negocio" },
+  { md: "12-04", name: "Día de la Publicidad", rubros: ["agencia-marketing"], angulo: "campañas propias y lo que enseñaron" },
+  { md: "12-11", name: "Día del Profesional Informático", rubros: ["tecnologia"], angulo: "el equipo técnico" },
 ];
 
 /** Efemérides within the next `days` days from `from`. */
