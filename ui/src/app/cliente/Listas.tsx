@@ -73,7 +73,7 @@ export function ListasTab({ client }: { client: Client }) {
                 <th className="min-w-[150px] px-3 py-2.5">Estado</th>
                 <th className="min-w-[150px] px-3 py-2.5">Entrega</th>
                 <th className="min-w-[320px] px-3 py-2.5">{lista.texto}</th>
-                {d.columnas.map((c) => <th key={c.clave} className="min-w-[180px] px-3 py-2.5">{c.nombre}</th>)}
+                {d.columnas.map((c) => <th key={c.clave} className={`px-3 py-2.5 ${c.largo ? "min-w-[300px]" : "min-w-[180px]"}`}>{c.nombre}</th>)}
                 {d.editable && <th className="px-3 py-2.5"><span className="sr-only">Sacar</span></th>}
               </tr>
             </thead>
@@ -95,7 +95,7 @@ export function ListasTab({ client }: { client: Client }) {
 }
 
 const ESTADO: Columna = { clave: "estado", nombre: "Estado", tipo: "drop_down", opciones: [] };
-const TEXTO: Columna = { clave: "COPY_OY_SUBTITULO", nombre: "Descripción", tipo: "text", opciones: [] };
+const TEXTO: Columna = { clave: "texto", nombre: "Descripción", tipo: "text", opciones: [], largo: true };
 
 function Fila({ t, d, onGuardar, onQuitar }: { t: Tarea; d: Datos; onGuardar: (e: Entrada) => void; onQuitar: () => void }) {
   const [nombre, setNombre] = useState(t.nombre);

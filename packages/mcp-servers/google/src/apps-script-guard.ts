@@ -149,6 +149,16 @@ export function validarAppsScript(nuevos: ScriptFile[], actuales: ScriptFile[]):
     });
   }
 
+  // Nadie llena «Última modificación»: usarla para saltear filas deja de mandar lo que el equipo edita. Así estuvo Hotel
+  // Libertador del 07/10 al 02/12/26: lo puso un agente para que la corrida entrara en los 6 minutos, y figuraba COMPLETED.
+  const mira = (s: string) => /COLUMNS\.ULTIMA_MODIFICACION/.test(s);
+  if (mira(nuevo) && !mira(actual)) {
+    v.push({
+      regla: "salteo-por-modificacion",
+      detalle: "la columna «Última modificación» está siempre vacía: saltear filas por ella deja sin sincronizar los cambios de la planilla. Si la corrida no entra en 6 minutos, actualizá solo las filas con fecha de hoy en adelante.",
+    });
+  }
+
   // 5. ClickUp endpoints that don't exist. Verificados contra la API real el
   //    25/8/26: los tres devuelven lo que dice el mensaje.
   if (/api\.clickup\.com\/api\/v2\/task\/[^"'`\n]*\/field["'`\s,)]/.test(nuevo)) {

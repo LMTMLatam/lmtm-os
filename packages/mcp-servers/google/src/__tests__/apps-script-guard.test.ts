@@ -90,6 +90,13 @@ describe("validarAppsScript", () => {
     expect(v.map((x) => x.regla)).toContain("campos-perdidos");
   });
 
+  // Hotel Libertador: dos meses sin mandar lo que el equipo editaba en la planilla.
+  it("rechaza saltear filas por la columna «Última modificación», que nadie llena", () => {
+    const salteo = con("const COLUMNS = { ULTIMA_MODIFICACION: 27 }; function f(r){ if (!r[COLUMNS.ULTIMA_MODIFICACION-1]) return; }");
+    expect(validarAppsScript(salteo, sano()).map((x) => x.regla)).toContain("salteo-por-modificacion");
+    expect(validarAppsScript(sano(), sano()).map((x) => x.regla)).not.toContain("salteo-por-modificacion");
+  });
+
   // SEBASTIAN RAMASCO PADILLA: endpoint bulk inventado, la API responde 405.
   it("rechaza el endpoint bulk POST /task/{id}/field", () => {
     const v = validarAppsScript(

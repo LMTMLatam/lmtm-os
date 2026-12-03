@@ -8,7 +8,7 @@ import type { Client } from "../../api/clients";
 import { api } from "../../api/client";
 import { diaDe, horaDe, moverMes, nombreDelMes } from "../../lmtm/calendario";
 
-export interface Columna { clave: string; nombre: string; tipo: string; opciones: string[] }
+export interface Columna { clave: string; nombre: string; tipo: string; opciones: string[]; largo?: boolean }
 interface Posteo { id: string; nombre: string; fecha: string; estado: string | null; campos: Record<string, string>; publicado: boolean; pendienteSubir: boolean; errorSubir: string | null }
 interface Datos { editable: boolean; mes: string; columnas: Columna[]; posteos: Posteo[] }
 interface Cambio { quien: string; campo: string; antes: string | null; despues: string | null; at: string }
@@ -52,7 +52,7 @@ export function Celda({ col, valor, bloqueada, onGuardar }: { col: Columna; valo
       </div>
     );
   }
-  return col.clave === "COPY_OY_SUBTITULO"
+  return col.clave === "COPY_OY_SUBTITULO" || col.largo
     ? <textarea value={v} disabled={bloqueada} rows={2} aria-label={col.nombre} onChange={(e) => setV(e.target.value)} onBlur={salir} className={`${celda} resize-y leading-[1.4]`} />
     : <input value={v} disabled={bloqueada} aria-label={col.nombre} onChange={(e) => setV(e.target.value)} onBlur={salir} className={celda} />;
 }

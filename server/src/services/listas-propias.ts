@@ -6,11 +6,11 @@ import type { Db } from "@paperclipai/db";
 import { clients } from "@paperclipai/db";
 import { guardarCopia, leerCopia, sinClickUp, type Fuente, type TareaCopiada } from "./clickup-copia.js";
 
-interface Columna { clave: string; nombre: string; tipo: "text" | "drop_down" | "labels"; opciones: string[] }
+interface Columna { clave: string; nombre: string; tipo: "text" | "drop_down" | "labels"; opciones: string[]; largo?: boolean }
 interface Lista { fuente: Fuente; estados: string[]; cerrados: string[]; columnas: Columna[] }
 
 const MESES = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE", "PLAN"];
-const texto = (clave: string, nombre = clave): Columna => ({ clave, nombre, tipo: "text", opciones: [] });
+const texto = (clave: string, nombre = clave, largo = false): Columna => ({ clave, nombre, tipo: "text", opciones: [], largo });
 const una = (clave: string, opciones: string[], nombre = clave): Columna => ({ clave, nombre, tipo: "drop_down", opciones });
 
 /** Las columnas y opciones que el equipo usa de verdad, leídas de la copia de ClickUp el 02/12. La clave es el nombre del campo allá. */
@@ -20,8 +20,8 @@ export const LISTAS: Record<"videos" | "plan", Lista> = {
     estados: ["concepto", "scriptwriting", "story boarding", "grabacion", "edicion", "edicion final", "enviado"],
     cerrados: ["enviado"],
     columnas: [
-      texto("Gancho"), texto("Descripcion", "Desarrollo"), texto("Cierre de video", "Cierre"), una("Canal", ["Redes", "META Ads"]),
-      una("Categoria de video", ["Estructura", "UGC", "VSL", "Creativos", "Producto"], "Categoría"), texto("Copy o/y Subtitulo", "Copy o subtítulo"),
+      texto("Gancho", "Gancho", true), texto("Descripcion", "Desarrollo", true), texto("Cierre de video", "Cierre", true), una("Canal", ["Redes", "META Ads"]),
+      una("Categoria de video", ["Estructura", "UGC", "VSL", "Creativos", "Producto"], "Categoría"), texto("Copy o/y Subtitulo", "Copy o subtítulo", true),
       una("Revision cliente", ["REVISION MENOR", "APROBADO"], "Revisión del cliente"),
     ],
   },
