@@ -82,8 +82,7 @@ export async function datosDelParte(db: Db, ahora = new Date()): Promise<Parte> 
     .leftJoin(despachos, and(eq(despachos.clientId, calendarioPosteos.clientId), eq(despachos.tareaId, calendarioPosteos.tareaId)))
     .where(and(clienteReal(), gte(calendarioPosteos.fecha, new Date(ahora.getTime() - 3 * DIA)), lte(calendarioPosteos.fecha, new Date(ahora.getTime() + 33 * HORA))))
     .orderBy(calendarioPosteos.fecha);
-  const reales = filas.filter((f) => !esBorrador(f.p));
-  const pasados = reales.filter((f) => f.p.fecha.getTime() < ahora.getTime() - HORA);
+  const pasados = filas.filter((f) => !esBorrador(f.p)).filter((f) => f.p.fecha.getTime() < ahora.getTime() - HORA);
   const ids = [...new Set(pasados.map((f) => f.p.clientId))];
   const [posts, lecturas] = ids.length
     ? await Promise.all([
@@ -113,7 +112,8 @@ export async function datosDelParte(db: Db, ahora = new Date()): Promise<Parte> 
   return {
     noSalieron: candidatos.filter((c) => !dichos.has(marca(c.clave))).sort((a, b) => Number(b.motivo === COMPLETO) - Number(a.motivo === COMPLETO)),
     sigueRoto: await loQueSigueRoto(db),
-    porPerderse: reales.filter((f) => f.p.fecha.getTime() > ahora.getTime()).map((f) => ({ cliente: f.cliente.trim(), nombre: f.p.nombre, fecha: horaDeSalida(f.p.fecha), falta: queLeFalta(f.p) })).filter((f) => f.falta.length),
+    // Uno con fecha y nada cargado también se pierde: el 03/12 Ramasco Padilla tenía uno a las 12 y no figuró.
+    porPerderse: filas.filter((f) => f.p.fecha.getTime() > ahora.getTime()).map((f) => ({ cliente: f.cliente.trim(), nombre: f.p.nombre, fecha: horaDeSalida(f.p.fecha), falta: esBorrador(f.p) ? ["cargar todo"] : queLeFalta(f.p) })).filter((f) => f.falta.length),
     ademas: [...hoy.incidentes.map((i) => `• *${i.cliente}*: ${corto(i.que, 150)}${i.estado === "ejecutada" ? " (marcado como hecho, sin confirmar)" : ""}`), ...saldos],
     url: await urlDeHoy(db),
     ahora,

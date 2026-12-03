@@ -357,6 +357,8 @@ export async function avisarPosteos(db: Db, hallazgos: Hallazgo[]): Promise<numb
       nivel: 5,
       clave: `salud-posteos:${tanda.map((h) => h.clave).sort().join("|").slice(0, 400)}`,
       texto,
+      // Un alta pendiente de un cliente que no publica no es una falla. El 03/12 fue lo primero que le llegó a Marcos.
+      soloGrupo: tanda.every((h) => !h.grave && h.clave.startsWith("hoy:")),
     }).catch((e) => {
       console.warn("[salud-posteos] no se pudo avisar:", e instanceof Error ? e.message : e);
       return null;

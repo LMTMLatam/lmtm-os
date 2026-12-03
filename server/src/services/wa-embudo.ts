@@ -126,6 +126,10 @@ function destinoDelEquipo(): string {
 const destinoDeMarcos = () => (process.env.LMTM_AVISOS_MARCOS ?? "").trim();
 export const hayDestinoDeMarcos = () => destinoDeMarcos() !== "";
 
+/** Puro. Qué se sabe de un mensaje privado ya mandado, en palabras para el registro. */
+export const comoLlego = (entrega: number | null) =>
+  entrega === 0 ? "WhatsApp lo rechazó" : entrega === null ? "sin confirmar" : entrega >= 4 ? "leído" : entrega === 3 ? "le llegó al teléfono" : "en WhatsApp, todavía no en el teléfono";
+
 /** Le manda un mensaje a Marcos y lo deja en el registro. Lo que falla queda como «error»: lo que siga roto vuelve en el parte. */
 export async function avisarAMarcos(db: Db, m: { origen: string; clave: string; texto: string; nivel?: Nivel; clientId?: string | null }): Promise<{ enviado: boolean; motivo?: string }> {
   const destino = destinoDeMarcos();
@@ -134,11 +138,20 @@ export async function avisarAMarcos(db: Db, m: { origen: string; clave: string; 
   // El gateway contesta bien aunque WhatsApp después lo rechace: para una persona se espera la confirmación.
   const entrega = res.ok && res.id ? await entregaDeWhatsApp(res.id) : null;
   const enviado = res.ok && entrega !== 0;
-  const motivo = !res.ok ? `gateway: ${res.error ?? "?"}` : entrega === 0 ? "WhatsApp lo rechazó" : entrega === null ? "sin confirmar" : entrega >= 4 ? "leído" : entrega === 3 ? "le llegó al teléfono" : "en WhatsApp, todavía no en el teléfono";
-  await db.insert(waOutbox).values({
+  const motivo = res.ok ? comoLlego(entrega) : `gateway: ${res.error ?? "?"}`;
+  const [fila] = await db.insert(waOutbox).values({
     destino, nivel: m.nivel ?? 5, origen: m.origen, clave: m.clave, clientId: m.clientId ?? null, texto: m.texto, motivo,
     ...(enviado ? { estado: "enviado", enviadoAt: new Date() } : { estado: "error" }),
-  });
+  }).returning({ id: waOutbox.id });
+  // Con el teléfono bloqueado o sin señal la confirmación tarda: se vuelve a mirar para que el registro diga la verdad.
+  const mensaje = res.id;
+  if (enviado && entrega === null && mensaje && fila) {
+    setTimeout(() => {
+      void entregaDeWhatsApp(mensaje)
+        .then((e) => db.update(waOutbox).set({ motivo: e === null ? "sin confirmar a los 15 minutos" : comoLlego(e), ...(e === 0 ? { estado: "error" } : {}) }).where(eq(waOutbox.id, fila.id)))
+        .catch((e) => console.warn("[wa-embudo] entrega a Marcos:", e instanceof Error ? e.message : e));
+    }, 15 * 60_000).unref?.();
+  }
   return { enviado, motivo };
 }
 
@@ -152,6 +165,8 @@ export interface AvisoEquipo {
   clientId?: string | null;
   /** Sólo para destinos especiales; por defecto va al grupo del equipo. */
   destino?: string;
+  /** No es una falla: queda en el grupo y no se le copia a Marcos. */
+  soloGrupo?: boolean;
 }
 
 export interface ResultadoAviso {
@@ -225,7 +240,7 @@ export async function avisarAlEquipo(db: Db, aviso: AvisoEquipo): Promise<Result
   const res = await transporte(destino, aviso.texto);
   if (res.ok) {
     await db.insert(waOutbox).values({ ...fila, estado: "enviado", enviadoAt: new Date() });
-    if (destino === destinoDelEquipo() && !ORIGENES_MANUALES.has(aviso.origen)) {
+    if (destino === destinoDelEquipo() && !aviso.soloGrupo && !ORIGENES_MANUALES.has(aviso.origen)) {
       await avisarAMarcos(db, { ...aviso, nivel, clave: `marcos:${aviso.clave}` }).catch((e) => console.warn("[wa-embudo] no salió la copia a Marcos:", e instanceof Error ? e.message : e));
     }
     return { estado: "enviado" };

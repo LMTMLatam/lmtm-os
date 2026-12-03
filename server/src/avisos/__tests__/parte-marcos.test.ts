@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { armarParte, esBorrador, porQueNoSalio, type Parte } from "../parte-marcos.js";
 import { decidirAviso } from "../politica.js";
+import { comoLlego } from "../../services/wa-embudo.js";
 import { decidirDespacho, queLeFalta } from "../../services/despacho.js";
 import { leerCronopost, noLlegaron, pestanaParecida } from "../../services/planilla-no-llega.js";
 
@@ -58,6 +59,10 @@ describe("el parte", () => {
   it("lo que falla al publicar LMTM-OS sale siempre, como lo de Make", () => {
     expect(decidirAviso({ origen: "despacho", nivel: 5, yaDicho: false, interrupcionesHoy: 9 })).toEqual({ accion: "enviar" });
   });
+});
+
+it("el registro dice si el mensaje le llegó, no solo si se mandó", () => {
+  expect([0, 2, 3, 4, null].map(comoLlego)).toEqual(["WhatsApp lo rechazó", "en WhatsApp, todavía no en el teléfono", "le llegó al teléfono", "leído", "sin confirmar"]);
 });
 
 describe("planillas que no llegan", () => {
