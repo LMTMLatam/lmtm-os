@@ -37,7 +37,7 @@ export async function leerCopia(db: Db, clientId: string, fuente: Fuente): Promi
   return Array.isArray(tareas) ? tareas : null;
 }
 
-async function guardarCopia(db: Db, clientId: string, fuente: Fuente, listaId: string, tareas: TareaCopiada[]): Promise<void> {
+export async function guardarCopia(db: Db, clientId: string, fuente: Fuente, listaId: string, tareas: TareaCopiada[]): Promise<void> {
   const ahora = new Date();
   const payload = { tareas } as unknown as Record<string, unknown>;
   await db.insert(clientContextCache).values({ clientId, source: fuente, externalId: listaId, payload, fetchedAt: ahora, updatedAt: ahora })

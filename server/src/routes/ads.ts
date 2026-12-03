@@ -3782,6 +3782,40 @@ export function adsRoutes(db: Db): Router {
   router.post("/clients/:id/calendario-propio", (req, res) => guardarPosteoDe(req, res, null));
   router.patch("/clients/:id/calendario-propio/:posteoId", (req, res) => guardarPosteoDe(req, res, req.params.posteoId));
 
+  // Tareas de video y plan de marketing (etapa 5): `cual` es «videos» o «plan». Se edita solo en un cliente sin ClickUp.
+  router.get("/clients/:id/listas/:cual", async (req, res) => {
+    const { esLista, listaPropia } = await import("../services/listas-propias.js");
+    const clientId = await idDeCliente(req.params.id);
+    if (!clientId || !esLista(req.params.cual)) return res.status(404).json({ error: "not found" });
+    res.json(await listaPropia(db, clientId, req.params.cual));
+  });
+  const guardarTareaDe = async (req: Request, res: Response, tareaId: string | null) => {
+    const { esLista, guardarTarea } = await import("../services/listas-propias.js");
+    const clientId = await idDeCliente(String(req.params.id));
+    const cual = String(req.params.cual);
+    if (!clientId || !esLista(cual)) return res.status(404).json({ error: "not found" });
+    getActorInfo(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const r = await guardarTarea(db, clientId, cual, tareaId, {
+      ...(typeof b.nombre === "string" ? { nombre: b.nombre } : {}), ...(typeof b.estado === "string" ? { estado: b.estado } : {}), ...(typeof b.texto === "string" ? { texto: b.texto } : {}),
+      ...(typeof b.vence === "string" || b.vence === null ? { vence: b.vence } : {}),
+      ...(b.campos && typeof b.campos === "object" ? { campos: Object.fromEntries(Object.entries(b.campos as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")])) } : {}),
+    });
+    if (!r.ok) return res.status(400).json({ error: r.motivo });
+    res.json(r);
+  };
+  router.post("/clients/:id/listas/:cual", (req, res) => guardarTareaDe(req, res, null));
+  router.patch("/clients/:id/listas/:cual/:tareaId", (req, res) => guardarTareaDe(req, res, req.params.tareaId));
+  router.delete("/clients/:id/listas/:cual/:tareaId", async (req, res) => {
+    const { esLista, quitarTarea } = await import("../services/listas-propias.js");
+    const clientId = await idDeCliente(req.params.id);
+    if (!clientId || !esLista(req.params.cual)) return res.status(404).json({ error: "not found" });
+    getActorInfo(req);
+    const r = await quitarTarea(db, clientId, req.params.cual, req.params.tareaId);
+    if (!r.ok) return res.status(400).json({ error: r.motivo });
+    res.json(r);
+  });
+
   router.get("/clients/:id/cuenta", async (req, res) => {
     try {
       const { id } = req.params;

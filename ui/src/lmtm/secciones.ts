@@ -102,6 +102,7 @@ export const GRUPOS_CLIENTE: Array<{ grupo: string; secciones: SeccionCliente[] 
     secciones: [
       { id: "calendario", label: "Calendario" },
       { id: "carga", label: "Cargar calendario", soloAdmin: true },
+      { id: "listas", label: "Videos y plan", soloAdmin: true },
       { id: "ideas", label: "Ideas (Super Redes)" },
       { id: "ganchos", label: "Ganchos" },
       { id: "tendencias", label: "Tendencias" },

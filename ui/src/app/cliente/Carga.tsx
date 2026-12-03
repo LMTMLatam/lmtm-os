@@ -8,7 +8,7 @@ import type { Client } from "../../api/clients";
 import { api } from "../../api/client";
 import { diaDe, horaDe, moverMes, nombreDelMes } from "../../lmtm/calendario";
 
-interface Columna { clave: string; nombre: string; tipo: string; opciones: string[] }
+export interface Columna { clave: string; nombre: string; tipo: string; opciones: string[] }
 interface Posteo { id: string; nombre: string; fecha: string; estado: string | null; campos: Record<string, string>; publicado: boolean; pendienteSubir: boolean; errorSubir: string | null }
 interface Datos { editable: boolean; mes: string; columnas: Columna[]; posteos: Posteo[] }
 interface Cambio { quien: string; campo: string; antes: string | null; despues: string | null; at: string }
@@ -19,13 +19,13 @@ const ORDEN = ["APROBACION_DE_CLIENTE", "TIPO_DE_CONTENIDO", "PLATAFORMAS", "COP
 /** Estas las da la fecha de la fila: no se cargan a mano. */
 const OCULTAS = ["DIA_DE_PUBLICACION", "HORARIO", "MES_DE_PUBLICACION", "CLIENTE"];
 const ANCHO: Record<string, string> = { COPY_OY_SUBTITULO: "min-w-[340px]", ENLACE_DE_PUBLICACION: "min-w-[220px]", COMENTARIO_DE_CLIENTE: "min-w-[240px]" };
-const celda = "w-full rounded-[8px] border border-transparent bg-transparent px-2 py-1.5 text-[13px] text-l-tinta outline-none hover:border-l-linea-2 focus:border-l-marca focus:bg-l-sup disabled:hover:border-transparent";
+export const celda = "w-full rounded-[8px] border border-transparent bg-transparent px-2 py-1.5 text-[13px] text-l-tinta outline-none hover:border-l-linea-2 focus:border-l-marca focus:bg-l-sup disabled:hover:border-transparent";
 
 /** «AAAA-MM-DDTHH:MM» de Buenos Aires ↔ instante. */
 const aLocal = (iso: string) => `${diaDe(iso)}T${horaDe(iso)}`;
 const deLocal = (local: string) => new Date(`${local}:00-03:00`).toISOString();
 
-function Celda({ col, valor, bloqueada, onGuardar }: { col: Columna; valor: string; bloqueada: boolean; onGuardar: (v: string) => void }) {
+export function Celda({ col, valor, bloqueada, onGuardar }: { col: Columna; valor: string; bloqueada: boolean; onGuardar: (v: string) => void }) {
   const [v, setV] = useState(valor);
   const salir = () => { if (v.trim() !== valor.trim()) onGuardar(v); };
   if (col.tipo === "drop_down") {

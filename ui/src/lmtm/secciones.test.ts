@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { SECCIONES_CLIENTE, seccionDe } from "./secciones";
 
 describe("mapa del panel", () => {
-  it("la ficha conserva las 14 secciones de siempre más Cuenta (21/11) y Cargar calendario (30/11), sin repetir", () => {
+  it("la ficha conserva las 14 secciones de siempre más Cuenta (21/11) y las dos del plan del 30/11 (Cargar calendario, Videos y plan), sin repetir", () => {
     const ids = SECCIONES_CLIENTE.map((s) => s.id);
-    expect(ids).toHaveLength(16);
-    expect(new Set(ids).size).toBe(16);
-    for (const id of ["resumen", "plan-accion", "cuenta", "dashboard", "web", "agentes", "calendario", "carga", "que-funciona", "ideas", "ganchos", "tendencias", "productos", "memoria", "competidores", "tasks"]) {
+    expect(ids).toHaveLength(17);
+    expect(new Set(ids).size).toBe(17);
+    for (const id of ["resumen", "plan-accion", "cuenta", "dashboard", "web", "agentes", "calendario", "carga", "listas", "que-funciona", "ideas", "ganchos", "tendencias", "productos", "memoria", "competidores", "tasks"]) {
       expect(ids).toContain(id);
     }
   });
