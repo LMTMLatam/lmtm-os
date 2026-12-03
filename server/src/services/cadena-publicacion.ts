@@ -310,6 +310,8 @@ export async function revisarCadena(db: Db): Promise<{ rotas: CadenaRota[]; revi
     // Sin destino no publica nada, completo o no: sus posts a medio cargar son consecuencia, no un aviso aparte.
     if (eslabon !== "sin_destino" && eslabon !== "destino_sin_escenario") porPerder.push(...incompletosPronto);
     if (!eslabon) continue;
+    // Si publica LMTM-OS, que Make no tenga despachos es lo esperado. Cuando falla, el despacho propio avisa en el momento.
+    if (propio && (eslabon === "despacho_sin_registro" || eslabon === "despachador_mudo")) continue;
 
     const diasSin = eslabon === 'sin_destino' || eslabon === 'sin_calendario' || eslabon === 'contenido_incompleto' || eslabon === 'despacho_sin_registro' ? null
       : eslabon === 'despachador_mudo' ? dDespacho
