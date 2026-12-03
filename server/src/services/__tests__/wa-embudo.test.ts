@@ -1,7 +1,31 @@
 // La regla que estos tests protegen: el nivel decide el canal, y nada que el
 // sistema haya querido avisar puede desaparecer en silencio.
-import { describe, expect, it } from "vitest";
-import { armarDigest, decidir, HORAS_DEDUPE, NIVEL_INTERRUMPE, TOPE_INTERRUPCIONES_DIA } from "../wa-embudo.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { armarDigest, avisarAlEquipo, decidir, HORAS_DEDUPE, NIVEL_INTERRUMPE, TOPE_INTERRUPCIONES_DIA } from "../wa-embudo.js";
+
+const mandados = vi.hoisted(() => [] as string[]);
+vi.mock("../agency-ops.js", () => ({
+  alertsNumber: () => "grupo@g.us",
+  sendWhatsAppToNumber: async (destino: string) => { mandados.push(destino); return { ok: true }; },
+  entregaDeWhatsApp: async () => 3,
+}));
+
+describe("a quién le llega lo que interrumpe", () => {
+  afterEach(() => { vi.unstubAllEnvs(); mandados.length = 0; });
+  // Ningún aviso previo y cero interrupciones: lo único que importa acá es a dónde sale.
+  const filas = Object.assign(Promise.resolve([]), { limit: async () => [] });
+  const db = { select: () => ({ from: () => ({ where: () => filas }) }), insert: () => ({ values: () => Object.assign(Promise.resolve(), { returning: async () => [{ id: "1" }] }) }) } as never;
+  const avisar = (marcos: string) => { vi.stubEnv("LMTM_AVISOS_MARCOS", marcos); return avisarAlEquipo(db, { origen: "salud-posteos", clave: "x", nivel: 5, texto: "falla" }); };
+
+  it("con el privado de Marcos: al grupo y la copia a él", async () => {
+    await avisar("marcos@lid");
+    expect(mandados).toEqual(["grupo@g.us", "marcos@lid"]);
+  });
+  it("con «grupo»: una sola vez, no dos en el mismo chat", async () => {
+    await avisar("grupo");
+    expect(mandados).toEqual(["grupo@g.us"]);
+  });
+});
 
 // Desde el rediseño B2 (avisos/politica.ts): solo interrumpe el nivel 5, solo
 // lo pueden pedir los incidentes y los envíos manuales, y hay un tope de 3

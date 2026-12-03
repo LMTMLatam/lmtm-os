@@ -409,7 +409,7 @@ export async function createApp(
     const { initResumenDiario } = await import("./avisos/resumen.js");
     initResumenDiario(db);
   } catch (e) { console.warn("[resumen] init failed:", e); }
-  // El parte de las 9:00 al privado de Marcos (03/12). Sin LMTM_AVISOS_MARCOS no manda nada.
+  // El parte de las 9:00 a Marcos o al grupo (03/12). Sin LMTM_AVISOS_MARCOS no manda nada.
   try {
     const { initParteMarcos } = await import("./avisos/parte-marcos.js");
     initParteMarcos(db);

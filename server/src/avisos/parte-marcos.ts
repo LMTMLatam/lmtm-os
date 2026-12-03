@@ -1,4 +1,4 @@
-// LMTM-OS: el parte de las 9:00 al privado de Marcos (pedido 03/12: «lo que no publica, o lo que falle en make y todo lo
+// LMTM-OS: el parte de las 9:00 a Marcos, por privado o en el grupo según LMTM_AVISOS_MARCOS (pedido 03/12: «lo que no publica, o lo que falle en make y todo lo
 // demás sea avisado por wspp a marcos»). Las fallas nuevas ya le llegan en el momento, como copia del aviso al grupo
 // (wa-embudo). Esto es lo que faltaba: cada falla se decía una sola vez y nadie insistía (MUNDO INFLABLE estuvo tres días
 // apagado con el aviso dado), y lo que se pierde por falta de aprobación o pieza era un renglón cortado del resumen.

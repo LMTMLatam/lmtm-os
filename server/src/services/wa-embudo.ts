@@ -30,7 +30,7 @@
 
 import type { Db } from "@paperclipai/db";
 import { waOutbox } from "@paperclipai/db";
-import { and, asc, desc, eq, gte, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import { alertsNumber, entregaDeWhatsApp, sendWhatsAppToNumber } from "./agency-ops.js";
 import { decidirAviso, diaLocal, HORAS_DEDUPE, NIVEL_INTERRUMPE, ORIGENES_MANUALES, ORIGENES_SIN_TOPE, TOPE_INTERRUPCIONES_DIA, type Nivel } from "../avisos/politica.js";
 
@@ -121,9 +121,13 @@ function destinoDelEquipo(): string {
 /**
  * El privado de Marcos (pedido 03/12: «lo que no publica, o lo que falle en make y todo lo demás sea avisado por wspp a
  * marcos»). Recibe copia de todo lo que interrumpe al grupo y su parte de las 9:00 (avisos/parte-marcos.ts). Es un chat de
- * WhatsApp en LMTM_AVISOS_MARCOS; vacío, no se le manda nada.
+ * WhatsApp en LMTM_AVISOS_MARCOS; vacío, no se le manda nada. Con «grupo» (lo que pidió él el mismo 03/12) el parte va al
+ * grupo de alertas y no hay copias: el grupo ya recibe cada aviso.
  */
-const destinoDeMarcos = () => (process.env.LMTM_AVISOS_MARCOS ?? "").trim();
+const destinoDeMarcos = () => {
+  const v = (process.env.LMTM_AVISOS_MARCOS ?? "").trim();
+  return v === "grupo" ? destinoDelEquipo() : v;
+};
 export const hayDestinoDeMarcos = () => destinoDeMarcos() !== "";
 
 /** Puro. Qué se sabe de un mensaje privado ya mandado, en palabras para el registro. */
@@ -204,8 +208,8 @@ export async function avisarAlEquipo(db: Db, aviso: AvisoEquipo): Promise<Result
         eq(waOutbox.estado, "enviado"),
         sql`${waOutbox.origen} <> ${ORIGEN_RESUMEN}`,
         notInArray(waOutbox.origen, [...ORIGENES_SIN_TOPE]),
-        // La copia a Marcos es el mismo aviso, no otra interrupción.
-        ne(waOutbox.destino, destinoDeMarcos() || "-"),
+        // La copia a Marcos es el mismo aviso, no otra interrupción. Por la clave y no por el destino: puede ser el grupo.
+        sql`${waOutbox.clave} not like 'marcos:%'`,
         gte(waOutbox.createdAt, sql`(${diaLocal(new Date())}::date)::timestamp at time zone 'America/Argentina/Buenos_Aires'`),
       ),
     );
@@ -240,7 +244,7 @@ export async function avisarAlEquipo(db: Db, aviso: AvisoEquipo): Promise<Result
   const res = await transporte(destino, aviso.texto);
   if (res.ok) {
     await db.insert(waOutbox).values({ ...fila, estado: "enviado", enviadoAt: new Date() });
-    if (destino === destinoDelEquipo() && !aviso.soloGrupo && !ORIGENES_MANUALES.has(aviso.origen)) {
+    if (destino === destinoDelEquipo() && destino !== destinoDeMarcos() && !aviso.soloGrupo && !ORIGENES_MANUALES.has(aviso.origen)) {
       await avisarAMarcos(db, { ...aviso, nivel, clave: `marcos:${aviso.clave}` }).catch((e) => console.warn("[wa-embudo] no salió la copia a Marcos:", e instanceof Error ? e.message : e));
     }
     return { estado: "enviado" };
