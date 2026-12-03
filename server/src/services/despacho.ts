@@ -136,6 +136,8 @@ async function ejecutar(db: Db, c: { id: string; name: string; metadata: unknown
   if (modo === "sombra") return { decision, estado: "sombra", resultado: null };
   if (vencido) return { decision, estado: "descartado", resultado: { ...yaSalieron, motivo: "Se pasó la hora sin despacharse (el servidor no estaba corriendo, no se pudo leer ClickUp o el posteo se cargó tarde)." } };
   if (!decision.destinos.length) return { decision, estado: "descartado", resultado: Object.keys(yaSalieron).length ? yaSalieron : null };
+  // Alguien ya lo subió a mano, o lo sacó Make: hay un posteo real con ese mismo texto.
+  if (p.postId && !Object.keys(yaSalieron).length) return { decision, estado: "descartado", resultado: { motivo: "Ya está publicado en Instagram con ese mismo texto: no se repitió. Para repetirlo hay que cambiarle el comienzo." } };
   const faltan = decision.destinos.filter((d) => !(d.red in yaSalieron));
   const { makeDestinos } = await import("./make.js");
   const suyos = (await makeDestinos().catch(() => [])).filter((d) => d.cliente.toLowerCase() === c.name.trim().toLowerCase());

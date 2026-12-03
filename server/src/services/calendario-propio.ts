@@ -5,7 +5,7 @@ import { and, eq, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { calendarioCambios, calendarioPosteos, clients, despachos, organicPosts } from "@paperclipai/db";
 import { archivarTarea, columnasDeRedes, escribirPosteoRedes, getRedesCalendar, type RedesCalendarItem } from "./clickup-sync.js";
-import { posteoDeLaTarea } from "./pieza-metricas.js";
+import { mismoTexto, posteoDeLaTarea } from "./pieza-metricas.js";
 
 const DIA = 86_400_000;
 /** Cuánto se copia en cada vuelta. Lo anterior a la ventana queda guardado como historia y no se vuelve a tocar. */
@@ -19,11 +19,12 @@ export type EstadoCliente = "publicado" | "aprobado" | "en revisión" | "pendien
 /**
  * Puro. El estado que ve el cliente: sale de «Aprobación de cliente» (lo marca el equipo) y de si ya se publicó.
  * La etiqueta «mandado a make» sola no alcanza: ClickUp la pone aunque el despachador descarte el posteo. Medido el
- * 02/12: de 4 sin aprobar con la etiqueta puesta, ninguno había salido. Vale si está aprobado o si hay posteo real.
+ * 02/12: de 4 sin aprobar con la etiqueta puesta, ninguno había salido. Vale si está aprobado o si hay posteo real. Y uno
+ * que no salió y el equipo pasó a otra fecha conserva la etiqueta: hasta esa fecha no está publicado.
  */
-export function estadoParaCliente(p: { publicado: boolean; aprobacion: string | null; postId?: string | null }): EstadoCliente {
+export function estadoParaCliente(p: { publicado: boolean; aprobacion: string | null; postId?: string | null; fecha?: Date }): EstadoCliente {
   const aprobado = /aprobad/i.test(p.aprobacion ?? "");
-  if (p.postId || (p.publicado && aprobado)) return "publicado";
+  if (p.postId || (p.publicado && aprobado && !(p.fecha && p.fecha.getTime() > Date.now()))) return "publicado";
   if (aprobado) return "aprobado";
   if (/revisi/i.test(p.aprobacion ?? "")) return "en revisión";
   return "pendiente";
@@ -140,20 +141,26 @@ export async function sincronizarCalendario(db: Db, clientId: string, ahora = Da
   return { posteos: items.length, borrados: borrados.length, vinculados: await vincularPosteos(db, clientId, ahora) };
 }
 
-/** A cada pieza ya salida le busca su posteo real, con la misma regla que las métricas: uno solo en la ventana o nada. */
+/**
+ * A cada posteo cuya fecha ya llegó le busca el real, con la misma regla que las métricas. Sin la etiqueta «mandado a make»
+ * solo vale el texto: 27 de 32 sin etiqueta habían salido igual (02/12). Un vínculo con otro texto se suelta.
+ */
 async function vincularPosteos(db: Db, clientId: string, ahora: number): Promise<number> {
   const corte = new Date(ahora - BUSCAR_POSTEO);
-  const filas = await db.select({ id: calendarioPosteos.id, fecha: calendarioPosteos.fecha, formato: calendarioPosteos.formato }).from(calendarioPosteos)
-    .where(and(eq(calendarioPosteos.clientId, clientId), eq(calendarioPosteos.publicado, true), sql`${calendarioPosteos.postId} is null`, gte(calendarioPosteos.fecha, corte), lte(calendarioPosteos.fecha, new Date(ahora))));
+  const filas = await db.select({ id: calendarioPosteos.id, fecha: calendarioPosteos.fecha, formato: calendarioPosteos.formato, copy: calendarioPosteos.copy, publicado: calendarioPosteos.publicado, postId: calendarioPosteos.postId }).from(calendarioPosteos)
+    .where(and(eq(calendarioPosteos.clientId, clientId), gte(calendarioPosteos.fecha, corte), lte(calendarioPosteos.fecha, new Date(ahora)))).orderBy(calendarioPosteos.fecha);
   if (!filas.length) return 0;
-  const posts = await db.select({ id: organicPosts.id, createdTime: organicPosts.createdTime, postType: organicPosts.postType }).from(organicPosts)
-    .where(and(eq(organicPosts.clientId, clientId), gte(organicPosts.createdTime, new Date(corte.getTime() - DIA)), sql`${organicPosts.permalinkUrl} like '%instagram.com%'`));
+  const posts = await db.select({ id: organicPosts.id, createdTime: organicPosts.createdTime, postType: organicPosts.postType, message: organicPosts.message }).from(organicPosts)
+    .where(and(eq(organicPosts.clientId, clientId), gte(organicPosts.createdTime, new Date(corte.getTime() - 15 * DIA)), sql`${organicPosts.permalinkUrl} like '%instagram.com%'`));
+  const ajenos = filas.filter((f) => f.postId && mismoTexto(f.copy, posts.find((p) => p.id === f.postId)?.message) === false);
+  if (ajenos.length) await db.update(calendarioPosteos).set({ postId: null }).where(inArray(calendarioPosteos.id, ajenos.map((f) => f.id)));
   const tomados = new Set((await db.select({ postId: calendarioPosteos.postId }).from(calendarioPosteos)
     .where(and(eq(calendarioPosteos.clientId, clientId), isNotNull(calendarioPosteos.postId)))).map((r) => r.postId));
   let n = 0;
   for (const f of filas) {
-    const post = posteoDeLaTarea(posts, f.fecha, esVideo(f.formato));
-    if (!post || tomados.has(post.id)) continue;
+    if (f.postId && !ajenos.includes(f)) continue;
+    const post = posteoDeLaTarea(posts, f.fecha, esVideo(f.formato), f.copy);
+    if (!post || tomados.has(post.id) || (!f.publicado && !mismoTexto(f.copy, post.message))) continue;
     await db.update(calendarioPosteos).set({ postId: post.id }).where(eq(calendarioPosteos.id, f.id));
     tomados.add(post.id);
     n++;

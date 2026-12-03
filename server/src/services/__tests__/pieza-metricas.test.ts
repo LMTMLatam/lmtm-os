@@ -36,6 +36,19 @@ describe("el lazo de medición de las piezas", () => {
     expect(posteoDeLaTarea([{ createdTime: new Date("2026-11-10T14:00:00Z"), postType: "photo" }], f)).toBeNull();
     expect(posteoDeLaTarea([{ createdTime: null, postType: "reel" }], f)).toBeNull();
   });
+  it("con el copy manda el texto: no toma el posteo de otra tarea aunque sea el único en la fecha", () => {
+    const f = new Date("2026-12-05T17:00:00Z");
+    const post = (d: string, message: string) => ({ createdTime: new Date(d), postType: "carousel", message });
+    const copy = "☀️💦 ¡Los días de calor traen nuevas oportunidades para tu negocio!";
+    const otro = post("2026-12-04T17:00:40Z", "✨ Hay ideas que parecen imposibles… hasta que las hacemos inflables.");
+    // El caso real: MUNDO INFLABLE 142, movido al 05/12, con el 143 publicado 24 h antes.
+    expect(posteoDeLaTarea([otro], f, false, copy)).toBeNull();
+    const suyo = post("2026-12-05T17:00:30Z", "¡Los días de calor traen nuevas oportunidades para tu negocio! 🎈 Más texto");
+    expect(posteoDeLaTarea([otro, suyo], f, false, copy)).toBe(suyo);
+    // Un copy reciclado se queda con el más cercano, y uno sin texto sigue por fecha.
+    expect(posteoDeLaTarea([post("2026-11-25T17:00:00Z", copy), suyo], f, false, copy)).toBe(suyo);
+    expect(posteoDeLaTarea([otro], f, false, null)).toBe(otro);
+  });
   it("una placa se busca entre lo que no es video", () => {
     const f = new Date("2026-11-10T12:00:00Z");
     const foto = { createdTime: new Date("2026-11-10T14:00:00Z"), postType: "photo" };

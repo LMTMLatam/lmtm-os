@@ -85,12 +85,22 @@ export function ganadorDePiezas(piezas: PiezaMedida[]): Array<{ dimension: strin
   return out;
 }
 
+/** Puro. ¿El copy y lo publicado empiezan igual? null si a alguno le falta texto para saberlo. */
+export function mismoTexto(a: string | null | undefined, b: string | null | undefined): boolean | null {
+  const [x, y] = [a, b].map((s) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 40)) as [string, string];
+  return x.length < 20 || y.length < 20 ? null : x === y;
+}
+
 /**
- * Puro. Un solo posteo de ese formato en la ventana de la tarea: esa es la pieza. Dos o ninguno: no se adivina.
- * Un video se busca entre los reels; una placa o carrusel, entre lo que no es video.
+ * Puro. El posteo real de una tarea. Con el copy, el que empieza igual y está más cerca de la fecha. Si no hay texto para
+ * comparar, un solo posteo de ese formato en la ventana: dos o ninguno, no se adivina. Por fecha sola, de 283 posteos
+ * reconocidos 10 eran de otra tarea (medido el 02/12). Un video se busca entre los reels; lo demás, entre lo que no es video.
  */
-export function posteoDeLaTarea<T extends { createdTime: Date | null; postType: string | null }>(posts: T[], fechaTarea: Date, esVideo = true): T | null {
-  const candidatos = posts.filter((p) => p.createdTime && /reel|video/i.test(p.postType ?? "") === esVideo && p.createdTime.getTime() >= fechaTarea.getTime() - DIA && p.createdTime.getTime() <= fechaTarea.getTime() + 2 * DIA);
+export function posteoDeLaTarea<T extends { createdTime: Date | null; postType: string | null; message?: string | null }>(posts: T[], fechaTarea: Date, esVideo = true, copy: string | null = null): T | null {
+  const lejos = (p: T) => p.createdTime!.getTime() - fechaTarea.getTime();
+  const [igual] = posts.filter((p) => p.createdTime && mismoTexto(copy, p.message) && lejos(p) >= -15 * DIA && lejos(p) <= 7 * DIA).sort((a, b) => Math.abs(lejos(a)) - Math.abs(lejos(b)));
+  if (igual) return igual;
+  const candidatos = posts.filter((p) => p.createdTime && mismoTexto(copy, p.message) === null && /reel|video/i.test(p.postType ?? "") === esVideo && lejos(p) >= -DIA && lejos(p) <= 2 * DIA);
   return candidatos.length === 1 ? candidatos[0]! : null;
 }
 
@@ -153,9 +163,9 @@ async function vincularPorTarea(db: Db, desde: Date): Promise<number> {
     if (!calendarios.has(f.clientId)) calendarios.set(f.clientId, await getRedesCalendar(db, f.clientId, desde.getTime(), Date.now() + DIA).catch(() => null));
     const tarea = calendarios.get(f.clientId)?.find((t) => t.id === m.taskId && t.published);
     if (!tarea) continue;
-    const posts = await db.select({ id: organicPosts.id, createdTime: organicPosts.createdTime, postType: organicPosts.postType, permalink: organicPosts.permalinkUrl })
+    const posts = await db.select({ id: organicPosts.id, createdTime: organicPosts.createdTime, postType: organicPosts.postType, message: organicPosts.message, permalink: organicPosts.permalinkUrl })
       .from(organicPosts).where(and(eq(organicPosts.clientId, f.clientId), gte(organicPosts.createdTime, f.createdAt), sql`${organicPosts.permalinkUrl} like '%instagram.com%'`));
-    const post = posteoDeLaTarea(posts, new Date(tarea.date), f.kind === "video");
+    const post = posteoDeLaTarea(posts, new Date(tarea.date), f.kind === "video", tarea.copy);
     if (!post) continue;
     // La versión de Instagram y la de Facebook de una placa son dos entregables de la misma tarea: el posteo va a uno solo.
     const [yaTomado] = await db.select({ id: agentDeliverables.id }).from(agentDeliverables).where(sql`${agentDeliverables.metadata}->>'postId' = ${post.id}`).limit(1);

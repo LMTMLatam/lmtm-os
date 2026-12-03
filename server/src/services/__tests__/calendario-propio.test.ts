@@ -17,6 +17,8 @@ describe("calendario propio", () => {
     // La etiqueta de ClickUp puesta sin aprobación no es una publicación, salvo que exista el posteo real.
     expect(estadoParaCliente({ publicado: true, aprobacion: "PENDIENTE" })).toBe("pendiente");
     expect(estadoParaCliente({ publicado: true, aprobacion: null, postId: "1_2" })).toBe("publicado");
+    // No salió y lo pasaron a otra fecha: conserva la etiqueta de ClickUp, pero todavía no está publicado.
+    expect(estadoParaCliente({ publicado: true, aprobacion: "APROBADO", fecha: new Date(Date.now() + 86_400_000) })).toBe("aprobado");
     expect(estadoParaCliente({ publicado: false, aprobacion: "APROBADO" })).toBe("aprobado");
     expect(estadoParaCliente({ publicado: false, aprobacion: "REVISION" })).toBe("en revisión");
     expect(estadoParaCliente({ publicado: false, aprobacion: "Revisión" })).toBe("en revisión");
