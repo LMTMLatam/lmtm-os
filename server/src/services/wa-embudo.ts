@@ -30,9 +30,9 @@
 
 import type { Db } from "@paperclipai/db";
 import { waOutbox } from "@paperclipai/db";
-import { and, asc, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
-import { alertsNumber, sendWhatsAppToNumber } from "./agency-ops.js";
-import { decidirAviso, diaLocal, HORAS_DEDUPE, NIVEL_INTERRUMPE, ORIGENES_SIN_TOPE, TOPE_INTERRUPCIONES_DIA, type Nivel } from "../avisos/politica.js";
+import { and, asc, desc, eq, gte, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { alertsNumber, entregaDeWhatsApp, sendWhatsAppToNumber } from "./agency-ops.js";
+import { decidirAviso, diaLocal, HORAS_DEDUPE, NIVEL_INTERRUMPE, ORIGENES_MANUALES, ORIGENES_SIN_TOPE, TOPE_INTERRUPCIONES_DIA, type Nivel } from "../avisos/politica.js";
 
 // ── Política ──────────────────────────────────────────────────────────────
 //
@@ -118,6 +118,30 @@ function destinoDelEquipo(): string {
   return alertsNumber().trim();
 }
 
+/**
+ * El privado de Marcos (pedido 03/12: «lo que no publica, o lo que falle en make y todo lo demás sea avisado por wspp a
+ * marcos»). Recibe copia de todo lo que interrumpe al grupo y su parte de las 9:00 (avisos/parte-marcos.ts). Es un chat de
+ * WhatsApp en LMTM_AVISOS_MARCOS; vacío, no se le manda nada.
+ */
+const destinoDeMarcos = () => (process.env.LMTM_AVISOS_MARCOS ?? "").trim();
+export const hayDestinoDeMarcos = () => destinoDeMarcos() !== "";
+
+/** Le manda un mensaje a Marcos y lo deja en el registro. Lo que falla queda como «error»: lo que siga roto vuelve en el parte. */
+export async function avisarAMarcos(db: Db, m: { origen: string; clave: string; texto: string; nivel?: Nivel; clientId?: string | null }): Promise<{ enviado: boolean; motivo?: string }> {
+  const destino = destinoDeMarcos();
+  if (!destino) return { enviado: false, motivo: "sin destino configurado" };
+  const res = await transporte(destino, m.texto);
+  // El gateway contesta bien aunque WhatsApp después lo rechace: para una persona se espera la confirmación.
+  const entrega = res.ok && res.id ? await entregaDeWhatsApp(res.id) : null;
+  const enviado = res.ok && entrega !== 0;
+  const motivo = !res.ok ? `gateway: ${res.error ?? "?"}` : entrega === 0 ? "WhatsApp lo rechazó" : entrega === null ? "sin confirmar" : entrega >= 4 ? "leído" : entrega === 3 ? "le llegó al teléfono" : "en WhatsApp, todavía no en el teléfono";
+  await db.insert(waOutbox).values({
+    destino, nivel: m.nivel ?? 5, origen: m.origen, clave: m.clave, clientId: m.clientId ?? null, texto: m.texto, motivo,
+    ...(enviado ? { estado: "enviado", enviadoAt: new Date() } : { estado: "error" }),
+  });
+  return { enviado, motivo };
+}
+
 export interface AvisoEquipo {
   /** Módulo que avisa. Es la unidad con la que después se apaga el ruido. */
   origen: string;
@@ -165,6 +189,8 @@ export async function avisarAlEquipo(db: Db, aviso: AvisoEquipo): Promise<Result
         eq(waOutbox.estado, "enviado"),
         sql`${waOutbox.origen} <> ${ORIGEN_RESUMEN}`,
         notInArray(waOutbox.origen, [...ORIGENES_SIN_TOPE]),
+        // La copia a Marcos es el mismo aviso, no otra interrupción.
+        ne(waOutbox.destino, destinoDeMarcos() || "-"),
         gte(waOutbox.createdAt, sql`(${diaLocal(new Date())}::date)::timestamp at time zone 'America/Argentina/Buenos_Aires'`),
       ),
     );
@@ -199,6 +225,9 @@ export async function avisarAlEquipo(db: Db, aviso: AvisoEquipo): Promise<Result
   const res = await transporte(destino, aviso.texto);
   if (res.ok) {
     await db.insert(waOutbox).values({ ...fila, estado: "enviado", enviadoAt: new Date() });
+    if (destino === destinoDelEquipo() && !ORIGENES_MANUALES.has(aviso.origen)) {
+      await avisarAMarcos(db, { ...aviso, nivel, clave: `marcos:${aviso.clave}` }).catch((e) => console.warn("[wa-embudo] no salió la copia a Marcos:", e instanceof Error ? e.message : e));
+    }
     return { estado: "enviado" };
   }
 

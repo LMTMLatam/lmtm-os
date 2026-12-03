@@ -12,7 +12,8 @@
 //   GET    /api/sessions/:id                       → {data:{id,status,phoneNumber}}
 //   GET    /api/sessions/:id/qr                    → {data:{qrCode}}  (PNG data URL)
 //   DELETE /api/sessions/:id                       → logout + stop
-//   POST   /api/sessions/:id/messages/send-text {chatId,text} → {data:{ok}}
+//   POST   /api/sessions/:id/messages/send-text {chatId,text} → {data:{ok,id}}
+//   GET    /api/sessions/:id/messages/:mid/status → {data:{status}}  (privados: 0 rechazado · 1 en camino · 2 en WhatsApp · 3 le llegó · 4 leído)
 //   GET    /health
 //
 // Webhooks (POST {event,data} → session.webhookUrl):
@@ -268,6 +269,10 @@ async function startSocket() {
       }
     });
 
+    sock.ev.on("messages.update", (cambios) => {
+      for (const c of cambios) if (c.key?.fromMe && c.key.id && c.update?.status != null) anotarEntrega(c.key.id, c.update.status);
+    });
+
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
       if (type !== "notify") return;
       for (const m of messages) {
@@ -423,13 +428,21 @@ app.get("/api/sessions/:id/groups", async (_req, res) => {
   }
 });
 
+// Qué pasó con los últimos mensajes mandados. Mandar sin error no es que haya llegado.
+const entregas = new Map();
+function anotarEntrega(id, status) {
+  if (entregas.size > 500) entregas.delete(entregas.keys().next().value);
+  entregas.set(id, status);
+}
+app.get("/api/sessions/:id/messages/:mid/status", (req, res) => res.json({ data: { status: entregas.get(req.params.mid) ?? null } }));
+
 app.post("/api/sessions/:id/messages/send-text", async (req, res) => {
   const { chatId, text } = req.body || {};
   if (!chatId || !text) return res.status(400).json({ error: "chatId and text required" });
   if (!session.sock || session.status !== "CONNECTED") return res.status(409).json({ error: "not connected" });
   try {
-    await session.sock.sendMessage(chatId, { text });
-    res.json({ data: { ok: true } });
+    const enviado = await session.sock.sendMessage(chatId, { text });
+    res.json({ data: { ok: true, id: enviado?.key?.id ?? null } });
   } catch (e) {
     res.status(500).json({ error: String(e?.message || e) });
   }

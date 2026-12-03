@@ -30,7 +30,7 @@ import { clienteReal } from "./intel-common.js";
 
 const DIA = 86_400_000;
 
-export type TipoHallazgo = "conexion_por_vencer" | "conexion_caida" | "escenario_apagado" | "posts_fallidos" | "post_no_disparado" | "republicado";
+export type TipoHallazgo = "conexion_por_vencer" | "conexion_caida" | "escenario_apagado" | "posts_fallidos" | "post_no_disparado" | "republicado" | "planilla_no_llega";
 
 export interface Hallazgo {
   tipo: TipoHallazgo;
@@ -310,7 +310,7 @@ async function caidasDeLaCadena(db: Db): Promise<Hallazgo[]> {
 }
 
 /** ¿Este hecho ya se avisó por WhatsApp en los últimos 7 días? (marca en sync_logs) */
-async function yaAvisados(db: Db, claves: string[]): Promise<Set<string>> {
+export async function yaAvisados(db: Db, claves: string[]): Promise<Set<string>> {
   if (claves.length === 0) return new Set();
   const { syncLogs } = await import("@paperclipai/db");
   const { and, gte, inArray } = await import("drizzle-orm");
@@ -318,7 +318,14 @@ async function yaAvisados(db: Db, claves: string[]): Promise<Set<string>> {
     .where(and(inArray(syncLogs.jobName, claves.map(marca)), gte(syncLogs.createdAt, new Date(Date.now() - 7 * DIA))));
   return new Set(filas.map((f) => f.job));
 }
-const marca = (clave: string) => `aviso-publicacion:${clave}`.slice(0, 250);
+export const marca = (clave: string) => `aviso-publicacion:${clave}`.slice(0, 250);
+
+/** Deja anotado que esto ya se avisó. */
+export async function marcarAvisados(db: Db, claves: string[]): Promise<void> {
+  if (!claves.length) return;
+  const { syncLogs } = await import("@paperclipai/db");
+  await db.insert(syncLogs).values(claves.map((c) => ({ jobName: marca(c), platform: "lmtm", status: "completed", completedAt: new Date() })));
+}
 
 /** Un mensaje por hecho NUEVO: el texto de lo que no sale y de lo que se va a caer. Puro. */
 export function armarMensajes(nuevos: Hallazgo[], porMensaje = 8): Array<{ texto: string; items: Hallazgo[] }> {
@@ -343,7 +350,6 @@ export async function avisarPosteos(db: Db, hallazgos: Hallazgo[]): Promise<numb
   const nuevos = conClave.filter((h) => !ya.has(marca(h.clave)));
   if (nuevos.length === 0) return 0;
   const { avisarAlEquipo } = await import("./wa-embudo.js");
-  const { syncLogs } = await import("@paperclipai/db");
   let avisados = 0;
   for (const { texto, items: tanda } of armarMensajes(nuevos)) {
     const r = await avisarAlEquipo(db, {
@@ -357,16 +363,39 @@ export async function avisarPosteos(db: Db, hallazgos: Hallazgo[]): Promise<numb
     });
     // Solo se marca lo que de verdad salió: si el gateway falla, se reintenta en la próxima vuelta.
     if (r?.estado === "enviado") {
-      await db.insert(syncLogs).values(tanda.map((h) => ({ jobName: marca(h.clave), platform: "lmtm", status: "completed", completedAt: new Date() })));
+      await marcarAvisados(db, tanda.map((h) => h.clave));
       avisados += tanda.length;
     }
   }
   return avisados;
 }
 
+/** Lo roto que sigue roto hasta que alguien lo arregla. Un posteo que falló es otra cosa: se dice una vez. */
+const SIGUE_ROTO: ReadonlySet<string> = new Set(["escenario_apagado", "conexion_caida", "conexion_por_vencer", "planilla_no_llega"]);
+let ultima: { at: number; hallazgos: Hallazgo[] } | null = null;
+let planillas: { dia: string; hallazgos: Hallazgo[] } = { dia: "", hallazgos: [] };
+
+/** Lo grave que está roto ahora, con desde cuándo se viene avisando. Usa la última vuelta; si es vieja, revisa de nuevo. */
+export async function loQueSigueRoto(db: Db): Promise<Array<{ cliente: string; que: string; desde: Date | null }>> {
+  if (!ultima || Date.now() - ultima.at > 3 * 3600_000) {
+    const r = await revisarPosteos(db);
+    if (!r.ciego) ultima = { at: Date.now(), hallazgos: r.hallazgos };
+  }
+  const rotos = [
+    ...[...(ultima?.hallazgos ?? []), ...planillas.hallazgos].filter((h) => h.grave && SIGUE_ROTO.has(h.tipo)),
+    ...(await caidasDeLaCadena(db).catch(() => [])).filter((h) => h.grave),
+  ];
+  if (!rotos.length) return [];
+  const { syncLogs } = await import("@paperclipai/db");
+  const { inArray, sql } = await import("drizzle-orm");
+  const de = (h: Hallazgo) => marca(`${h.clave}:grave`);
+  const desde = new Map((await db.select({ job: syncLogs.jobName, at: sql<string>`min(${syncLogs.createdAt})` }).from(syncLogs).where(inArray(syncLogs.jobName, rotos.map(de))).groupBy(syncLogs.jobName)).map((f) => [f.job, new Date(f.at)]));
+  return rotos.map((h) => ({ cliente: h.cliente, que: h.que, desde: desde.get(de(h)) ?? null }));
+}
+
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/** Cada 3 horas, de 8 a 22 (Buenos Aires). */
+/** Cada hora, de 8 a 22 (Buenos Aires). Era cada 3: un posteo que falla a las 13 se sabía a las 16. */
 export function initSaludPosteos(db: Db): void {
   if (timer) return;
   const vuelta = async () => {
@@ -374,10 +403,23 @@ export function initSaludPosteos(db: Db): void {
     if (hora < 8 || hora > 22) return;
     const r = await revisarPosteos(db);
     if (r.ciego) return;
-    const avisados = await avisarPosteos(db, r.hallazgos);
+    ultima = { at: Date.now(), hallazgos: r.hallazgos };
+    // Los scripts pasan las planillas a ClickUp entre las 10 y las 11: a las 12 lo que no llegó, no llegó.
+    const { diaLocal } = await import("../avisos/politica.js");
+    const dia = diaLocal(new Date());
+    if (hora >= 12 && planillas.dia !== dia) {
+      const { planillasQueNoLlegan } = await import("./planilla-no-llega.js");
+      planillas = { dia, hallazgos: await planillasQueNoLlegan(db).catch((e) => { console.warn("[salud-posteos] planillas:", e instanceof Error ? e.message : e); return []; }) };
+    }
+    const avisados = await avisarPosteos(db, [...r.hallazgos, ...planillas.hallazgos]);
     console.log(`[salud-posteos] ${r.hallazgos.length} hallazgos (${r.hallazgos.filter((h) => h.grave).length} graves), ${avisados} avisados por WhatsApp`);
   };
-  const correr = () => void vuelta().catch((e) => console.warn("[salud-posteos] falló:", e instanceof Error ? e.message : e));
+  let corriendo = false;
+  const correr = () => {
+    if (corriendo) return;
+    corriendo = true;
+    void vuelta().catch((e) => console.warn("[salud-posteos] falló:", e instanceof Error ? e.message : e)).finally(() => { corriendo = false; });
+  };
   setTimeout(correr, 12 * 60_000);
-  timer = setInterval(correr, 3 * 3600_000);
+  timer = setInterval(correr, 3600_000);
 }

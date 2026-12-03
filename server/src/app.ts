@@ -409,6 +409,11 @@ export async function createApp(
     const { initResumenDiario } = await import("./avisos/resumen.js");
     initResumenDiario(db);
   } catch (e) { console.warn("[resumen] init failed:", e); }
+  // El parte de las 9:00 al privado de Marcos (03/12). Sin LMTM_AVISOS_MARCOS no manda nada.
+  try {
+    const { initParteMarcos } = await import("./avisos/parte-marcos.js");
+    initParteMarcos(db);
+  } catch (e) { console.warn("[parte-marcos] init failed:", e); }
   // Informes semanales (rediseño B3): los lunes desde las 10:00 arma los
   // borradores de la semana que terminó. LMTM_INFORMES_SEMANALES=off lo apaga.
   try {

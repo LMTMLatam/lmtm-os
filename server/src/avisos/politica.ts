@@ -70,7 +70,7 @@ export const ORIGENES_MANUALES: ReadonlySet<string> = new Set(["alertas-cliente 
  * es entrega caída al cliente, y en octubre se perdió por quedar en el resumen.
  * El volumen lo acota salud-posteos: un mensaje por hecho NUEVO, no por corrida.
  */
-export const ORIGENES_SIN_TOPE: ReadonlySet<string> = new Set([...ORIGENES_MANUALES, "salud-posteos"]);
+export const ORIGENES_SIN_TOPE: ReadonlySet<string> = new Set([...ORIGENES_MANUALES, "salud-posteos", "despacho"]);
 
 export type DecisionAviso =
   | { accion: "enviar" }

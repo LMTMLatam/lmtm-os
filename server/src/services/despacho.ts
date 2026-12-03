@@ -81,6 +81,18 @@ export function decidirDespacho(p: { redes: string[]; formato: string | null; ap
   return d;
 }
 
+/** Puro. Lo que le falta a un posteo para poder salir: las mismas compuertas que decidirDespacho, todas juntas y en dos palabras. */
+export function queLeFalta(p: { redes: string[]; formato: string | null; aprobacion: string | null; copy: string | null; piezaLink: string | null }): string[] {
+  const forma = formaDe(p.formato);
+  return [
+    ...(/aprobad/i.test(p.aprobacion ?? "") ? [] : ["aprobación"]),
+    ...(forma ? [] : ["tipo de contenido"]),
+    ...(forma === "story" || (p.copy ?? "").trim() ? [] : ["copy"]),
+    ...(forma === "texto" || /drive\.google\.com/.test(p.piezaLink ?? "") ? [] : ["pieza"]),
+    ...(p.redes.length ? [] : ["redes"]),
+  ];
+}
+
 /** Puro. La hora real de salida: un posteo «sin horario» (04:00, lo deja así la planilla) sale a las 09:00 de ese día. */
 export function horaDeSalida(fecha: Date): Date {
   return sinHorario(fecha.toISOString()) ? new Date(fecha.getTime() + 5 * HORA) : fecha;

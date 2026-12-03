@@ -26,7 +26,7 @@ export function toWhatsAppJid(raw: string): string | null {
 }
 
 /** Low-level: send a text to a WhatsApp number (or JID) via the gateway. */
-export async function sendWhatsAppToNumber(numberOrJid: string, text: string): Promise<{ ok: boolean; error?: string }> {
+export async function sendWhatsAppToNumber(numberOrJid: string, text: string): Promise<{ ok: boolean; error?: string; id?: string }> {
   const base = gatewayBase();
   if (!base) return { ok: false, error: "OPENWA_URL not configured" };
   const chatId = numberOrJid.includes("@") ? numberOrJid : toWhatsAppJid(numberOrJid);
@@ -41,10 +41,29 @@ export async function sendWhatsAppToNumber(numberOrJid: string, text: string): P
       const t = await res.text().catch(() => "");
       return { ok: false, error: `gateway ${res.status}: ${t.slice(0, 200)}` };
     }
-    return { ok: true };
+    const j = (await res.json().catch(() => null)) as { data?: { id?: string | null } } | null;
+    return { ok: true, ...(j?.data?.id ? { id: j.data.id } : {}) };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/**
+ * Espera hasta 20 s a saber qué pasó con un mensaje privado: 0 rechazado, 2 lo tiene WhatsApp, 3 le llegó al teléfono,
+ * 4 leído. null: el gateway no lo sabe todavía.
+ */
+export async function entregaDeWhatsApp(id: string): Promise<number | null> {
+  const base = gatewayBase();
+  let status: number | null = null;
+  for (let i = 0; base && i < 10; i++) {
+    await new Promise((ok) => setTimeout(ok, 2_000));
+    const r = await fetch(`${base}/api/sessions/${SESSION}/messages/${encodeURIComponent(id)}/status`, {
+      headers: process.env.OPENWA_API_KEY ? { "X-API-Key": process.env.OPENWA_API_KEY } : {}, signal: AbortSignal.timeout(5_000),
+    }).then((x) => (x.ok ? x.json() : null)).catch(() => null) as { data?: { status?: number | null } } | null;
+    status = r?.data?.status ?? null;
+    if (status === 0 || (status ?? 0) >= 3) break;
+  }
+  return status;
 }
 
 /** Manda un archivo (PDF) a un chat de WhatsApp por el gateway. */
