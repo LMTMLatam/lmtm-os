@@ -381,13 +381,16 @@ export async function loQueSigueRoto(db: Db): Promise<Array<{ cliente: string; q
     const r = await revisarPosteos(db);
     if (!r.ciego) ultima = { at: Date.now(), hallazgos: r.hallazgos };
   }
+  const { calendarioPosteos, syncLogs } = await import("@paperclipai/db");
+  const { and, gte, inArray, lte, sql } = await import("drizzle-orm");
+  // Un destino sin escenario solo importa si hay algo programado: si no, sería el mismo renglón todos los días.
+  const conPosteos = new Set((await db.selectDistinct({ id: calendarioPosteos.clientId }).from(calendarioPosteos)
+    .where(and(gte(calendarioPosteos.fecha, new Date()), lte(calendarioPosteos.fecha, new Date(Date.now() + 10 * DIA))))).map((f) => f.id));
   const rotos = [
     ...[...(ultima?.hallazgos ?? []), ...planillas.hallazgos].filter((h) => h.grave && SIGUE_ROTO.has(h.tipo)),
-    ...(await caidasDeLaCadena(db).catch(() => [])).filter((h) => h.grave),
+    ...(await caidasDeLaCadena(db).catch(() => [])).filter((h) => h.grave && h.clientId && conPosteos.has(h.clientId)),
   ];
   if (!rotos.length) return [];
-  const { syncLogs } = await import("@paperclipai/db");
-  const { inArray, sql } = await import("drizzle-orm");
   const de = (h: Hallazgo) => marca(`${h.clave}:grave`);
   const desde = new Map((await db.select({ job: syncLogs.jobName, at: sql<string>`min(${syncLogs.createdAt})` }).from(syncLogs).where(inArray(syncLogs.jobName, rotos.map(de))).groupBy(syncLogs.jobName)).map((f) => [f.job, new Date(f.at)]));
   return rotos.map((h) => ({ cliente: h.cliente, que: h.que, desde: desde.get(de(h)) ?? null }));

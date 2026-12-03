@@ -11,7 +11,7 @@ const si = decidirDespacho(posteo, "sombra");
 describe("por qué no salió", () => {
   const despues = new Date("2026-12-03T00:00:00Z");
   it("el caso de MUNDO INFLABLE: completo, Make no lo publicó y la red ya se volvió a leer", () => {
-    expect(porQueNoSalio(posteo, si, [], despues)).toMatch(/completo y no aparece/);
+    expect(porQueNoSalio(posteo, si, [], despues)).toMatch(/está completo y no aparece/);
     // Todavía no se leyó la red desde que tenía que salir: no se acusa.
     expect(porQueNoSalio(posteo, si, [], new Date("2026-12-02T17:30:00Z"))).toBeNull();
     expect(porQueNoSalio(posteo, si, [], null)).toBeNull();
@@ -45,11 +45,11 @@ describe("el parte", () => {
   it("cada falla en un renglón, con desde cuándo, y con tope", () => {
     const t = armarParte({
       ...vacio,
-      noSalieron: [{ clave: "a", cliente: "MUNDO INFLABLE", nombre: "posteo 141", fecha: posteo.fecha, motivo: "estaba completo y no aparece en Facebook ni en Instagram" }],
+      noSalieron: [{ clave: "a", cliente: "MUNDO INFLABLE", nombre: "posteo 141", fecha: posteo.fecha, motivo: "está completo y no aparece en Facebook ni en Instagram" }],
       sigueRoto: [{ cliente: "MUNDO INFLABLE", que: "Encender el escenario", desde: new Date("2026-11-30T17:28:00Z") }],
       porPerderse: Array.from({ length: 15 }, (_, i) => ({ cliente: "BOERO", nombre: `Posteo ${i}`, fecha: new Date("2026-12-03T18:00:00Z"), falta: ["aprobación", "pieza"] })),
     });
-    expect(t).toContain("• *MUNDO INFLABLE* «posteo 141» (mié 02/12 14:00): estaba completo");
+    expect(t).toContain("• *MUNDO INFLABLE* «posteo 141» (mié 02/12 14:00): está completo");
     expect(t).toContain("Encender el escenario · avisado desde el 30/11");
     expect(t).toContain("jue 03/12 15:00 · *BOERO* «Posteo 0»: falta aprobación y pieza");
     expect(t).toContain("_y 3 más_");

@@ -14,7 +14,7 @@ import { calendarioPosteos, clients, despachos, organicPosts, syncLogs, waOutbox
 import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { datosDeHoy } from "../decisiones/hoy.js";
 import { fechaDePost } from "../services/cadena-publicacion.js";
-import { queLeFalta, type Decision } from "../services/despacho.js";
+import { horaDeSalida, queLeFalta, type Decision } from "../services/despacho.js";
 import { clienteReal } from "../services/intel-common.js";
 import { mismoTexto } from "../services/pieza-metricas.js";
 import { loQueSigueRoto, marcarAvisados, yaAvisados } from "../services/salud-posteos.js";
@@ -28,6 +28,9 @@ const DIA = 24 * HORA;
 const ORIGEN = "parte-marcos";
 
 interface Posteo { redes: string[]; formato: string | null; aprobacion: string | null; copy: string | null; piezaLink: string | null; fecha: Date }
+
+/** No faltaba nada y no está: falló Make o el despacho. Van primero, son los que nadie sabe. */
+const COMPLETO = "está completo y no aparece en Facebook ni en Instagram";
 
 /** Puro. Una fila a medio escribir, sin redes ni copy: es una idea de un agente, no un posteo que se perdió. */
 export const esBorrador = (p: Posteo) => !p.redes.length && !(p.copy ?? "").trim();
@@ -45,7 +48,7 @@ export function porQueNoSalio(p: Posteo, decision: Decision | null, publicados: 
   const falta = decision ? [] : queLeFalta(p);
   if (falta.length) return `le faltaba ${falta.join(" y ")}`;
   if (!p.redes.some((r) => /^(facebook|instagram)$/i.test(r)) || mismoTexto(p.copy, p.copy) === null) return null;
-  return leido && leido.getTime() > t + 2 * HORA ? "estaba completo y no aparece en Facebook ni en Instagram" : null;
+  return leido && leido.getTime() > t + 2 * HORA ? COMPLETO : null;
 }
 
 export interface Parte {
@@ -108,9 +111,9 @@ export async function datosDelParte(db: Db, ahora = new Date()): Promise<Parte> 
     return dias <= 3 ? [`• *${d.cliente}*: se le termina el saldo de ${d.que.includes("Google") ? "Google" : "Meta"} ${dias < 1 ? "hoy" : `en ${dias} ${dias === 1 ? "día" : "días"}`}`] : [];
   });
   return {
-    noSalieron: candidatos.filter((c) => !dichos.has(marca(c.clave))),
+    noSalieron: candidatos.filter((c) => !dichos.has(marca(c.clave))).sort((a, b) => Number(b.motivo === COMPLETO) - Number(a.motivo === COMPLETO)),
     sigueRoto: await loQueSigueRoto(db),
-    porPerderse: reales.filter((f) => f.p.fecha.getTime() > ahora.getTime()).map((f) => ({ cliente: f.cliente.trim(), nombre: f.p.nombre, fecha: f.p.fecha, falta: queLeFalta(f.p) })).filter((f) => f.falta.length),
+    porPerderse: reales.filter((f) => f.p.fecha.getTime() > ahora.getTime()).map((f) => ({ cliente: f.cliente.trim(), nombre: f.p.nombre, fecha: horaDeSalida(f.p.fecha), falta: queLeFalta(f.p) })).filter((f) => f.falta.length),
     ademas: [...hoy.incidentes.map((i) => `• *${i.cliente}*: ${corto(i.que, 150)}${i.estado === "ejecutada" ? " (marcado como hecho, sin confirmar)" : ""}`), ...saldos],
     url: await urlDeHoy(db),
     ahora,
