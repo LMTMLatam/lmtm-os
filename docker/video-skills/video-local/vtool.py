@@ -1805,7 +1805,8 @@ def c_autotest(_):
     assert sec.find(".//video/format/samplecharacteristics/height").text == "1920"
     v1 = sec.find(".//clipitem[@id='v1-1']")
     assert [v1.find(t).text for t in ("start", "end", "in", "out")] == ["0", "60", "60", "120"]
-    assert v1.find("file/pathurl").text == "file://localhost/C:/crudos/toma%201.mp4"
+    ruta = Path("C:/crudos/toma 1.mp4").resolve().as_posix().lstrip("/")  # en Linux (el servidor) resolve() le antepone la carpeta
+    assert v1.find("file/pathurl").text == "file://localhost/" + ruta.replace(" ", "%20"), v1.find("file/pathurl").text
     assert sec.find(".//clipitem[@id='v1-2']/file").findall("*") == []  # la segunda vez, solo la referencia
     assert [l.find("linkclipref").text for l in v1.findall("link")] == ["v1-1", "a1-1"]
     assert sec.find(".//clipitem[@id='a2-1']//parameter/value").text == "0.125"
