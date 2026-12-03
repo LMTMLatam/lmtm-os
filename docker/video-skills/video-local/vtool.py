@@ -19,7 +19,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-VERSION = "1.7-lmtm-os"  # desde el kit 1.6 con desde-kit.py (02/12)
+VERSION = "1.7"  # el mismo archivo va en el kit de las PC y en el contenedor de LMTM-OS (03/12)
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".m4v", ".avi", ".webm"}
 IMAGEN_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 FORMATOS = {"9:16": (1080, 1920), "1:1": (1080, 1080), "4:5": (1080, 1350), "16:9": (1920, 1080)}
@@ -613,6 +613,22 @@ def ass_tiempo(s):
     return f"{h}:{m:02}:{sec:02}.{cs:02}"
 
 
+def familia_de(archivo):
+    """Nombre de familia de un .ttf/.otf (tabla name, id 1): con ese nombre la busca libass."""
+    import struct
+    b = Path(archivo).read_bytes()
+    for i in range(struct.unpack(">H", b[4:6])[0]):
+        tabla, _, ini, _ = struct.unpack(">4sIII", b[12 + 16 * i:28 + 16 * i])
+        if tabla != b"name":
+            continue
+        _, n, textos = struct.unpack(">HHH", b[ini:ini + 6])
+        for j in range(n):
+            plataforma, _, _, que, largo, desde = struct.unpack(">6H", b[ini + 6 + 12 * j:ini + 18 + 12 * j])
+            if que == 1 and plataforma == 3:
+                return b[ini + textos + desde:ini + textos + desde + largo].decode("utf-16-be")
+    sys.exit(f"ERROR: {Path(archivo).name} no es una tipografia .ttf u .otf que se pueda leer")
+
+
 def tam_letra(w, h):
     return round(min(w / 11, h / 15))
 
@@ -991,9 +1007,14 @@ def producir(entradas, elegidas, a, final):
                 paso = max(1, len(tramos) // 6)
                 posicion, nota = posicion_sin_caras([(entradas[k], (i + f) / 2) for k, i, f in tramos[::paso][:6]],
                                                     a.formato, a.modo, tmp)
+            fuente, post_v = a.fuente, "ass=s.ass"
+            if Path(a.fuente).suffix.lower() in (".ttf", ".otf"):  # el archivo del kit de marca, sin instalarlo en la PC
+                fuente = familia_de(a.fuente)
+                Path(tmp, "letras").mkdir()
+                shutil.copy(a.fuente, Path(tmp, "letras"))
+                post_v += ":fontsdir=letras"
             escribir_ass([] if a.sin_subtitulos else palabras_out, Path(tmp, "s.ass"), w, h, ANCHO_SUBS[a.formato],
-                         a.estilo, a.color, a.fuente, "abajo" if posicion == "auto" else posicion, a.gancho, offset)
-            post_v = "ass=s.ass"
+                         a.estilo, a.color, fuente, "abajo" if posicion == "auto" else posicion, a.gancho, offset)
             if not a.sin_subtitulos:
                 escribir_srt(armar_cues(palabras_out, ANCHO_SUBS[a.formato]), Path(final).with_suffix(".srt"))
                 nota = f"subtitulos {posicion}" + (f" ({nota})" if nota else "")
@@ -1425,10 +1446,9 @@ def c_jornada(a):
         sys.exit("ERROR: no hay tomas para usar.")
 
 
-def c_premiere(a):
-    """premiere.json (lo escribe build.mjs de la skill lmtm-reels) -> secuencia editable + .srt al lado.
-    Con --render, el cierre animado entra desde el MP4 final en V2 (lo animado de HTML no se puede pasar a Premiere)."""
-    armado = Path(a.armado).resolve()
+def leer_armado(armado, render_final=None):
+    """Lo que dejo el reel (o build.mjs de la skill lmtm-reels), con los archivos ya ubicados y medidos. Con
+    render_final, el cierre animado entra desde el MP4 en V2 (lo animado de HTML no se puede pasar a un editor)."""
     d = json.loads(armado.read_text(encoding="utf-8-sig"))
     formato = d.get("formato", "9:16")
     pistas = lambda ps: [[{**c, "archivo": armado.parent / c["archivo"]} for c in p] for p in ps]  # noqa: E731
@@ -1444,20 +1464,100 @@ def c_premiere(a):
     for p in video + audio:  # un archivo mas corto que lo pedido se corta en su final
         for c in p:
             c["hasta"] = min(c["hasta"], info(c["archivo"])[0])
-    if a.render and d.get("cierre"):
+    if render_final and d.get("cierre"):
         ini, fin = d["cierre"]
-        video.append([{"archivo": Path(a.render).resolve(), "desde": ini, "hasta": fin, "en": ini}])
-    xml = armado.with_suffix(".xml")
-    xml.write_text(xmeml(d.get("nombre", armado.stem), formato, d.get("fps") or fps_real(video[0][0]["archivo"]),
-                         video, audio, info, {str(armado.parent / f): r for f, r in d.get("rutas", {}).items()}),
-                   encoding="utf-8")
+        video.append([{"archivo": Path(render_final).resolve(), "desde": ini, "hasta": fin, "en": ini}])
+    return (d, formato, d.get("fps") or fps_real(video[0][0]["archivo"]), video, audio, info,
+            {str(armado.parent / f): r for f, r in d.get("rutas", {}).items()})
+
+
+def srt_del_armado(d, formato, destino):
     if d.get("palabras"):
-        escribir_srt(armar_cues([tuple(p) for p in d["palabras"]], ANCHO_SUBS[formato]), armado.with_suffix(".srt"))
+        escribir_srt(armar_cues([tuple(p) for p in d["palabras"]], ANCHO_SUBS[formato]), destino)
     elif d.get("subtitulos"):
-        escribir_srt([(x, y, partir_lineas(t, ANCHO_SUBS[formato])) for x, y, t in d["subtitulos"]],
-                     armado.with_suffix(".srt"))
+        escribir_srt([(x, y, partir_lineas(t, ANCHO_SUBS[formato])) for x, y, t in d["subtitulos"]], destino)
+
+
+def c_premiere(a):
+    """premiere.json -> secuencia editable + .srt al lado (lo usa el servidor, que arma el zip por su cuenta)."""
+    armado = Path(a.armado).resolve()
+    d, formato, fps, video, audio, info, rutas = leer_armado(armado, a.render)
+    xml = armado.with_suffix(".xml")
+    xml.write_text(xmeml(d.get("nombre", armado.stem), formato, fps, video, audio, info, rutas), encoding="utf-8")
+    srt_del_armado(d, formato, armado.with_suffix(".srt"))
     ok(xml, "Premiere: Archivo > Importar" + ("; subtitulos en el .srt" if d.get("subtitulos") else "")
        + ("; cierre desde el render en V2" if a.render and d.get("cierre") else ""))
+
+
+LEEME_EDITABLE = """{nombre}: proyecto editable
+
+DAVINCI RESOLVE
+1. Proyecto nuevo. En File > Project Settings > Image Scaling, en "Mismatched resolution files" elegi
+   "Center crop with no resizing". Si no, las tomas entran con otro tamano.
+2. File > Import > Timeline > "{nombre} - DaVinci.xml". Dejar tildado "Use sizing information".
+3. Los subtitulos: File > Import > Subtitle > "{nombre}.srt", y arrastrarlos a la linea de tiempo.
+
+PREMIERE
+1. Archivo > Importar > "{nombre} - Premiere.xml".
+2. Los subtitulos: Archivo > Importar > "{nombre}.srt".
+
+SI PIDE ARCHIVOS QUE NO ENCUENTRA
+Pasa al abrirlo en otra PC. Elegi la carpeta "media" de aca al lado o la carpeta donde estan los crudos: con encontrar
+uno, el programa encuentra el resto.
+{afuera}
+QUE HAY EN CADA PISTA
+- V1: los cortes. Cada uno se puede alargar, correr o cambiar por otra toma.
+- V2, si esta: el cierre animado, sacado del video terminado.
+- A1: la voz como se grabo, sin limpiar. Debajo, la musica a volumen fijo y los efectos.
+- Las letras del video terminado no pasan: van como subtitulos en el .srt.
+"""
+
+
+def canales(archivo):
+    return next((s.get("channels", 1) for s in sondear(archivo)["streams"] if s["codec_type"] == "audio"), 0)
+
+
+def c_editable(a):
+    """Un reel ya terminado -> carpeta con el proyecto para DaVinci y para Premiere. No vuelve a renderizar."""
+    origen = Path(a.reel).resolve()
+    armado = origen if origen.suffix.lower() == ".json" else origen.with_suffix(".premiere.json")
+    if not armado.is_file():
+        sys.exit(f"ERROR: no esta {armado.name}. Los reels hechos con el kit 1.6 o anterior no lo tienen: volver a correr "
+                 "el reel. Los animados (skill lmtm-reels): pasar el premiere.json del proyecto.")
+    d, formato, fps, video, audio, info, rutas = leer_armado(armado, a.render)
+    # el nombre de los animados viene del proyecto; "premiere" no le dice nada a nadie
+    nombre = re.sub(r'[<>:"/\\|?*]+', "-", d.get("nombre")
+                    or (armado.parent.name if armado.stem == "premiere" else armado.stem)).strip()
+    carpeta = armado.parent / f"{nombre} - EDITABLE"
+    media = carpeta / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    viaja, afuera = {}, []
+    for f in dict.fromkeys(str(c["archivo"]) for p in video + audio for c in p):
+        if f in rutas or not Path(f).is_file():
+            afuera.append(rutas.get(f, f))
+        elif a.con_crudos or Path(f).stat().st_size <= 200_000_000:
+            n = Path(f).name if Path(f).name not in {Path(v).name for v in viaja.values()} else f"{len(viaja)}-{Path(f).name}"
+            shutil.copy(f, media / n)
+            viaja[f] = (media / n).as_posix()
+        else:
+            afuera.append(f)
+    rutas = {**rutas, **viaja}
+    # Premiere escribe cada pista estereo como dos (izquierda y derecha); DaVinci, como una.
+    for programa in ("DaVinci", "Premiere"):
+        pistas = [q for p in audio for q in (
+            [[{**c, "canal": k} for c in p] for k in (1, 2)]
+            if programa == "Premiere" and all(Path(c["archivo"]).is_file() and canales(c["archivo"]) == 2 for c in p) else [p])]
+        Path(carpeta, f"{nombre} - {programa}.xml").write_text(
+            xmeml(nombre, formato, fps, video, pistas, info, rutas), encoding="utf-8")
+    srt = carpeta / f"{nombre}.srt"
+    srt_del_armado(d, formato, srt)
+    if not srt.exists() and origen.with_suffix(".srt").is_file():
+        shutil.copy(origen.with_suffix(".srt"), srt)
+    Path(carpeta, "LEEME.txt").write_text(LEEME_EDITABLE.format(
+        nombre=nombre, afuera="Estos crudos son pesados y no se copiaron aca:\n" + "\n".join(f"- {x}" for x in afuera) + "\n"
+        if afuera else ""), encoding="utf-8-sig")
+    print(f"EDITABLE -> {carpeta}  (DaVinci y Premiere; leer LEEME.txt"
+          + (f"; {len(afuera)} crudos quedan donde estan)" if afuera else "; con todos los archivos adentro)"))
 
 
 # ---------- perfiles por nicho ----------
@@ -1754,6 +1854,8 @@ def c_autotest(_):
         assert p.with_suffix(".md").exists(), f"falta la guia de {p.name}"
     for prog in ("ffmpeg", "ffprobe"):
         assert shutil.which(prog), f"falta {prog} en el PATH"
+    arial = Path(os.environ.get("WINDIR", "C:/Windows"), "Fonts", "arialbd.ttf")
+    assert not arial.is_file() or familia_de(arial) == "Arial", familia_de(arial)
     with tempfile.TemporaryDirectory() as tmp:  # render real: 2 clips de 1 s unidos con formato, zoom y efectos
         for n, fuente in (("a", "testsrc2"), ("b", "smptebars")):
             ffmpeg("-f", "lavfi", "-i", f"{fuente}=size=640x360:rate=30:d=1", "-f", "lavfi", "-i", "sine=f=300:d=1",
@@ -1774,6 +1876,13 @@ def c_autotest(_):
         # b.mp4 dura ~1 s y se pidieron 5: se corta en su final
         assert sec.find(".//clipitem[@id='v1-2']/out").text == str(round(duracion(Path(tmp, "b.mp4")) * 30))
         assert Path(tmp, "premiere.srt").read_text(encoding="utf-8").startswith("1\n00:00:00,000 --> 00:00:01,000")
+        # 1.7: la carpeta para DaVinci y Premiere: los archivos viajan adentro y el estereo va en dos pistas solo en Premiere
+        c_editable(argparse.Namespace(reel=str(Path(tmp, "premiere.json")), render=str(Path(tmp, "o.mp4")), con_crudos=False))
+        ed = Path(tmp, "prueba - EDITABLE")
+        assert {p.name for p in ed.iterdir()} == {"media", "LEEME.txt", "prueba.srt", "prueba - DaVinci.xml", "prueba - Premiere.xml"}
+        dav, pre = (ET.fromstring(Path(ed, f"prueba - {x}.xml").read_bytes()) for x in ("DaVinci", "Premiere"))
+        assert [len(x.findall(".//audio/track")) for x in (dav, pre)] == [1, 2], "estereo"
+        assert all("/media/" in u.text for x in (dav, pre) for u in x.iter("pathurl")) and Path(ed, "media", "a.mp4").is_file()
         # El reel deja su armado con la ruta del NAS, y el editable sale igual cuando el crudo ya no esta
         Path(tmp, ".nas.json").write_text(json.dumps({"a.mp4": "/LMTM/Clientes/X & Y/CRUDOS/A 1.MP4"}), encoding="utf-8")
         ns = argparse.Namespace(formato="9:16", modo="fondo", zoom=0, musica=None, vol_musica=-18, premiere=False)
@@ -1864,7 +1973,8 @@ def main():
         s.add_argument("--estilo", choices=["reel", "caja", "simple"], default="reel",
                        help="reel/caja: resalta la palabra que se dice; simple: sin resaltar")
         s.add_argument("--color", default="#FFD400", help="color de la marca para la palabra activa (#RRGGBB)")
-        s.add_argument("--fuente", default="Arial", help="tipografia instalada en Windows (ej. Montserrat)")
+        s.add_argument("--fuente", default="Arial",
+                       help="tipografia instalada (ej. Montserrat) o el archivo .ttf/.otf de la marca")
         s.add_argument("--posicion", choices=["auto", "abajo", "arriba"], default="auto",
                        help="auto: mira el video y evita tapar caras")
         s.add_argument("--gancho", help="texto grande arriba los primeros 3 s")
@@ -1921,6 +2031,12 @@ def main():
             "premiere.json que escribe build.mjs.", video=False)
     s.add_argument("armado", help="premiere.json del proyecto")
     s.add_argument("--render", help="el MP4 final: el cierre animado entra desde ahi en V2")
+
+    s = cmd("editable", c_editable, "Un reel ya terminado como proyecto para DaVinci y Premiere: carpeta con los dos "
+            ".xml, el .srt, los archivos y un LEEME. No vuelve a renderizar.", video=False)
+    s.add_argument("reel", help="el MP4 que dejo reel o jornada, o el premiere.json de un reel animado (lmtm-reels)")
+    s.add_argument("--render", help="reel animado: el MP4 final, para el cierre")
+    s.add_argument("--con-crudos", action="store_true", help="copiar tambien los crudos de mas de 200 MB (para llevarlo a otra PC)")
 
     s = cmd("subtitulos", c_subtitulos, "Genera .srt con Whisper (42 caracteres x 2 lineas).")
     s.add_argument("--idioma", default="es", help="es, en, pt... o auto (es)")

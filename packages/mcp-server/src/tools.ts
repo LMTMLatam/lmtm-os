@@ -633,6 +633,7 @@ export function createToolDefinitions(client: PaperclipApiClient): ToolDefinitio
         producto: z.string().optional().describe("Producto, servicio o tema de la pieza («departamento de 2 habitaciones», «promo invierno»)."),
         formato: z.enum(["reel", "video", "historia", "placa", "carrusel"]).optional().describe("Default reel."),
         refrescar: z.boolean().optional().describe("Rehacer el índice de Drive y la lectura de la web (tarda más). Solo si falta algo que se subió hoy."),
+        tipo: z.string().optional().describe("Para un video: su tipo (recorrido, producto, testimonio, habla-a-camara, tutorial, promo…). Trae la plantilla de edición de ese tipo para este cliente, el comando del kit con la marca puesta y cómo entregarlo. Si no lo sabés, llamá sin él: la guía lista los tipos."),
       }),
       async (p) => client.requestJson("POST", "/agent-tools/execute", { body: { tool: "get_guia_contenido", parameters: p } }),
     ),

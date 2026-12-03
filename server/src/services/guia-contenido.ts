@@ -577,6 +577,41 @@ export interface PedidoGuia {
   producto?: string | null;
   formato?: Formato | null;
   refrescar?: boolean;
+  /** Tipo de video (recorrido, producto, testimonio…): suma su plantilla de edición a la guía. */
+  tipo?: string | null;
+  /** Lo pide una PC del equipo (Claude Code con el kit de video): suma cómo se edita ahí y cómo se entrega. */
+  pc?: boolean;
+}
+
+/**
+ * Pura. Lo que una PC del equipo necesita además de la marca y el material (03/12, Naza: «que el MCP le dé todo
+ * estructurado a Claude»): el tipo de video con su plantilla, el comando del kit con la marca ya puesta y la entrega.
+ */
+export function bloqueDePc(p: {
+  tipo: string | null; tipos: string[]; color: string | null; tipografia: string | null;
+  plantilla: { estado: string; archivo: string; guia: string; perfil: unknown } | null;
+}): string[] {
+  const L = ["", "## Tipo de video"];
+  if (!p.tipo) {
+    L.push(`No vino el tipo. Preguntale a la persona cuál es y volvé a llamar a lmtmGuiaContenido con \`tipo\`: ${p.tipos.join(", ")}.`);
+  } else if (!p.plantilla) {
+    L.push(`No hay plantilla de «${p.tipo}» para este cliente, su rubro ni general: usá el perfil local del rubro (\`vtool perfiles\`) y avisalo.`);
+  } else {
+    if (p.plantilla.estado !== "aprobada") L.push("Aviso: esta plantilla es un borrador de los agentes, no está aprobada por el equipo. Decíselo a la persona.");
+    L.push(`Guardá el perfil como \`${p.plantilla.archivo}.json\` y esta guía como \`${p.plantilla.archivo}.md\` en la carpeta de perfiles del kit, y editá con \`--perfil ${p.plantilla.archivo}\`.`);
+    L.push(`Perfil: \`${JSON.stringify(p.plantilla.perfil)}\``, "", p.plantilla.guia.trim().replace(/^# /m, "### "));
+  }
+  const marca = [p.color ? `--color "${p.color}"` : null, `--fuente "${p.tipografia ? "<el .ttf u .otf de la marca, ya bajado>" : "Arial"}"`].filter(Boolean).join(" ");
+  L.push(
+    "", "## En una PC del equipo (kit de video)",
+    `- Material filmado (crudos del NAS o videos de Drive): \`vtool tomas\` y después \`vtool reel <crudo> ${p.plantilla ? `--perfil ${p.plantilla.archivo} ` : ""}${marca}\` (o \`vtool jornada <carpeta>\` con guion). Skill video-local.`,
+    "- Sin material filmado: reel animado con la skill lmtm-reels.",
+    "- Generar (clip, imagen, voz, música): primero las herramientas de LMTM, que dejan el gasto anotado. Lo que LMTM no hace (un video como referencia, agrandar o reencuadrar una imagen, sacar un fondo, efectos): el conector de Magnific de la agencia, si está conectado. En los dos casos, prompt y OK de la persona antes de gastar.",
+    "- Antes de entregar: `vtool revisar` y mostrale la hoja de contacto.",
+    "- Al entregar, OFRECÉ SIEMPRE el proyecto editable: «¿Lo querés también como proyecto para DaVinci o Premiere?». Si dice que sí: `vtool editable <reel.mp4>` (deja una carpeta con los dos proyectos, los subtítulos y un LEEME).",
+    "- Después la persona lo sube al Drive del cliente y con ese link va lmtmRegistrarPieza.",
+  );
+  return L;
 }
 
 /** La guía completa, en markdown compacto. */
@@ -692,6 +727,17 @@ export async function guiaContenido(db: Db, p: PedidoGuia): Promise<string> {
     if (cal?.some((t) => t.networks.some((n) => /youtube/i.test(n)))) L.push("", "Publica en YouTube: cargá en guion.json `youtube` { titulo (hasta 60 letras), descripcion, consultas }: título y descripción aparte, pensados para lo que la gente busca.");
   }
 
+  if (p.pc && formato !== "placa" && formato !== "carrusel") {
+    const { alcanceDe, plantillaDe, tiposActivos, tiposPara } = await import("./video-tipos.js");
+    const pl = p.tipo ? await plantillaDe(db, cliente.name, p.tipo).catch(() => null) : null;
+    const tipos = p.tipo ? [] : tiposPara(await tiposActivos(db), await alcanceDe(db, cliente.name)).map((t) => t.slug);
+    const lista = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    L.push(...bloqueDePc({
+      tipo: p.tipo?.trim() || null, tipos, color: lista(marca?.colores)[0] ?? null, tipografia: lista(marca?.tipografias)[0] ?? null,
+      plantilla: pl?.contenido && pl.guia ? { estado: pl.estado, archivo: pl.archivo, guia: pl.guia, perfil: pl.contenido.perfil ?? {} } : null,
+    }));
+  }
+
   // Kit de marca armado por el equipo. Apagado hasta LMTM_ASSETS=on (regla del 01/12: lo nuevo no se implementa sin probar).
   const kit = process.env.LMTM_ASSETS === "on" ? kitDeMarca(drive.indice) : null;
   if (kit) L.push(...bloqueDelKit(kit, etiquetaArchivo));
@@ -780,7 +826,7 @@ export async function guiaContenido(db: Db, p: PedidoGuia): Promise<string> {
       "2. 9:16: recortá cada plano a 608×1080 y escalá a 1080×1920 (lanczos). Evitá planos con logos o textos ajenos sobreimpresos.",
       "3. Guion de 25–40 s: gancho en los primeros 2 s, 3–4 frases con el diferencial, cierre con frase de marca y llamado (web o WhatsApp). Solo datos de esta guía.",
       "4. Voz: lmtmVideoVoz (español rioplatense), una frase por llamada; tiempos con lmtmVideoTranscribir. Música baja, tallada debajo de la voz.",
-      "   Lo que el material no tenga: un clip con lmtmVideoPlano (Seedance, primer cuadro = un link de arriba) o una imagen con lmtmContenidoImagen; música con lmtmVideoMusica. Todo generado pasa por LMTM, nunca por otros conectores de generación. Desde una PC: archivo bajo equipo/<cliente>/<pieza>/, lmtmVideoEstado hasta que termine y lmtmVideoLink + curl para bajarlo.",
+      "   Lo que el material no tenga: un clip con lmtmVideoPlano (Seedance, primer cuadro = un link de arriba) o una imagen con lmtmContenidoImagen; música con lmtmVideoMusica. Lo generado pasa por LMTM. Desde una PC: archivo bajo equipo/<cliente>/<pieza>/, lmtmVideoEstado hasta que termine y lmtmVideoLink + curl para bajarlo.",
       "5. Subtítulos palabra por palabra (la mayoría mira sin sonido) y placa final con logo, frase y llamado. `npx hyperframes check` antes de renderizar (skill lmtm-video).",
       "Sin terminal (claude.ai): pedile la pieza al agente «Productor de contenido» (issue asignado o la etiqueta «generar contenido» en ClickUp). La arma con este mismo material.",
     );

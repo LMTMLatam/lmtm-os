@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
-  elegirMaterial, esDeContenido, firmarAcceso, leerPagina, palabrasDePedido, puntaje, reglasObligatorias, sinCopias, terminosDeCliente, textoSinCliente, tipoDe, verificarAcceso,
+  bloqueDePc, elegirMaterial, esDeContenido, firmarAcceso, leerPagina, palabrasDePedido, puntaje, reglasObligatorias, sinCopias, terminosDeCliente, textoSinCliente, tipoDe, verificarAcceso,
   type ArchivoDrive,
 } from "../guia-contenido.js";
+
+describe("guía de contenido: lo que suma para una PC del equipo", () => {
+  const base = { tipos: ["recorrido", "producto"], color: "#303f92", tipografia: "Maven Pro" };
+  it("sin tipo, lo pregunta; con plantilla, da el comando con la marca y avisa si es borrador", () => {
+    expect(bloqueDePc({ ...base, tipo: null, plantilla: null }).join("\n")).toMatch(/Preguntale a la persona[^\n]*recorrido, producto/);
+    const t = bloqueDePc({ ...base, tipo: "recorrido", plantilla: { estado: "lista", archivo: "brisanova__recorrido", guia: "# recorrido · X\n\n## Reglas\n- una", perfil: { reel: { pausa: 0.7 } } } }).join("\n");
+    expect(t).toContain("no está aprobada");
+    expect(t).toContain('vtool reel <crudo> --perfil brisanova__recorrido --color "#303f92" --fuente "<el .ttf u .otf de la marca, ya bajado>"');
+    expect(t).toContain("### recorrido · X");
+    expect(t).toContain("vtool editable <reel.mp4>");
+    expect(bloqueDePc({ ...base, tipo: "evento", plantilla: null }).join("\n")).toContain("No hay plantilla de «evento»");
+  });
+});
 
 describe("guía de contenido: cómo se busca al cliente en Drive", () => {
   it("nombre completo + la palabra que lo distingue", () => {

@@ -241,6 +241,7 @@ const CORE_TOOLS: ToolDef[] = [
           producto: { type: "string", description: "Producto, servicio o tema de la pieza." },
           formato: { type: "string", enum: ["reel", "video", "historia", "placa", "carrusel"] },
           refrescar: { type: "boolean", description: "Rehacer el índice de Drive y la lectura de la web (solo si falta algo subido hoy)." },
+          tipo: { type: "string", description: "Tipo de video (recorrido, producto, testimonio…): suma su plantilla de edición." },
         },
         required: ["cliente"],
       },
@@ -1714,7 +1715,10 @@ export function agentToolsRoutes(
         const cliente = textoDe(params.cliente) || textoDe(params.clientId);
         const formatos = ["reel", "video", "historia", "placa", "carrusel"] as const;
         const formato = formatos.find((f) => f === params.formato) ?? null;
-        return reply(true, await guiaContenido(db, { cliente, producto: textoDe(params.producto) || null, formato, refrescar: params.refrescar === true }));
+        // Desde una PC (conector del equipo o el de un admin) la guía suma el tipo de video, el kit y la entrega.
+        const [quien] = ctx.agentId ? await db.select({ name: agents.name }).from(agents).where(eq(agents.id, ctx.agentId)).limit(1) : [];
+        const pc = req.actor.type === "board" || quien?.name === AGENTE_EQUIPO;
+        return reply(true, await guiaContenido(db, { cliente, producto: textoDe(params.producto) || null, formato, refrescar: params.refrescar === true, tipo: textoDe(params.tipo) || null, pc }));
       }
 
       if (tool === "get_analisis_seo") {
