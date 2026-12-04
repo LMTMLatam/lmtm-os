@@ -182,15 +182,15 @@ async function enFacebook(c: { pageId: string; token: string }, d: Destino, copy
 
 // ── Instagram ───────────────────────────────────────────────────────────────
 
-/** Espera a que Instagram termine de procesar un contenedor de video: una consulta cada 15 s, hasta 5 minutos. */
+/** Espera a que Instagram termine de procesar un contenedor (video, foto o carrusel): una consulta cada 15 s, hasta 5 minutos. */
 async function esperarContenedor(id: string, token: string): Promise<void> {
   for (let i = 0; i < 20; i++) {
     const r = await graph<{ status_code?: string }>("GET", `/${id}`, { fields: "status_code" }, token);
     if (r.status_code === "FINISHED") return;
-    if (r.status_code === "ERROR" || r.status_code === "EXPIRED") throw new Error(`Instagram no pudo procesar el video (${r.status_code}).`);
+    if (r.status_code === "ERROR" || r.status_code === "EXPIRED") throw new Error(`Instagram no pudo procesar la pieza (${r.status_code}).`);
     await new Promise((ok) => setTimeout(ok, 15_000));
   }
-  throw new Error("Instagram no terminó de procesar el video en 5 minutos.");
+  throw new Error("Instagram no terminó de procesar la pieza en 5 minutos.");
 }
 
 async function enInstagram(c: { ig: string; token: string }, d: Destino, copy: string, archivos: Archivo[], link: (a: Archivo) => string, ensayo: boolean): Promise<{ id: string }> {
@@ -210,9 +210,10 @@ async function enInstagram(c: { ig: string; token: string }, d: Destino, copy: s
     if (!a) throw new Error(d.forma === "video" ? "La pieza no es un video." : "La pieza no tiene archivos.");
     const tipo: Record<string, string> = d.forma === "story" ? { media_type: "STORIES" } : a.video ? { media_type: "REELS" } : {};
     id = (await contenedor({ ...medio(a), ...tipo, ...(d.forma === "story" ? {} : { caption: copy }) })).id;
-    if (a.video) await esperarContenedor(id, c.token);
   }
-  // Ensayo: el contenedor quedó armado y aceptado. Sin el paso siguiente no se publica, y vence solo a las 24 horas.
+  // También con fotos: el carrusel del 04/12 se publicó sin esperar y Meta contestó «Media ID is not available».
+  await esperarContenedor(id, c.token);
+  // Ensayo: el contenedor quedó armado y procesado. Sin el paso siguiente no se publica, y vence solo a las 24 horas.
   if (ensayo) return { id };
   return graph("POST", `/${c.ig}/media_publish`, { creation_id: id }, c.token);
 }
