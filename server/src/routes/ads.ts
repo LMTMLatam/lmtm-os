@@ -816,7 +816,7 @@ export function adsRoutes(db: Db): Router {
       return oauthFailRedirect(res, "ads", "Estado de OAuth inválido.");
     }
     if (state.platform.startsWith("publicar_")) {
-      const volver = (clave: "conectado" | "error", texto: string) => res.redirect(`${panelUrl()}/contenido/despacho?${clave}=${encodeURIComponent(texto.slice(0, 240))}`);
+      const volver = (clave: "conectado" | "error", texto: string) => res.redirect(`/contenido/despacho?${clave}=${encodeURIComponent(texto.slice(0, 240))}`);
       const { guardarConexion, leerEstado } = await import("../services/publicar-redes.js");
       const e = leerEstado(state);
       if (!e) return volver("error", "El pedido de conexión venció. Volvé a tocar Conectar.");
