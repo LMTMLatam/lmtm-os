@@ -72,10 +72,39 @@ export function imagenesSinAlt(html: string, sitio: string): string[] {
     if (!src || src.startsWith("data:")) continue;
     try {
       const u = new URL(src, sitio);
-      if (u.hostname.replace(/^www\./, "") === host && u.pathname.includes("/wp-content/uploads/")) out.add(u.href.split("?")[0]!);
+      if (u.hostname.replace(/^www\./, "") === host && deBiblioteca(u.pathname)) out.add(u.href.split("?")[0]!);
     } catch { /* src roto */ }
   }
   return [...out];
+}
+
+// Una imagen del propio sitio que no es del tema ni de un plugin. No solo /wp-content/uploads/: los hoteles de Divi
+// suben a /storage/ y el 10/12 ninguna de sus imágenes entraba (San Bernardo: 44 de 44 sin alt en la home).
+const deBiblioteca = (ruta: string) => /\.(jpe?g|png|webp|gif|avif|svg)$/i.test(ruta) && !/\/wp-(content\/(themes|plugins)|includes)\//i.test(ruta);
+
+/**
+ * Puro. Divi no usa el alt de la biblioteca: cada módulo de imagen guarda el suyo y, si está vacío, la home sale con
+ * alt="" (10/12: los hoteles tenían el alt escrito en la biblioteca el 28/11 y ninguno se veía). Pone el alt en los
+ * módulos de imagen que no tienen uno, buscando por el archivo de su src.
+ */
+export function altEnDivi(contenido: string, alts: Map<string, string>): { contenido: string; cambios: number } {
+  let cambios = 0;
+  const out = contenido.replace(/\[et_pb_(?:fullwidth_)?image\b[^\]]*\]/g, (tag) => {
+    const src = /\ssrc="([^"]*)"/.exec(tag)?.[1];
+    const alt = (src ? alts.get(baseDeArchivo(src)) : undefined)?.replace(/["[\]]/g, "").trim();
+    if (!alt || /\salt="[^"]*[^"\s][^"]*"/.test(tag)) return tag;
+    cambios += 1;
+    return /\salt=""/.test(tag) ? tag.replace(/\salt=""/, ` alt="${alt}"`) : tag.replace(/^\[et_pb_(?:fullwidth_)?image\b/, (m) => `${m} alt="${alt}"`);
+  });
+  return { contenido: out, cambios };
+}
+
+/**
+ * Puro. Una falla al poner el plugin que reintentar no arregla: WordPress sin la API de plugins (anterior a 5.5) o PHP
+ * del servidor viejo para All in One SEO. Las arregla una persona; hasta el 10/12 se reintentaban cada semana.
+ */
+export function esFallaPermanente(detalle: string): boolean {
+  return /no deja ver los plugins \(404\)|incompatible_php/i.test(detalle);
 }
 
 /** El nombre del archivo original: sin carpeta, extensión, tamaño (-1024x683) ni -scaled. Pura. */
@@ -159,13 +188,15 @@ async function textosAlternativos(c: Cliente, ses: SesionWp, html: string): Prom
   // No es una falla: las que faltan son fondos o imágenes del tema, que no tienen alt en la biblioteca.
   if (!srcs.length) return { ok: false, nada: true, detalle: "las imágenes sin alt son fondos o del tema (no de la biblioteca): quedan como tarea." };
   const hechos: Array<{ id: number; antes: string; alt: string }> = [];
+  const alts = new Map<string, string>(); // archivo → alt (el nuevo o el que ya tenía la biblioteca), para Divi
   const vistos = new Set<number>();
   for (const src of srcs) {
     const base = baseDeArchivo(src);
     const res = (await ses.get(`/wp-json/wp/v2/media?search=${encodeURIComponent(base)}&per_page=20&_fields=id,source_url,alt_text`)).json;
     const m = (Array.isArray(res) ? res as Array<{ id: number; source_url?: string; alt_text?: string }> : []).find((x) => baseDeArchivo(s(x.source_url)) === base);
-    if (!m || vistos.has(m.id) || s(m.alt_text).trim()) continue;
+    if (!m || vistos.has(m.id)) continue;
     vistos.add(m.id);
+    if (s(m.alt_text).trim()) { alts.set(base, s(m.alt_text).trim()); continue; }
     try {
       const j = await pedirJson(process.env.SEO_ALT_MODEL || "gpt-4o-mini", [
         { type: "text", text: `Escribí el texto alternativo (atributo alt) de esta imagen de la web de ${c.nombre}${c.rubro ? ` (${c.rubro})` : ""}. Una frase concreta en español, de hasta 110 caracteres, que diga lo que se ve. Sin «imagen de» ni «foto de». Si es un logo: «Logo de ${c.nombre}». Devolvé solo JSON: {"alt": "..."}` },
@@ -174,13 +205,37 @@ async function textosAlternativos(c: Cliente, ses: SesionWp, html: string): Prom
       const alt = s(j.alt).replace(/\s+/g, " ").trim().slice(0, 125);
       if (alt.length < 4 || /[<>]/.test(alt)) continue;
       const u = await ses.send("POST", `/wp-json/wp/v2/media/${m.id}`, { alt_text: alt });
-      if (u.status === 200) hechos.push({ id: m.id, antes: s(m.alt_text), alt });
+      if (u.status === 200) { hechos.push({ id: m.id, antes: s(m.alt_text), alt }); alts.set(base, alt); }
     } catch (e) {
       console.warn(`[seo-solo] alt de ${src}:`, e instanceof Error ? e.message : e);
     }
   }
-  if (!hechos.length) return { ok: false, detalle: `De ${srcs.length} imagen(es) sin alt, ninguna se pudo completar (no están en la biblioteca o el modelo no pudo verlas).` };
-  return { ok: true, detalle: `Texto alternativo en ${hechos.length} imagen(es) de la home (de ${srcs.length} sin alt).`, respaldo: hechos };
+  const divi = alts.size ? await altEnHomeDivi(ses, alts).catch((e) => ({ cambios: 0, error: e instanceof Error ? e.message : String(e), respaldo: undefined })) : { cambios: 0 };
+  if (!hechos.length && !divi.cambios) {
+    // Ya tienen alt en la biblioteca y el tema no lo muestra: reintentar no lo arregla (eran las «fallas» de cada semana).
+    if (alts.size && !("error" in divi && divi.error)) return { ok: false, nada: true, detalle: `${alts.size} imagen(es) ya tienen alt en la biblioteca pero la home no lo muestra (lo pone el tema o el constructor): queda como tarea.` };
+    return { ok: false, detalle: "error" in divi && divi.error ? `Alt en los módulos de Divi: ${divi.error}` : `De ${srcs.length} imagen(es) sin alt, ninguna se pudo completar (no están en la biblioteca o el modelo no pudo verlas).`, respaldo: divi.respaldo };
+  }
+  const partes = [hechos.length ? `texto alternativo en ${hechos.length} imagen(es) de la biblioteca` : "", divi.cambios ? `alt en ${divi.cambios} módulo(s) de imagen de Divi de la home` : ""].filter(Boolean);
+  return { ok: true, detalle: `${partes.join(" y ")} (de ${srcs.length} sin alt en la home).`.replace(/^./, (x) => x.toUpperCase()), respaldo: { biblioteca: hechos, divi: divi.respaldo ?? null } };
+}
+
+/** En la home hecha con Divi, el alt va en cada módulo de imagen. Relee para verificar. */
+async function altEnHomeDivi(ses: SesionWp, alts: Map<string, string>): Promise<{ cambios: number; error?: string; respaldo?: { postId: number; antes: string } }> {
+  const ajustes = (await ses.get("/wp-json/wp/v2/settings")).json as { show_on_front?: string; page_on_front?: number } | null;
+  const id = ajustes?.show_on_front === "page" ? Number(ajustes.page_on_front) : 0;
+  if (!id) return { cambios: 0 };
+  const leer = async () => ((await ses.get(`/wp-json/wp/v2/pages/${id}?context=edit&_fields=id,content`)).json as { content?: { raw?: string } } | null)?.content?.raw;
+  const antes = await leer();
+  if (typeof antes !== "string" || !antes.includes("[et_pb_")) return { cambios: 0 };
+  const r = altEnDivi(antes, alts);
+  if (!r.cambios) return { cambios: 0 };
+  const respaldo = { postId: id, antes };
+  const u = await ses.send("POST", `/wp-json/wp/v2/pages/${id}`, { content: r.contenido });
+  if (u.status !== 200) return { cambios: 0, error: `WordPress no guardó la home (${u.status}).`, respaldo };
+  const despues = await leer();
+  if (typeof despues !== "string" || altEnDivi(despues, alts).cambios) return { cambios: 0, error: "WordPress dijo que guardó la home pero al releerla faltan los alt.", respaldo };
+  return { cambios: r.cambios, respaldo };
 }
 
 async function registrar(db: Db, clientId: string, dominio: string, kind: string, accion: string, r: { ok: boolean; detalle: string; respaldo?: unknown }) {
@@ -206,8 +261,12 @@ export async function seoSoloCliente(db: Db, c: Cliente, forzar = false): Promis
     if (r.ok) out.cambios += 1; else out.fallas += 1;
   };
 
-  const p = await asegurarPlugin(sesion);
-  if (p.instalado || !p.plugin) await anotar("web_seo_plugin", "instalar_plugin_seo", { ok: !!p.plugin, detalle: p.detalle, respaldo: { antes: "sin plugin de SEO" } });
+  // El último intento de poner el plugin falló por algo que reintentar no arregla: no se vuelve a probar por 30 días.
+  const [previo] = filas(await db.execute(sql`select detail->>'ok' ok, detail->>'justificacion' j from agent_actions
+    where client_id = ${c.id} and kind = 'web_seo_plugin' and created_at > now() - interval '30 days' order by created_at desc limit 1`));
+  const trabado = previo && s(previo.ok) === "false" && esFallaPermanente(s(previo.j)) ? s(previo.j).replace(/^SEO automático: /, "").slice(0, 120) : null;
+  const p = trabado ? { plugin: null, instalado: false, detalle: trabado } : await asegurarPlugin(sesion);
+  if (!trabado && (p.instalado || !p.plugin)) await anotar("web_seo_plugin", "instalar_plugin_seo", { ok: !!p.plugin, detalle: p.detalle, respaldo: { antes: "sin plugin de SEO" } });
   const html = await (await fetch(sesion.sitio, { headers: { "User-Agent": "Mozilla/5.0 (compatible; LMTM-OS seo)" }, signal: AbortSignal.timeout(30_000) })).text().catch(() => "");
   if ((arreglos.has("titulo") || arreglos.has("descripcion")) && html) {
     if (p.plugin === PLUGIN.slug) await anotar("web_seo_titulo", "titulo_y_descripcion", await tituloYDescripcion(c, sesion, html).catch((e) => ({ ok: false, detalle: `Título y descripción: ${e instanceof Error ? e.message : e}` })));
@@ -275,7 +334,7 @@ export async function seoSolo(db: Db): Promise<{ webs: number; cambios: number; 
     hechas.add(host);
     const r = await seoSoloCliente(db, c).catch((e) => ({ lineas: [], cambios: 0, fallas: 1, error: e instanceof Error ? e.message : String(e) }));
     await db.insert(agentActions).values({ clientId: c.id, agentId: null, kind: "seo_solo", entityType: "web", entityId: c.web, detail: { cambios: r.cambios, fallas: r.fallas, error: r.error ?? null } }).catch(() => {});
-    if (r.error && !r.cambios && !r.fallas) continue; // sin acceso (otro hosting): no cuenta para el tope del día
+    if (!r.cambios && !r.fallas) continue; // sin acceso (otro hosting) o nada para hacer: no cuenta para el tope del día ni va al aviso
     total.webs += 1;
     total.cambios += r.cambios;
     total.fallas += r.fallas;

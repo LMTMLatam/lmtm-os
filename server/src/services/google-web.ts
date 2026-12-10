@@ -814,6 +814,10 @@ export function initWebGoogle(db: Db): void {
     const { geoSemanal } = await import("./geo.js");
     const g = await geoSemanal(db).catch((e) => { console.warn("[geo] falló:", e instanceof Error ? e.message : e); return null; });
     if (g) console.log(`[geo] ${g.clientes} clientes medidos, ${g.respuestas} respuestas${g.errores.length ? `; errores: ${g.errores.join(" | ")}` : ""}`);
+    // 10/12: lo técnico de GEO (bots de IA, schema, texto citable); apagado salvo LMTM_GEO_SOLO=1.
+    const { geoSolo } = await import("./geo-solo.js");
+    const gs = await geoSolo(db).catch((e) => { console.warn("[geo-solo] falló:", e instanceof Error ? e.message : e); return null; });
+    if (gs) console.log(`[geo-solo] ${gs.clientes} webs revisadas, ${gs.problemas} problemas${gs.errores.length ? `; errores: ${gs.errores.join(" | ")}` : ""}`);
   };
   const correr = () => void vuelta().catch((e) => console.warn("[web-google] falló:", e instanceof Error ? e.message : e));
   setTimeout(correr, 20 * 60_000);

@@ -85,6 +85,17 @@ export function seoRoutes(db: Db): Router {
     res.json(await seoSoloAhora(db, clientId, req.body?.forzar === true));
   });
 
+  // POST /api/seo/geo/solo { clientId } — revisión técnica de GEO ahora (bots de IA, schema, texto citable, llms.txt).
+  // Anda aunque la vuelta semanal esté apagada (LMTM_GEO_SOLO): así se prueba. Solo el tablero.
+  router.post("/seo/geo/solo", async (req, res) => {
+    assertBoard(req);
+    const clientId = uuid(req.body?.clientId);
+    if (!clientId) return res.status(400).json({ error: "Falta clientId." });
+    const { geoSoloCliente } = await import("../services/geo-solo.js");
+    const r = await geoSoloCliente(db, clientId).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    res.status("error" in r ? 422 : 200).json(r);
+  });
+
   // POST /api/seo/geo/medir { clientId } — GEO ahora para un cliente. Solo el tablero.
   router.post("/seo/geo/medir", async (req, res) => {
     assertBoard(req);
