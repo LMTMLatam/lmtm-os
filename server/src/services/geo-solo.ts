@@ -7,7 +7,8 @@
 // aunque robots.txt la permita), si hay schema de negocio, si hay texto que se pueda citar y si hay llms.txt (Google lo
 // ignora, según su guía de 2026: pesa poco y se dice así). Lo anota en la bitácora (área geo, fuente geo_solo) y lo
 // que ya no aparece en la pasada siguiente se cierra solo (verificación por efecto). Solo lectura: no toca la web.
-// No prende el llms.txt de All in One SEO: su API de opciones guarda el objeto entero y uno parcial puede borrar el resto.
+// No prende el llms.txt de All in One SEO (sitemap.llms.enable): pesa poco y es una opción de un plugin del cliente;
+// si se quiere, va aparte, con su verificación.
 
 import type { Db } from "@paperclipai/db";
 import { agentActions, seoRegistro } from "@paperclipai/db";
