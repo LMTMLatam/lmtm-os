@@ -424,6 +424,11 @@ export async function createApp(
     const { initCronopostCliente } = await import("./avisos/cronopost-cliente.js");
     initCronopostCliente(db);
   } catch (e) { console.warn("[cronopost-cliente] init failed:", e); }
+  // Resumen de avances por cliente (pedido de Marcos 08/12). Apagado salvo LMTM_RESUMEN_AVANCES.
+  try {
+    const { initResumenAvances } = await import("./avisos/avances.js");
+    initResumenAvances(db);
+  } catch (e) { console.warn("[avances] init failed:", e); }
   // Informes semanales (rediseño B3): los lunes desde las 10:00 arma los
   // borradores de la semana que terminó. LMTM_INFORMES_SEMANALES=off lo apaga.
   try {

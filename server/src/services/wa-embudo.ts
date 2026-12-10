@@ -133,13 +133,26 @@ export const hayDestinoDeMarcos = () => destinoDeMarcos() !== "";
 /** Si un chat es el grupo del equipo: ahí se contesta «ok <código>» al cronopost del cliente (avisos/cronopost-cliente.ts). */
 export const esElGrupoDelEquipo = (jid: string) => jid !== "" && jid === destinoDelEquipo();
 
+/**
+ * El resumen de avances por cliente (avisos/avances.ts, pedido de Marcos del 08/12). LMTM_RESUMEN_AVANCES: un chat (las
+ * primeras veces el de Naza, para revisarlo), «marcos» (el mismo destino que su parte) o «grupo». Vacía, apagado.
+ */
+export const destinoDeAvances = () => {
+  const v = (process.env.LMTM_RESUMEN_AVANCES ?? "").trim();
+  return v === "grupo" ? destinoDelEquipo() : v === "marcos" ? destinoDeMarcos() : v;
+};
+
 /** Puro. Qué se sabe de un mensaje privado ya mandado, en palabras para el registro. */
 export const comoLlego = (entrega: number | null) =>
   entrega === 0 ? "WhatsApp lo rechazó" : entrega === null ? "sin confirmar" : entrega >= 4 ? "leído" : entrega === 3 ? "le llegó al teléfono" : "en WhatsApp, todavía no en el teléfono";
 
 /** Le manda un mensaje a Marcos y lo deja en el registro. Lo que falla queda como «error»: lo que siga roto vuelve en el parte. */
 export async function avisarAMarcos(db: Db, m: { origen: string; clave: string; texto: string; nivel?: Nivel; clientId?: string | null }): Promise<{ enviado: boolean; motivo?: string }> {
-  const destino = destinoDeMarcos();
+  return avisarA(db, destinoDeMarcos(), m);
+}
+
+/** Lo mismo que avisarAMarcos, a un chat dado: espera la confirmación del teléfono y deja el registro en wa_outbox. */
+export async function avisarA(db: Db, destino: string, m: { origen: string; clave: string; texto: string; nivel?: Nivel; clientId?: string | null }): Promise<{ enviado: boolean; motivo?: string }> {
   if (!destino) return { enviado: false, motivo: "sin destino configurado" };
   const res = await transporte(destino, m.texto);
   // El gateway contesta bien aunque WhatsApp después lo rechace: para una persona se espera la confirmación.

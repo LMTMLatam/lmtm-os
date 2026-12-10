@@ -2,6 +2,7 @@
 //
 //   GET /api/avisos/resumen/ensayo     el resumen de las 9:00 tal como saldría ahora, sin mandarlo
 //   GET /api/avisos/marcos/ensayo      el parte de las 9:00 a Marcos tal como saldría ahora, sin mandarlo
+//   GET /api/avisos/avances/ensayo     el resumen de avances por cliente (?semanal=1), sin mandarlo
 //   GET /api/avisos/registro?horas=48  lo que pasó por el embudo, con estado y motivo
 //   GET /api/avisos/medicion?dias=30   interrupciones por día: las que hubo y las que habría
 //                                      con la política nueva, sobre el historial de wa_outbox
@@ -43,6 +44,19 @@ export function avisosRoutes(db: Db) {
       if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
       console.warn("[parte-marcos] ensayo:", e);
       res.status(500).json({ error: "No se pudo armar el parte." });
+    }
+  });
+
+  // El resumen de avances por cliente tal como saldría ahora (?semanal=1 para el de los lunes), sin mandarlo.
+  router.get("/avisos/avances/ensayo", async (req, res) => {
+    try {
+      assertBoardOrgAccess(req);
+      const { ensayarAvances } = await import("./avances.js");
+      res.json(await ensayarAvances(db, req.query.semanal === "1" ? "semanal" : "diario"));
+    } catch (e) {
+      if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
+      console.warn("[avances] ensayo:", e);
+      res.status(500).json({ error: "No se pudo armar el resumen de avances." });
     }
   });
 
