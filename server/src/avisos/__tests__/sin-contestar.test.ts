@@ -32,6 +32,9 @@ describe("cliente sin contestar en su grupo (Marcos 08/12)", () => {
   it("cierres cortos reales no esperan respuesta; preguntas y pedidos sí", () => {
     expect(["Una maravilla", "Muchas gracias", "eso seguro jajajaja", "Gracias Carooooo", "Siii perfecto", "Si", "👏🏻👏🏻👏🏻👏🏻", "dale! gracias", "geniaklll"].filter((x) => !esCierre(x))).toEqual([]);
     expect(["Me lo pasas al original ?", "Vamos a tirar 3 millones por 3 meses", "esos vamos a usar!", "+54 9 11 7673-1614", "no esta bien"].filter(esCierre)).toEqual([]);
+    // El cliente promete volver (SRP 10/12, SERRAT 13/11); avisar de algo o preguntar sí espera respuesta.
+    expect(["Ahí te estoy agregando las 3  de Madeleine, cuando esten te aviso", "Después te paso", "Cuando me aparezca les mando. Hay una de publicidad de", "Mañana te confirmo"].filter((x) => !esCierre(x))).toEqual([]);
+    expect(["Te aviso que no anda el link", "Les aviso que se cayó la web", "¿Cuando me pasan el video? Así les aviso", "Ya te mandé el archivo, lo viste"].filter(esCierre)).toEqual([]);
   });
   it("charla entre gente del cliente no es para el equipo", () => {
     const eq = new Set(["203753416343691@lid"]);

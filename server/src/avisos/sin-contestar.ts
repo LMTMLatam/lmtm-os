@@ -25,7 +25,10 @@ const sinTildes = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLow
 export function esCierre(t: string): boolean {
   const s = sinTildes(t.trim());
   if (/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\p{P}\s]*$/u.test(s)) return true;
-  if (s.includes("?") || s.split(/\s+/).length > 3) return false;
+  if (s.includes("?")) return false;
+  // Promete volver: la pelota la tiene el cliente («cuando esten te aviso», SRP 10/12). «Te aviso que no anda» sí espera.
+  if (/\b(cuando|apenas|despues|luego|ya|manana|en un rato)\b.{0,60}\b(te|les|le) (aviso|confirmo|paso|mando|escribo)\b|\b(te|les) (aviso|confirmo) (cuando|apenas|despues|luego|manana|en un rato)\b/.test(s)) return true;
+  if (s.split(/\s+/).length > 3) return false;
   return /(^|[^a-z])(ok|oki|dale|si+\b|sip|claro|bueno|gra+cias|genia|perfect|buenisim|joya|listo|barbaro|maravill|excelente|espectacular|tremend|ja+j|je+j|ji+j|hola|buen dia|buenos dias|buenas)/.test(s);
 }
 
