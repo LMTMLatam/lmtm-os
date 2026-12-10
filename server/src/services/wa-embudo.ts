@@ -130,6 +130,9 @@ const destinoDeMarcos = () => {
 };
 export const hayDestinoDeMarcos = () => destinoDeMarcos() !== "";
 
+/** Si un chat es el grupo del equipo: ahí se contesta «ok <código>» al cronopost del cliente (avisos/cronopost-cliente.ts). */
+export const esElGrupoDelEquipo = (jid: string) => jid !== "" && jid === destinoDelEquipo();
+
 /** Puro. Qué se sabe de un mensaje privado ya mandado, en palabras para el registro. */
 export const comoLlego = (entrega: number | null) =>
   entrega === 0 ? "WhatsApp lo rechazó" : entrega === null ? "sin confirmar" : entrega >= 4 ? "leído" : entrega === 3 ? "le llegó al teléfono" : "en WhatsApp, todavía no en el teléfono";

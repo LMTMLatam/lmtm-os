@@ -50,6 +50,10 @@ export const ORIGENES_QUE_INTERRUMPEN: ReadonlySet<string> = new Set([
   "salud-posteos",
   // Lo mismo, para los clientes que publica LMTM-OS sin Make: si falla, no hay otro que lo publique.
   "despacho",
+  // Un cliente que espera 2 horas en su grupo (Marcos 08/12): si va al resumen de las 9, llega al día siguiente.
+  "sin-contestar",
+  // El cronopost listo para mandarle al cliente espera el «ok» del equipo: al resumen llegaría tarde.
+  "cronopost-cliente",
   "alertas-cliente (manual)",
   "prueba-gateway",
 ]);
@@ -70,7 +74,7 @@ export const ORIGENES_MANUALES: ReadonlySet<string> = new Set(["alertas-cliente 
  * es entrega caída al cliente, y en octubre se perdió por quedar en el resumen.
  * El volumen lo acota salud-posteos: un mensaje por hecho NUEVO, no por corrida.
  */
-export const ORIGENES_SIN_TOPE: ReadonlySet<string> = new Set([...ORIGENES_MANUALES, "salud-posteos", "despacho", "parte-marcos"]);
+export const ORIGENES_SIN_TOPE: ReadonlySet<string> = new Set([...ORIGENES_MANUALES, "salud-posteos", "despacho", "parte-marcos", "sin-contestar", "cronopost-cliente"]);
 
 export type DecisionAviso =
   | { accion: "enviar" }

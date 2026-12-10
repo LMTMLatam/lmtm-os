@@ -748,6 +748,17 @@ export async function handleWebhook(payload: Record<string, unknown>, delGateway
       timestamp: ts,
     }).catch(() => {});
 
+    // «ok <código>» en el grupo del equipo: sale el cronopost de un cliente. Solo con la firma del gateway, porque el
+    // webhook es público y un mensaje de grupo sin firma podría ser inventado.
+    if (delGateway && /^\s*ok\s+\w{4}\b/i.test(body)) {
+      const { esElGrupoDelEquipo } = await import("./wa-embudo.js");
+      if (esElGrupoDelEquipo(groupJid)) {
+        const { okDelEquipo } = await import("../avisos/cronopost-cliente.js");
+        // Sin esperar: manda por el mismo gateway que está esperando la respuesta de este webhook.
+        void okDelEquipo(db, body).catch((e) => console.warn("[cronopost-cliente] ok:", e instanceof Error ? e.message : e));
+      }
+    }
+
     // Persist group name if we learned it
     if (groupName) {
       const cfg = await getGroupCfg(groupJid);

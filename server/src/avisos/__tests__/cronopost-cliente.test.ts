@@ -37,4 +37,16 @@ describe("cronopost al cliente: solo lo que cambió (Marcos 08/12)", () => {
   it("sin foto anterior, lo que viene es nuevo", () => {
     expect(cambiosDelCrono(null, antes, hoy).nuevos.map((p) => p.nombre)).toEqual(["Posteo 167", "Posteo 168", "Posteo 169", "Posteo 170"]);
   });
+  it("el primero lista lo que viene; formato y día sin la hora 04:00 (sin horario en la planilla)", () => {
+    const foto: Foto = {
+      a: { nombre: "75", fecha: "2026-12-14T16:00:00-03:00", copy: "x", formato: "Clip corto" },
+      b: { nombre: "LA PIEZA CORRECTA", fecha: "2026-12-21T04:00:00-03:00", copy: "y" },
+    };
+    const t = mensajeCronopost("https://docs.google.com/spreadsheets/d/x", cambiosDelCrono(null, foto, hoy), true)!;
+    expect(t).toContain("Lo que viene:");
+    expect(t).not.toContain("Novedades desde el último");
+    expect(t).toContain("• clip corto «75» para el lun 14/12 16:00");
+    expect(t).toMatch(/• «LA PIEZA CORRECTA» para el lun 21\/12$/m);
+  });
 });
+

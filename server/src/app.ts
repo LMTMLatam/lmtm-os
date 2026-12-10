@@ -419,6 +419,11 @@ export async function createApp(
     const { initSinContestar } = await import("./avisos/sin-contestar.js");
     initSinContestar(db);
   } catch (e) { console.warn("[sin-contestar] init failed:", e); }
+  // Cronopost al grupo del cliente con el ok del equipo (10/12). Apagado salvo LMTM_CRONOPOST_CLIENTES.
+  try {
+    const { initCronopostCliente } = await import("./avisos/cronopost-cliente.js");
+    initCronopostCliente(db);
+  } catch (e) { console.warn("[cronopost-cliente] init failed:", e); }
   // Informes semanales (rediseño B3): los lunes desde las 10:00 arma los
   // borradores de la semana que terminó. LMTM_INFORMES_SEMANALES=off lo apaga.
   try {
