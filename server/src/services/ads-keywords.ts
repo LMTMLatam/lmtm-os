@@ -246,6 +246,96 @@ export function sumarTerminos(filas: TerminoBusqueda[]): TerminoBusqueda[] {
   return [...m.values()].map((x) => x.t);
 }
 
+/** Cómo se comparan términos: sin mayúsculas, tildes ni espacios de más. */
+export const claveTermino = (s: string) => normalizar(s).replace(/\s+/g, " ");
+
+/**
+ * Clics sin conversión que hacen falta para afirmar que un término no convierte.
+ * Regla de tres: con la tasa de su campaña, en esos clics se esperaban 3
+ * conversiones; si salió 0, el término casi seguro (95 %) es peor que la campaña.
+ * null = la campaña no convierte, y así ningún término se puede juzgar.
+ * La regla vieja (3 clics y el 2 % del gasto) negativizó «ramasco padilla
+ * propiedades» con 4 clics en una campaña que convierte 1 de cada 7 (COSA, 8/12):
+ * con medio lead esperado, no convertir era lo normal. Puro.
+ */
+export function clicsParaJuzgar(campana: { clics: number; conversiones: number }): number | null {
+  if (!(campana.clics > 0 && campana.conversiones > 0)) return null;
+  return Math.max(CLICS_MIN, Math.ceil((3 * campana.clics) / campana.conversiones));
+}
+
+/** Por qué los números no alcanzan para negativizar un término; null = alcanzan. Puro. */
+export function faltaEvidencia(t: { clics: number; conversiones: number }, campana: { clics: number; conversiones: number }): string | null {
+  if (t.conversiones > 0) return "trajo conversiones";
+  const minimo = clicsParaJuzgar(campana);
+  if (minimo === null) return "la campaña no registra conversiones: así no se puede juzgar un término (primero hay que arreglar la medición)";
+  if (t.clics < minimo) return `${t.clics} clics sin conversión, y con la tasa de la campaña hacen falta ${minimo} para saber que no convierte`;
+  return null;
+}
+
+/**
+ * ¿La negativa (en frase) apagaría una keyword propia de la campaña? Pasa cuando
+ * todas las palabras del término están en la keyword: «vender casa» bloquea
+ * cualquier búsqueda que la contenga, incluida la keyword «vender casa rosario». Puro.
+ */
+export function pisaKeywordPropia(termino: string, keywords: string[]): boolean {
+  const palabras = palabrasDe(termino);
+  return palabras.length > 0 && keywords.some((k) => { const kw = new Set(palabrasDe(k)); return palabras.every((p) => kw.has(p)); });
+}
+
+export interface EvidenciaCampana {
+  clics: number;
+  conversiones: number;
+  /** Por claveTermino: clics y conversiones del término en la ventana. */
+  terminos: Map<string, { clics: number; conversiones: number }>;
+  keywords: string[];
+  /** Negativas que la campaña ya tiene, por claveTermino. */
+  negativas: Set<string>;
+}
+
+/**
+ * Los números de UNA campaña, leídos al momento de aplicar negativas: el agente
+ * puede mandar cualquier texto (BOERO 20/11: «disco», que no salía de ninguna
+ * auditoría) y la misma negativa se aplicaba dos veces (Criser 2/12).
+ * Las consultas van una tras otra: searchStream refresca el token si vence.
+ */
+export async function evidenciaDeCampana(
+  conn: Parameters<typeof searchStream>[0], cuenta: string, campaignId: string, dias = 30,
+): Promise<EvidenciaCampana> {
+  if (!/^\d+$/.test(campaignId)) throw new Error(`Id de campaña inválido: ${campaignId}`);
+  const desde = new Date(Date.now() - dias * 86_400_000).toISOString().slice(0, 10);
+  const hasta = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const rango = `segments.date BETWEEN '${desde}' AND '${hasta}'`;
+  const filasTerminos = await searchStream(conn, cuenta, `
+    SELECT search_term_view.search_term, metrics.clicks, metrics.conversions
+    FROM search_term_view WHERE campaign.id = ${campaignId} AND ${rango}`);
+  const filasCampana = await searchStream(conn, cuenta, `
+    SELECT metrics.clicks, metrics.conversions FROM campaign WHERE campaign.id = ${campaignId} AND ${rango}`);
+  const filasKeywords = await searchStream(conn, cuenta, `
+    SELECT ad_group_criterion.keyword.text FROM ad_group_criterion
+    WHERE campaign.id = ${campaignId} AND ad_group_criterion.type = 'KEYWORD'
+      AND ad_group_criterion.negative = FALSE AND ad_group_criterion.status = 'ENABLED'`);
+  const filasNegativas = await searchStream(conn, cuenta, `
+    SELECT campaign_criterion.keyword.text FROM campaign_criterion
+    WHERE campaign.id = ${campaignId} AND campaign_criterion.negative = TRUE AND campaign_criterion.type = 'KEYWORD'`);
+
+  const terminos = new Map<string, { clics: number; conversiones: number }>();
+  for (const r of filasTerminos) {
+    const k = claveTermino(texto(anidado(r, "search_term_view.search_term")));
+    if (!k) continue;
+    const x = terminos.get(k) ?? { clics: 0, conversiones: 0 };
+    x.clics += num(anidado(r, "metrics.clicks"));
+    x.conversiones += num(anidado(r, "metrics.conversions"));
+    terminos.set(k, x);
+  }
+  return {
+    clics: filasCampana.reduce((a, r) => a + num(anidado(r, "metrics.clicks")), 0),
+    conversiones: filasCampana.reduce((a, r) => a + num(anidado(r, "metrics.conversions")), 0),
+    terminos,
+    keywords: filasKeywords.map((r) => texto(anidado(r, "ad_group_criterion.keyword.text"))).filter(Boolean),
+    negativas: new Set(filasNegativas.map((r) => claveTermino(texto(anidado(r, "campaign_criterion.keyword.text")))).filter(Boolean)),
+  };
+}
+
 const num = (v: unknown): number => {
   const n = typeof v === "string" ? Number(v) : typeof v === "number" ? v : 0;
   return Number.isFinite(n) ? n : 0;
@@ -370,17 +460,31 @@ export async function auditarKeywords(db: Db, clientId: string, dias = 30): Prom
   const otros = (await db.select({ name: clients.name }).from(clients).where(ne(clients.id, clientId)))
     .map((c) => normalizar(c.name)).filter((n) => n.length >= 5);
   const nombraOtroCliente = (s: string) => { const t = normalizar(s); return otros.some((o) => t.includes(o)); };
-  const gastoCampana = new Map<string, number>();
-  for (const t of terminos) gastoCampana.set(t.campaignId, (gastoCampana.get(t.campaignId) ?? 0) + t.costo);
+  const porCampana = new Map<string, { clics: number; conversiones: number; costo: number }>();
+  for (const t of terminos) {
+    const x = porCampana.get(t.campaignId) ?? { clics: 0, conversiones: 0, costo: 0 };
+    x.clics += t.clics; x.conversiones += t.conversiones; x.costo += t.costo;
+    porCampana.set(t.campaignId, x);
+  }
+  const filasNegativas = await searchStream(conn, customerId, `
+    SELECT campaign.id, campaign_criterion.keyword.text FROM campaign_criterion
+    WHERE campaign_criterion.negative = TRUE AND campaign_criterion.type = 'KEYWORD'`).catch(() => []); // sin esto la auditoría igual sirve; agregarNegativas vuelve a mirar antes de aplicar
+  const yaNegativa = new Set(filasNegativas.map((r) => `${String(anidado(r, "campaign.id") ?? "")}|${claveTermino(texto(anidado(r, "campaign_criterion.keyword.text")))}`));
 
-  // 1. Negativas: gastó, tuvo clics suficientes para juzgarlo, cero conversiones
-  //    y NO es una búsqueda de marca. Además del piso fijo, un término que se
-  //    lleva el 2% de su campaña sin convertir (el desperdicio repartido nunca
-  //    llegaba a $3.000: ninguna de 8 cuentas daba negativas, 11/11).
+  // 1. Negativas: que valga la pena (el piso fijo o el 2 % de su campaña: el
+  //    desperdicio repartido nunca llegaba a $3.000, 11/11), que los números lo
+  //    prueben con la tasa de SU campaña (faltaEvidencia: la regla vieja de
+  //    3 clics apagó búsquedas buenas en COSA y BOERO), sin marca, sin pisar
+  //    una keyword propia y sin repetir una negativa que ya está.
   const negativas = terminos
-    .filter((t) => t.conversiones === 0 && !esMarca(t.termino) && (
-      (t.costo >= GASTO_MIN_NEGATIVA && t.clics >= CLICS_MIN) ||
-      (t.clics >= 3 && (gastoCampana.get(t.campaignId) ?? 0) > 0 && t.costo / (gastoCampana.get(t.campaignId) ?? 1) >= 0.02)))
+    .filter((t) => {
+      const c = porCampana.get(t.campaignId) ?? { clics: 0, conversiones: 0, costo: 0 };
+      return !esMarca(t.termino)
+        && (t.costo >= GASTO_MIN_NEGATIVA || (c.costo > 0 && t.costo / c.costo >= 0.02))
+        && faltaEvidencia(t, c) === null
+        && !pisaKeywordPropia(t.termino, keywords.filter((k) => k.campana === t.campana).map((k) => k.texto))
+        && !yaNegativa.has(`${t.campaignId}|${claveTermino(t.termino)}`);
+    })
     .sort((a, b) => b.costo - a.costo)
     .slice(0, 15);
 

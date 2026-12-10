@@ -890,6 +890,8 @@ async function findEnfoqueTecnicoDoc(workspaceId: string, folderId: string): Pro
 
 const DATOS_CLIENTE_RE = /datos\s+del\s+cliente/i;
 const compacto = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+// Razón social del formulario -> cliente, cuando no coinciden. Mismo ALIAS que el módulo 5 de Make 6161404 y 7388440.
+const ALIAS_EMPRESA: Record<string, string> = { megalinksrl: "ultrafibra" };
 
 /**
  * La página "Datos del cliente (automático)" es de OTRA empresa? La plantilla
@@ -902,7 +904,7 @@ export function datosDeOtraEmpresa(pageName: string | undefined, content: string
   const m = content.match(/Nombre de la empresa[*:\s]*([^\n*]+)/i);
   const empresa = m?.[1]?.trim();
   if (!empresa) return null;
-  const a = compacto(empresa), b = compacto(clientName);
+  const a = ALIAS_EMPRESA[compacto(empresa)] ?? compacto(empresa), b = compacto(clientName);
   if (!a || !b || a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)))) return null;
   return empresa;
 }

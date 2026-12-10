@@ -154,6 +154,29 @@ export function corridasAMano(
     .map((l) => ({ id: l.id, cuando: l.timestamp, replayDe: l.replayOfExecutionId ? (l.replayOfExecutionTimestamp ?? "") : null }));
 }
 
+/**
+ * Qué decir de un escenario apagado con posts esperando. Si nunca corrió, no lo apagó una falla: es una copia de
+ * la plantilla sin las redes del cliente conectadas, y prenderlo no publica nada (Randstad 08/12: el aviso pedía
+ * «encenderlo» y el escenario tenía las cuentas de prueba de la plantilla, con página y cuentas vacías). Pura.
+ */
+export function avisoEscenarioApagado(
+  nombre: string, escenario: string, cola: number | null, proximos: number | null, logs: Array<{ status?: unknown; type?: string }>,
+): { que: string; detalle: string } {
+  const nuncaCorrio = !logs.some((l) => typeof l.status === "number"); // las ediciones vienen sin estado
+  const espera = `${cola ? ` y tiene ${cola} ${cola === 1 ? "post trabado" : "posts trabados"} en la cola` : ""}${proximos ? ` (${proximos} programados esta semana)` : ""}`;
+  const juntos = cola && cola > 1 ? ` Al encenderlo salen los ${cola} de la cola juntos: si alguno ya no corresponde, borrarlo de la cola antes.` : "";
+  if (nuncaCorrio) {
+    return {
+      que: `Configurar el escenario de ${nombre} en Make: nunca publicó${espera}`,
+      detalle: `El escenario «${escenario}» nunca corrió: es una copia de la plantilla sin las redes de ${nombre} conectadas. Prenderlo así no publica. Hay que elegir en cada módulo la conexión y la cuenta del cliente (página de Facebook, Instagram, LinkedIn…) y recién ahí encenderlo.${juntos}`,
+    };
+  }
+  return {
+    que: `Encender el escenario de ${nombre} en Make: está apagado${espera}`,
+    detalle: `El escenario «${escenario}» está apagado: lo que le manda el despachador queda en la cola y no se publica. Make lo apaga solo cuando falla una conexión. Revisar en su historial qué conexión falló, arreglarla y encenderlo.${juntos}`,
+  };
+}
+
 /** Lo que dejó Make en la tarea cuando una red falló. Pura. */
 export const FALLA_EN_COMENTARIO = /post was not succes|no se pudo publicar|failed to publish/i;
 
@@ -204,10 +227,11 @@ export async function revisarPosteos(db: Db, ahora = new Date()): Promise<{ hall
     if (sc && !sc.isActive && !sinMake) {
       const cola = sc.hookId ? await make.makeColaDelWebhook(sc.hookId).catch(() => null) : null;
       if ((cola ?? 0) > 0 || (proximos ?? 0) > 0) {
+        // Si no se pudo leer el historial, se asume que corrió alguna vez: queda el aviso de siempre.
+        const logs = await make.makeScenarioLogs(sc.id, 50).catch(() => [{ status: 1 }]);
         hallazgos.push({
           tipo: "escenario_apagado", clientId: c.id, cliente: nombre, grave: true,
-          que: `Encender el escenario de ${nombre} en Make: está apagado${cola ? ` y tiene ${cola} ${cola === 1 ? "post trabado" : "posts trabados"} en la cola` : ""}${proximos ? ` (${proximos} programados esta semana)` : ""}`,
-          detalle: `El escenario «${sc.name}» está apagado: lo que le manda el despachador queda en la cola y no se publica. Make lo apaga solo cuando falla una conexión. Revisar en su historial qué conexión falló, arreglarla y encenderlo.${cola && cola > 1 ? ` Al encenderlo salen los ${cola} de la cola juntos: si alguno ya no corresponde, borrarlo de la cola antes.` : ""}`,
+          ...avisoEscenarioApagado(nombre, sc.name, cola, proximos, logs),
           clave: `escenario_apagado:${c.id}`,
         });
       }

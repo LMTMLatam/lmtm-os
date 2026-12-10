@@ -301,7 +301,7 @@ const CORE_TOOLS: ToolDef[] = [
     function: {
       name: "get_web_contenido",
       description:
-        "Entra al WordPress del cliente (sesión temporal de administrador que da Hostinger, sin contraseñas) y busca DÓNDE aparece un texto: páginas y entradas (con el widget de Elementor exacto) e ítems de menú. Con administradores=true lista los administradores (para revisar una web hackeada). Devuelve los postId / menuItemId que pide proponer_cambio_web. Solo lectura.",
+        "Entra al WordPress del cliente (sesión temporal de administrador que da Hostinger, sin contraseñas) y busca DÓNDE aparece un texto: páginas y entradas (con el widget de Elementor exacto) e ítems de menú. Con administradores=true lista los administradores (para revisar una web hackeada). Devuelve los postId / menuItemId que pide proponer_cambio_web y, en páginas sin Elementor (Divi, Gutenberg), `contenidoCrudo`: el texto exacto como está guardado, para copiar en `buscar` sin probar a ciegas. Solo lectura.",
       parameters: {
         type: "object",
         properties: {
@@ -3143,13 +3143,15 @@ export function agentToolsRoutes(
         const { agregarNegativas } = await import("../services/ads-actions.js");
         const r = await agregarNegativas(db, {
           clientId, campaignId, terminos, agentId: ctx.agentId,
-          approved: autorizada, ensayo: params.ensayo === true,
+          approved: autorizada, ensayo: params.ensayo === true, firmaHumana,
         });
-        // El rechazo por marca se informa SIEMPRE, salga bien o mal: es el dato
-        // que evita que el agente vuelva a proponer lo mismo en el próximo ciclo.
-        const nota = r.rechazadosPorMarca?.length
-          ? ` No se incluyeron por ser de la marca: ${r.rechazadosPorMarca.join(", ")}.`
-          : "";
+        // Lo que se sacó se informa SIEMPRE, salga bien o mal: es el dato que
+        // evita que el agente vuelva a proponer lo mismo en el próximo ciclo.
+        const nota = [
+          r.rechazadosPorMarca?.length ? ` No se incluyeron por ser de la marca: ${r.rechazadosPorMarca.join(", ")}.` : "",
+          r.yaEstaban?.length ? ` Ya eran negativas: ${r.yaEstaban.join(", ")}.` : "",
+          r.frenados?.length ? ` No se agregaron: ${r.frenados.map((f) => `«${f.termino}» (${f.motivo})`).join("; ")}.` : "",
+        ].join("");
         if (r.approvalRequired) {
           const ts = r.aplicados ?? terminos;
           return dejarEnHoy(clientId, "pauta:negativas", `Agregar ${ts.length} ${ts.length === 1 ? "negativa" : "negativas"} en Google: ${ts.slice(0, 3).join(", ")}${ts.length > 3 ? "…" : ""}`,

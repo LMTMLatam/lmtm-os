@@ -12,6 +12,10 @@ describe("página Datos del cliente de otra empresa", () => {
     expect(datosDeOtraEmpresa("Datos del cliente (automático)", pagina("UltraFibra SRL"), "ULTRA FIBRA")).toBeNull();
     expect(datosDeOtraEmpresa("Datos del cliente (automático)", pagina("Reno Amoblamientos"), "RENO")).toBeNull();
   });
+  it("acepta la razón social que está en el alias", () => {
+    expect(datosDeOtraEmpresa("Datos del cliente (automático)", pagina("Megalink SRL"), "ULTRAFIBRA")).toBeNull();
+    expect(datosDeOtraEmpresa("Datos del cliente (automático)", pagina("Megalink SRL"), "Criser")).toBe("Megalink SRL");
+  });
   it("no toca otras páginas ni las que no traen nombre", () => {
     expect(datosDeOtraEmpresa("Enfoque Técnico", pagina("Cliente Natural"), "Criser")).toBeNull();
     expect(datosDeOtraEmpresa("Datos del cliente (automático)", "sin nombre", "Criser")).toBeNull();

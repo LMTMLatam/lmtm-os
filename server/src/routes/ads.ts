@@ -4687,23 +4687,59 @@ export function adsRoutes(db: Db): Router {
     const companyId = String(req.query.companyId ?? "");
     assertCompanyAccess(req, companyId);
     const { destinosPosibles, esRedPropia } = await import("../services/publicar-redes.js");
-    if (!esRedPropia(req.query.red)) return res.status(400).json({ error: "red tiene que ser linkedin, google o youtube" });
+    if (!esRedPropia(req.query.red)) return res.status(400).json({ error: "red tiene que ser linkedin, google, youtube o tiktok" });
     res.json(await destinosPosibles(db, companyId, req.query.red));
   });
   // POST /ops/publicar/ensayo { clientId, forma, piezaLink, pagina? } — todo el camino de publicar en Facebook e Instagram
   // menos el último paso: la pieza sale de Drive y Meta la acepta, pero no se publica (en Facebook se borra al terminar).
   router.post("/ops/publicar/ensayo", async (req, res) => {
     assertAdminEmpresa(req);
-    const b = (req.body ?? {}) as { clientId?: unknown; forma?: unknown; piezaLink?: unknown; pagina?: unknown };
+    const b = (req.body ?? {}) as { clientId?: unknown; forma?: unknown; piezaLink?: unknown; pagina?: unknown; red?: unknown; copy?: unknown };
     const c = await resolveClient(String(b.clientId ?? ""), db);
     if (!c) return res.status(404).json({ error: "client not found" });
     const forma = (["foto", "carrusel", "video", "story"] as const).find((f) => f === b.forma);
     if (!forma || typeof b.piezaLink !== "string") return res.status(400).json({ error: "forma (foto, carrusel, video o story) y piezaLink son obligatorios" });
+    // { red: "youtube" }: sube el video al canal elegido en la ficha, en privado. Hay que borrarlo a mano después.
+    if (b.red === "youtube") {
+      const { publicarEnRedes } = await import("../services/publicar-redes.js");
+      const [fila] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, c.id)).limit(1);
+      return res.json(await publicarEnRedes(db, fila?.metadata, [{ red: "YouTube", forma: "video", via: "propia" }], { copy: typeof b.copy === "string" && b.copy.trim() ? b.copy : "Ensayo de LMTM-OS. No publicar.", piezaLink: b.piezaLink, ensayo: true }));
+    }
     const { publicarEnMeta } = await import("../services/publicar-meta.js");
     const destinos = (forma === "story" ? ["Instagram"] : ["Facebook", "Instagram"]).map((red) => ({ red, forma, via: "meta" as const }));
     const r = await publicarEnMeta(db, c.id, destinos, { copy: "Ensayo de LMTM-OS. No publicar.", piezaLink: b.piezaLink, largo: false, ensayo: true, pagina: typeof b.pagina === "string" && /^\d{5,25}$/.test(b.pagina) ? b.pagina : undefined });
     console.log(`[ensayo] ${c.name.trim()} ${forma}: ${Object.entries(r).map(([red, x]) => `${red} ${x.ok ? "ok" : x.error}`).join(" · ")}`);
     res.json(r);
+  });
+  // GET /ops/publicar/tiktok/creador?clientId= — la cuenta de TikTok del cliente y lo que TikTok le deja elegir hoy.
+  router.get("/ops/publicar/tiktok/creador", async (req, res) => {
+    assertAdminEmpresa(req);
+    const c = await resolveClient(String(req.query.clientId ?? ""), db);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    const { creadorDeTiktok } = await import("../services/publicar-redes.js");
+    const [fila] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, c.id)).limit(1);
+    res.json(await creadorDeTiktok(db, fila?.metadata).catch((e) => { throw unprocessable(e instanceof Error ? e.message : String(e)); }));
+  });
+  // POST /ops/publicar/tiktok { clientId, piezaLink, copy, opciones } — publica un video en TikTok con lo que la persona
+  // eligió en la pantalla. TikTok exige esa pantalla antes de cada posteo: por eso no sale solo desde el despacho.
+  router.post("/ops/publicar/tiktok", async (req, res) => {
+    assertAdminEmpresa(req);
+    const b = (req.body ?? {}) as { clientId?: unknown; piezaLink?: unknown; copy?: unknown; opciones?: Record<string, unknown> };
+    const c = await resolveClient(String(b.clientId ?? ""), db);
+    if (!c) return res.status(404).json({ error: "client not found" });
+    if (typeof b.piezaLink !== "string" || typeof b.copy !== "string" || !b.copy.trim()) return res.status(400).json({ error: "piezaLink y copy son obligatorios" });
+    const { creadorDeTiktok, opcionesInvalidas, publicarEnRedes } = await import("../services/publicar-redes.js");
+    const [fila] = await db.select({ metadata: clients.metadata }).from(clients).where(eq(clients.id, c.id)).limit(1);
+    const o = b.opciones ?? {};
+    const opciones = { privacidad: String(o.privacidad ?? ""), comentarios: o.comentarios === true, duo: o.duo === true, stitch: o.stitch === true, marcaPropia: o.marcaPropia === true, pagado: o.pagado === true };
+    const creador = await creadorDeTiktok(db, fila?.metadata).catch((e) => { throw unprocessable(e instanceof Error ? e.message : String(e)); });
+    const mal = opcionesInvalidas(opciones, creador.privacidades);
+    if (mal) return res.status(422).json({ error: mal });
+    // Lo que la cuenta tiene apagado no se puede prender desde acá.
+    Object.assign(opciones, { comentarios: opciones.comentarios && !creador.sinComentarios, duo: opciones.duo && !creador.sinDuo, stitch: opciones.stitch && !creador.sinStitch });
+    const r = await publicarEnRedes(db, fila?.metadata, [{ red: "TikTok", forma: "video", via: "propia" }], { copy: b.copy, piezaLink: b.piezaLink, tiktok: opciones });
+    console.log(`[tiktok] ${c.name.trim()}: ${r.TikTok?.ok ? "publicado" : r.TikTok?.error}`);
+    res.json(r.TikTok);
   });
   // PUT /clients/:id/publicar/:red { conexion, id } | { id: null } — en qué página, ficha o canal publica ese cliente.
   router.put("/clients/:id/publicar/:red", async (req, res) => {
@@ -4713,7 +4749,7 @@ export function adsRoutes(db: Db): Router {
     const { destinosPosibles, esRedPropia } = await import("../services/publicar-redes.js");
     const red = req.params.red;
     if (!c || !companyId) return res.status(404).json({ error: "client not found" });
-    if (!esRedPropia(red)) return res.status(400).json({ error: "red tiene que ser linkedin, google o youtube" });
+    if (!esRedPropia(red)) return res.status(400).json({ error: "red tiene que ser linkedin, google, youtube o tiktok" });
     const { conexion, id } = (req.body ?? {}) as { conexion?: unknown; id?: unknown };
     // Se guarda solo algo que esa conexión alcanza de verdad: un id escrito a mano publicaría en cualquier lado.
     const d = id === null ? null : (await destinosPosibles(db, companyId, red)).destinos.find((x) => x.conexion === conexion && x.id === id);

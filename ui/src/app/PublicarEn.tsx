@@ -8,17 +8,18 @@ import { Link } from "@/lib/router";
 import { api } from "../api/client";
 import { useCompany } from "../context/CompanyContext";
 
-type Red = "linkedin" | "google" | "youtube";
+type Red = "linkedin" | "google" | "youtube" | "tiktok";
 interface Permiso { ok: boolean; cuenta: string | null; motivo: string | null }
 interface Cliente { id: string; slug: string; nombre: string; modo: string; facebook: Permiso; instagram: Permiso; propias: Partial<Record<Red, { conexion: string; id: string; nombre: string }>> }
 interface Datos { redes: Array<{ red: Red; appLista: boolean; conexiones: Array<{ id: string; label: string; status: string; error: string | null }> }>; clientes: Cliente[] }
 interface Destino { conexion: string; id: string; nombre: string; cuenta: string }
 
-const NOMBRE: Record<Red, string> = { linkedin: "LinkedIn", google: "Ficha de Google", youtube: "YouTube" };
+const NOMBRE: Record<Red, string> = { linkedin: "LinkedIn", google: "Ficha de Google", youtube: "YouTube", tiktok: "TikTok" };
 const QUE: Record<Red, string> = {
   linkedin: "Entra quien administra las páginas de los clientes. Con una conexión alcanzan todas las que administre.",
   google: "Entra la cuenta que administra las fichas. Con una conexión alcanzan todas las que administre.",
   youtube: "Una conexión por canal: al entrar, Google pregunta cuál.",
+  tiktok: "Una conexión por cuenta: entra quien maneja esa cuenta de TikTok.",
 };
 
 function MetaCelda({ p }: { p: Permiso }) {
@@ -73,7 +74,7 @@ export function PublicarEn() {
         LMTM-OS puede publicar en Facebook por <b className="text-l-tinta">{clientes.filter((c) => c.facebook.ok).length}</b> de {clientes.length} clientes y en Instagram por <b className="text-l-tinta">{clientes.filter((c) => c.instagram.ok).length}</b>.
         Elegir una página acá no publica nada: sale por LMTM-OS recién cuando el cliente pasa a «LMTM-OS publica» en su Cuenta.
       </p>
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {redes.map((r) => (
           <section key={r.red} className="rounded-[14px] border border-l-linea bg-l-sup p-4" aria-label={NOMBRE[r.red]}>
             <h3 className="text-[15px] font-semibold text-l-tinta">{NOMBRE[r.red]}</h3>

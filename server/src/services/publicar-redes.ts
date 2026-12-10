@@ -15,16 +15,18 @@ import { adsConnections } from "@paperclipai/db";
 import type { Destino } from "./despacho.js";
 import { archivosDe, firmar, linkDePieza, type Archivo } from "./publicar-meta.js";
 
-export type RedPropia = "linkedin" | "google" | "youtube";
-export const REDES_PROPIAS: RedPropia[] = ["linkedin", "google", "youtube"];
+export type RedPropia = "linkedin" | "google" | "youtube" | "tiktok";
+export const REDES_PROPIAS: RedPropia[] = ["linkedin", "google", "youtube", "tiktok"];
 export const esRedPropia = (r: unknown): r is RedPropia => REDES_PROPIAS.includes(r as RedPropia);
-const NOMBRE: Record<RedPropia, string> = { linkedin: "LinkedIn", google: "Google", youtube: "YouTube" };
+const NOMBRE: Record<RedPropia, string> = { linkedin: "LinkedIn", google: "Google", youtube: "YouTube", tiktok: "TikTok" };
 
 const G = "https://www.googleapis.com/auth";
 const CFG: Record<RedPropia, { auth: string; token: string; scopes: string[]; env: string }> = {
   linkedin: { auth: "https://www.linkedin.com/oauth/v2/authorization", token: "https://www.linkedin.com/oauth/v2/accessToken", scopes: ["w_organization_social", "rw_organization_admin"], env: "LINKEDIN_PUBLICAR" },
   google: { auth: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", scopes: ["openid", "email", `${G}/business.manage`], env: "GOOGLE_PUBLICAR" },
   youtube: { auth: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token", scopes: [`${G}/youtube.upload`, `${G}/youtube.readonly`], env: "GOOGLE_PUBLICAR" },
+  // TikTok llama «client_key» al id de la app y separa los permisos con coma.
+  tiktok: { auth: "https://www.tiktok.com/v2/auth/authorize/", token: "https://open.tiktokapis.com/v2/oauth/token/", scopes: ["user.info.basic", "video.publish"], env: "TIKTOK_PUBLICAR" },
 };
 
 const pausa = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
@@ -59,9 +61,9 @@ export async function urlParaConectar(red: RedPropia, companyId: string, ahora =
   const vence = ahora + 30 * 60_000;
   const url = new URL(CFG[red].auth);
   const p: Record<string, string> = {
-    client_id: app(red).id, redirect_uri: await vuelta(), response_type: "code", scope: CFG[red].scopes.join(" "),
+    [red === "tiktok" ? "client_key" : "client_id"]: app(red).id, redirect_uri: await vuelta(), response_type: "code", scope: CFG[red].scopes.join(red === "tiktok" ? "," : " "),
     state: Buffer.from(JSON.stringify({ platform: `publicar_${red}`, companyId, vence, firma: firmaDeEstado(red, companyId, vence) })).toString("base64url"),
-    ...(red === "linkedin" ? {} : { access_type: "offline", prompt: "consent select_account" }),
+    ...(red === "linkedin" || red === "tiktok" ? {} : { access_type: "offline", prompt: "consent select_account" }),
   };
   for (const [k, v] of Object.entries(p)) url.searchParams.set(k, v);
   return url.toString();
@@ -76,12 +78,12 @@ export function leerEstado(e: { platform?: unknown; companyId?: unknown; vence?:
   return esperada.length === dada.length && timingSafeEqual(esperada, dada) ? { red, companyId: e.companyId } : null;
 }
 
-interface Permiso { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string; error?: string; error_description?: string }
+interface Permiso { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string; open_id?: string; error?: string; error_description?: string }
 
 async function pedirToken(red: RedPropia, cuerpo: Record<string, string>): Promise<Permiso & { access_token: string }> {
   const r = await fetch(CFG[red].token, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: app(red).id, client_secret: app(red).secreto, ...cuerpo }), signal: AbortSignal.timeout(20_000),
+    body: new URLSearchParams({ [red === "tiktok" ? "client_key" : "client_id"]: app(red).id, client_secret: app(red).secreto, ...cuerpo }), signal: AbortSignal.timeout(20_000),
   });
   const j = (await r.json().catch(() => ({}))) as Permiso;
   if (!r.ok || !j.access_token) throw new Error(`${NOMBRE[red]} no dio el permiso: ${j.error_description ?? j.error ?? r.status}`);
@@ -91,7 +93,7 @@ async function pedirToken(red: RedPropia, cuerpo: Record<string, string>): Promi
 /** Termina la conexión: canjea el código, averigua de quién es y guarda una fila por cuenta (o refresca la que ya había). */
 export async function guardarConexion(db: Db, red: RedPropia, companyId: string, code: string): Promise<string> {
   const t = await pedirToken(red, { code, grant_type: "authorization_code", redirect_uri: await vuelta() });
-  if (red !== "linkedin" && !t.refresh_token) throw new Error("Google no entregó un permiso duradero: volvé a conectar.");
+  if (red !== "linkedin" && !t.refresh_token) throw new Error(`${NOMBRE[red]} no entregó un permiso duradero: volvé a conectar.`);
   let cuenta: { id: string; nombre: string };
   if (red === "youtube") {
     const c = (await llamar<{ items?: Array<{ id: string; snippet?: { title?: string } }> }>(red, t.access_token, "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true")).json.items?.[0];
@@ -101,6 +103,10 @@ export async function guardarConexion(db: Db, red: RedPropia, companyId: string,
     const email = (JSON.parse(Buffer.from((t.id_token ?? "").split(".")[1] ?? "", "base64url").toString() || "{}") as { email?: string }).email;
     if (!email) throw new Error("Google no dijo de qué cuenta es el permiso.");
     cuenta = { id: email, nombre: email };
+  } else if (red === "tiktok") {
+    if (!t.open_id) throw new Error("TikTok no dijo de qué cuenta es el permiso.");
+    const u = (await llamar<{ data?: { user?: { display_name?: string } } }>(red, t.access_token, "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name")).json.data?.user;
+    cuenta = { id: t.open_id, nombre: u?.display_name ?? t.open_id };
   } else {
     const yo = (await paginasDeLinkedin(t.access_token))[0]?.administrador;
     if (!yo) throw new Error("Esa cuenta de LinkedIn no administra ninguna página de empresa.");
@@ -156,6 +162,8 @@ async function llamar<T>(red: RedPropia, token: string, url: string, cuerpo?: un
     const detalle = e?.message ?? (typeof e?.error === "object" ? e.error.message : e?.error) ?? txt;
     throw new Error(`${NOMBRE[red]} respondió ${r.status}: ${String(detalle).replace(/\s+/g, " ").slice(0, 300)}`);
   }
+  const tk = red === "tiktok" ? (json as { error?: { code?: string; message?: string } } | null)?.error : null;
+  if (tk?.code && tk.code !== "ok") throw new Error(`TikTok respondió ${tk.code}: ${String(tk.message ?? "").slice(0, 300)}`);
   return { json: json as T, headers: r.headers };
 }
 
@@ -249,7 +257,7 @@ export function hastaBytes(texto: string, tope: number): string {
 
 /** Puro. Por qué un copy no entra en una red, o null. No se recorta solo: se publicaría algo que nadie aprobó. */
 export function noEntra(red: RedPropia, copy: string): string | null {
-  const tope = red === "linkedin" ? 3000 : red === "google" ? 1500 : null;
+  const tope = red === "linkedin" ? 3000 : red === "google" ? 1500 : red === "tiktok" ? 2200 : null;
   return tope && copy.length > tope ? `El copy tiene ${copy.length} caracteres y ${NOMBRE[red]} acepta ${tope}.` : null;
 }
 
@@ -356,7 +364,7 @@ const PEDAZO = 16 * 1024 * 1024; // tiene que ser múltiplo de 256 KB
 /** Puro. Desde qué byte seguir según la respuesta 308 de YouTube. Sin «Range», no recibió nada. */
 export const seguirDesde = (range: string | null): number => { const m = /-(\d+)$/.exec(range ?? ""); return m ? Number(m[1]) + 1 : 0; };
 
-async function enYoutube(token: string, copy: string, archivos: Archivo[]): Promise<{ id: string; link: string }> {
+async function enYoutube(token: string, copy: string, archivos: Archivo[], privado = false): Promise<{ id: string; link: string }> {
   const v = archivos.find((a) => a.video);
   if (!v) throw new Error("La pieza no es un video.");
   const titulo = tituloParaYoutube(copy);
@@ -365,7 +373,7 @@ async function enYoutube(token: string, copy: string, archivos: Archivo[]): Prom
   const inicio = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet%2Cstatus", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Length": String(total), "X-Upload-Content-Type": mime },
-    body: JSON.stringify({ snippet: { title: titulo, description: hastaBytes(copy.replace(/[<>]/g, ""), 5000) }, status: { privacyStatus: "public", selfDeclaredMadeForKids: false } }),
+    body: JSON.stringify({ snippet: { title: titulo, description: hastaBytes(copy.replace(/[<>]/g, ""), 5000) }, status: { privacyStatus: privado ? "private" : "public", selfDeclaredMadeForKids: false } }),
     signal: AbortSignal.timeout(60_000),
   });
   const sesion = inicio.headers.get("location");
@@ -398,12 +406,57 @@ async function enYoutube(token: string, copy: string, archivos: Archivo[]): Prom
   }
 }
 
+// ── TikTok ──────────────────────────────────────────────────────────────────
+
+const TT = "https://open.tiktokapis.com/v2/post/publish";
+
+/** Lo que la persona elige antes de cada posteo. TikTok exige que lo elija ella: ningún valor por defecto. */
+export interface OpcionesTiktok { privacidad: string; comentarios: boolean; duo: boolean; stitch: boolean; marcaPropia: boolean; pagado: boolean }
+export interface CreadorTiktok { apodo: string; usuario: string; avatar: string | null; privacidades: string[]; sinComentarios: boolean; sinDuo: boolean; sinStitch: boolean; maxSegundos: number }
+
+/** La cuenta de TikTok elegida en la ficha: quién es y qué le deja elegir TikTok hoy. Se pide cada vez que se abre la pantalla. */
+export async function creadorDeTiktok(db: Db, metadata: unknown): Promise<CreadorTiktok> {
+  const donde = dondePublica(metadata).tiktok;
+  if (!donde) throw new Error("TikTok no está elegido en la ficha del cliente.");
+  const d = (await llamar<{ data?: { creator_nickname?: string; creator_username?: string; creator_avatar_url?: string; privacy_level_options?: string[]; comment_disabled?: boolean; duet_disabled?: boolean; stitch_disabled?: boolean; max_video_post_duration_sec?: number } }>("tiktok", await tokenDe(db, "tiktok", donde.conexion), `${TT}/creator_info/query/`, {})).json.data ?? {};
+  return { apodo: d.creator_nickname ?? donde.nombre, usuario: d.creator_username ?? "", avatar: d.creator_avatar_url ?? null, privacidades: d.privacy_level_options ?? [], sinComentarios: d.comment_disabled === true, sinDuo: d.duet_disabled === true, sinStitch: d.stitch_disabled === true, maxSegundos: d.max_video_post_duration_sec ?? 0 };
+}
+
+/** Puro. Por qué esas opciones no se pueden mandar, o null. Son las reglas de TikTok para contenido comercial. */
+export function opcionesInvalidas(o: OpcionesTiktok | undefined, permitidas?: string[]): string | null {
+  if (!o || !o.privacidad) return "Falta elegir quién puede ver el video en TikTok.";
+  if (permitidas && !permitidas.includes(o.privacidad)) return "Esa cuenta de TikTok no permite esa privacidad.";
+  if (o.pagado && o.privacidad === "SELF_ONLY") return "El contenido de marca pagado no puede ser privado.";
+  return null;
+}
+
+async function enTiktok(token: string, copy: string, archivos: Archivo[], link: (a: Archivo) => string, o: OpcionesTiktok | undefined): Promise<{ id: string; link: string | null }> {
+  const v = archivos.find((a) => a.video);
+  if (!v) throw new Error("La pieza no es un video.");
+  const mal = opcionesInvalidas(o);
+  if (mal || !o) throw new Error(mal ?? "Faltan las opciones de TikTok.");
+  // TikTok baja el video de nuestro link: el dominio está verificado en la app (URL properties).
+  const ini = await llamar<{ data?: { publish_id?: string } }>("tiktok", token, `${TT}/video/init/`, {
+    post_info: { title: copy, privacy_level: o.privacidad, disable_comment: !o.comentarios, disable_duet: !o.duo, disable_stitch: !o.stitch, brand_organic_toggle: o.marcaPropia, brand_content_toggle: o.pagado },
+    source_info: { source: "PULL_FROM_URL", video_url: link(v) },
+  });
+  const id = ini.json.data?.publish_id;
+  if (!id) throw new Error("TikTok aceptó el pedido pero no dijo cuál es.");
+  for (let i = 0; i < 60; i++) {
+    await pausa(5_000);
+    const e = (await llamar<{ data?: { status?: string; fail_reason?: string; publicaly_available_post_id?: Array<string | number> } }>("tiktok", token, `${TT}/status/fetch/`, { publish_id: id })).json.data ?? {};
+    if (e.status === "FAILED") throw new Error(`TikTok no pudo publicar el video: ${e.fail_reason ?? "sin motivo"}.`);
+    if (e.status === "PUBLISH_COMPLETE") { const post = e.publicaly_available_post_id?.[0]; return { id: String(post ?? id), link: null }; }
+  }
+  throw new Error("TikTok sigue procesando el video después de 5 minutos: revisá la cuenta antes de volver a mandarlo.");
+}
+
 // ── Publicar ────────────────────────────────────────────────────────────────
 
 export interface ResultadoRed { ok: boolean; via: "propia"; id?: string; link?: string | null; error?: string }
 
 /** Publica en cada red pedida. Una que falla no frena a las otras: cada una devuelve su resultado. */
-export async function publicarEnRedes(db: Db, metadata: unknown, destinos: Destino[], p: { copy: string; piezaLink: string | null }): Promise<Record<string, ResultadoRed>> {
+export async function publicarEnRedes(db: Db, metadata: unknown, destinos: Destino[], p: { copy: string; piezaLink: string | null; ensayo?: boolean; tiktok?: OpcionesTiktok }): Promise<Record<string, ResultadoRed>> {
   const out: Record<string, ResultadoRed> = {};
   const elegidas = dondePublica(metadata);
   const { URL_BASE } = await import("./guia-contenido.js");
@@ -414,13 +467,16 @@ export async function publicarEnRedes(db: Db, metadata: unknown, destinos: Desti
       const red = d.red.toLowerCase();
       const donde = esRedPropia(red) ? elegidas[red] : undefined;
       if (!esRedPropia(red) || !donde) throw new Error(`${d.red} no está elegida en la ficha del cliente.`);
+      // El ensayo solo existe donde la red deja subir sin mostrar: YouTube, en privado.
+      if (p.ensayo && red !== "youtube") throw new Error(`${d.red} no tiene ensayo: publicaría de verdad.`);
       const largo = noEntra(red, p.copy);
       if (largo) throw new Error(largo);
       archivos ??= d.forma === "texto" ? [] : await archivosDe(p.piezaLink);
       const token = await tokenDe(db, red, donde.conexion);
       const r = red === "linkedin" ? await enLinkedin(token, donde.id, d, p.copy, archivos)
         : red === "google" ? await enGoogle(token, donde.id, d, p.copy, archivos, (a) => linkDePieza(a.id, vence, true, URL_BASE()))
-        : await enYoutube(token, p.copy, archivos);
+        : red === "tiktok" ? await enTiktok(token, p.copy, archivos, (a) => linkDePieza(a.id, vence, false, URL_BASE()), p.tiktok)
+        : await enYoutube(token, p.copy, archivos, p.ensayo === true);
       out[d.red] = { ok: true, via: "propia", ...r };
     } catch (e) {
       out[d.red] = { ok: false, via: "propia", error: e instanceof Error ? e.message : String(e) };

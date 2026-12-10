@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armarMensajes, conexionesEnRiesgo, corridasAMano, explicarFalla, fallasRecientes, FALLA_EN_COMENTARIO, type Hallazgo } from "../salud-posteos.js";
+import { armarMensajes, avisoEscenarioApagado, conexionesEnRiesgo, corridasAMano, explicarFalla, fallasRecientes, FALLA_EN_COMENTARIO, type Hallazgo } from "../salud-posteos.js";
 import { decidirAviso } from "../../avisos/politica.js";
 
 const AHORA = new Date("2026-10-15T01:00:00Z");
@@ -90,5 +90,23 @@ describe("todo lo de publicación va a WhatsApp", () => {
     expect(m.map((x) => x.items.length)).toEqual([8, 2, 1]);
     expect(m[0].texto).toMatch(/esto no está saliendo/);
     expect(m[2].texto).toMatch(/para que no se caiga/);
+  });
+});
+
+describe("escenario apagado con posts esperando", () => {
+  it("si nunca corrió no pide encenderlo: falta conectar las redes del cliente (Randstad 08/12)", () => {
+    const soloEdiciones = [{ type: "modify" }, { type: "modify" }];
+    const a = avisoEscenarioApagado("Randstad", "Randstad", 1, null, soloEdiciones);
+    expect(a.que).toBe("Configurar el escenario de Randstad en Make: nunca publicó y tiene 1 post trabado en la cola");
+    expect(a.detalle).toContain("nunca corrió");
+    expect(a.detalle).toContain("Prenderlo así no publica");
+    expect(a.detalle).not.toContain("Make lo apaga solo");
+  });
+
+  it("si ya corrió alguna vez, es el apagado de siempre: buscar la conexión que falló", () => {
+    const a = avisoEscenarioApagado("CARVUK", "CARVUK", 3, 2, [{ status: 3 }, { type: "modify" }]);
+    expect(a.que).toBe("Encender el escenario de CARVUK en Make: está apagado y tiene 3 posts trabados en la cola (2 programados esta semana)");
+    expect(a.detalle).toContain("Make lo apaga solo cuando falla una conexión");
+    expect(a.detalle).toContain("salen los 3 de la cola juntos");
   });
 });

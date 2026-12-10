@@ -414,6 +414,11 @@ export async function createApp(
     const { initParteMarcos } = await import("./avisos/parte-marcos.js");
     initParteMarcos(db);
   } catch (e) { console.warn("[parte-marcos] init failed:", e); }
+  // Cliente sin contestar hace 2 h en su grupo (08/12). Apagado salvo LMTM_AVISO_SIN_CONTESTAR=on.
+  try {
+    const { initSinContestar } = await import("./avisos/sin-contestar.js");
+    initSinContestar(db);
+  } catch (e) { console.warn("[sin-contestar] init failed:", e); }
   // Informes semanales (rediseño B3): los lunes desde las 10:00 arma los
   // borradores de la semana que terminó. LMTM_INFORMES_SEMANALES=off lo apaga.
   try {

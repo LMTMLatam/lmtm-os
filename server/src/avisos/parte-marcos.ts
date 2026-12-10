@@ -55,6 +55,8 @@ export interface Parte {
   noSalieron: Array<{ clave: string; cliente: string; nombre: string; fecha: Date; motivo: string }>;
   sigueRoto: Array<{ cliente: string; que: string; desde: Date | null }>;
   porPerderse: Array<{ cliente: string; nombre: string; fecha: Date; falta: string[] }>;
+  /** Venían publicando y no tienen nada cargado para la semana que viene (pedido de Marcos 08/12: «eso es alerta»). */
+  sinCargar?: Array<{ cliente: string; ultimo: Date }>;
   ademas: string[];
   url: string;
   ahora: Date;
@@ -71,16 +73,33 @@ export function armarParte(p: Parte): string {
     ...seccion(`🔧 *Sigue roto (${p.sigueRoto.length})*`, p.sigueRoto.map((x) => `• *${x.cliente}*: ${corto(x.que, 190)}${x.desde ? ` · avisado desde el ${fechaDePost(x.desde.toISOString()).slice(4, 9)}` : ""}`)),
     ...seccion(`⏳ *Se pierden si nadie los completa (${p.porPerderse.length})*`, p.porPerderse.map((x) => `• ${fechaDePost(x.fecha.toISOString())} · *${x.cliente}* «${corto(x.nombre, 40)}»: falta ${x.falta.join(" y ")}`)),
     ...(p.porPerderse.length ? ["_Lo que se corrige en la planilla llega a ClickUp a eso de las 10. Después de esa hora, corregilo en ClickUp._"] : []),
+    ...seccion(`📭 *Sin nada cargado para los próximos 7 días (${p.sinCargar?.length ?? 0})*`, (p.sinCargar ?? []).map((x) => `• *${x.cliente}*: el último fue el ${fechaDePost(x.ultimo.toISOString()).slice(4, 9)}`)),
     ...seccion("🔴 *Además*", p.ademas),
   ];
   return [`*Publicación y fallas · ${fechaLarga(p.ahora)}*`, ...(cuerpo.length ? cuerpo : ["", "✅ Lo de ayer salió y no hay nada roto ni por perderse."]), "", p.url].join("\n");
+}
+
+/**
+ * Los que publicaron algo en los últimos 30 días y no tienen nada cargado para los próximos 7. Solo los que venían
+ * publicando: a los que no se les hacen redes (Randstad, Criser…) no se los nombra (Marcos 08/12).
+ */
+async function sinNadaCargado(db: Db, ahora: Date): Promise<Array<{ cliente: string; ultimo: Date }>> {
+  const en7 = new Date(ahora.getTime() + 7 * DIA);
+  const recientes = await db.select({ id: calendarioPosteos.clientId, cliente: clients.name, ultimo: sql<string>`max(${calendarioPosteos.fecha})` })
+    .from(calendarioPosteos).innerJoin(clients, eq(clients.id, calendarioPosteos.clientId))
+    .where(and(clienteReal(), gte(calendarioPosteos.fecha, new Date(ahora.getTime() - 30 * DIA)), lte(calendarioPosteos.fecha, ahora)))
+    .groupBy(calendarioPosteos.clientId, clients.name);
+  const conProximos = new Set((await db.selectDistinct({ id: calendarioPosteos.clientId }).from(calendarioPosteos)
+    .where(and(gte(calendarioPosteos.fecha, ahora), lte(calendarioPosteos.fecha, en7)))).map((f) => f.id));
+  return recientes.filter((r) => !conProximos.has(r.id)).map((r) => ({ cliente: r.cliente.trim(), ultimo: new Date(r.ultimo) }))
+    .sort((a, b) => a.ultimo.getTime() - b.ultimo.getTime());
 }
 
 export async function datosDelParte(db: Db, ahora = new Date()): Promise<Parte> {
   const filas = await db.select({ p: calendarioPosteos, cliente: clients.name, decision: despachos.decision, despachado: despachos.fecha })
     .from(calendarioPosteos).innerJoin(clients, eq(clients.id, calendarioPosteos.clientId))
     .leftJoin(despachos, and(eq(despachos.clientId, calendarioPosteos.clientId), eq(despachos.tareaId, calendarioPosteos.tareaId)))
-    .where(and(clienteReal(), gte(calendarioPosteos.fecha, new Date(ahora.getTime() - 3 * DIA)), lte(calendarioPosteos.fecha, new Date(ahora.getTime() + 33 * HORA))))
+    .where(and(clienteReal(), gte(calendarioPosteos.fecha, new Date(ahora.getTime() - 3 * DIA)), lte(calendarioPosteos.fecha, new Date(ahora.getTime() + 3 * DIA + 9 * HORA))))
     .orderBy(calendarioPosteos.fecha);
   const pasados = filas.filter((f) => !esBorrador(f.p)).filter((f) => f.p.fecha.getTime() < ahora.getTime() - HORA);
   const ids = [...new Set(pasados.map((f) => f.p.clientId))];
@@ -113,6 +132,7 @@ export async function datosDelParte(db: Db, ahora = new Date()): Promise<Parte> 
     noSalieron: candidatos.filter((c) => !dichos.has(marca(c.clave))).sort((a, b) => Number(b.motivo === COMPLETO) - Number(a.motivo === COMPLETO)),
     sigueRoto: await loQueSigueRoto(db),
     // Uno con fecha y nada cargado también se pierde: el 03/12 Ramasco Padilla tenía uno a las 12 y no figuró.
+    sinCargar: await sinNadaCargado(db, ahora),
     porPerderse: filas.filter((f) => f.p.fecha.getTime() > ahora.getTime()).map((f) => ({ cliente: f.cliente.trim(), nombre: f.p.nombre, fecha: horaDeSalida(f.p.fecha), falta: esBorrador(f.p) ? ["cargar todo"] : queLeFalta(f.p) })).filter((f) => f.falta.length),
     ademas: [...hoy.incidentes.map((i) => `• *${i.cliente}*: ${corto(i.que, 150)}${i.estado === "ejecutada" ? " (marcado como hecho, sin confirmar)" : ""}`), ...saldos],
     url: await urlDeHoy(db),

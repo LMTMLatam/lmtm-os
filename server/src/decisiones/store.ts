@@ -401,7 +401,7 @@ export async function ejecutar(
 
   const { resultado: _previo, ...accion } = d.accion;
   if (opts.ensayo) {
-    const resultado = await ejecutarAccion(db, { clientId: d.clientId, que: d.que, porque: d.porque, accion: accion as Accion }, opts);
+    const resultado = await ejecutarAccion(db, { clientId: d.clientId, que: d.que, porque: d.porque, accion: accion as Accion }, { ...opts, porPersona: actor.actorType === "user" });
     return { decision: d, resultado };
   }
 
@@ -426,7 +426,7 @@ async function ejecutarDeVerdad(
   accion: Accion,
   actor: Actor,
 ): Promise<{ decision: DecisionFila; resultado: ResultadoEjecucion }> {
-  const resultado = await ejecutarAccion(db, { clientId: d.clientId, que: d.que, porque: d.porque, accion }, { ensayo: false });
+  const resultado = await ejecutarAccion(db, { clientId: d.clientId, que: d.que, porque: d.porque, accion }, { ensayo: false, porPersona: actor.actorType === "user" });
 
   // Desde acá NO se puede tirar un error: la plataforma ya se tocó (o no), y
   // lo que pasó tiene que quedar escrito sí o sí. Si otro movió la decisión en

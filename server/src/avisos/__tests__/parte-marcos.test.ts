@@ -56,6 +56,12 @@ describe("el parte", () => {
     expect(t).toContain("_y 3 más_");
     expect(t).not.toContain("Posteo 12»");
   });
+  it("nombra a los que venían publicando y se quedaron sin nada cargado (Marcos 08/12)", () => {
+    const t = armarParte({ ...vacio, sinCargar: [{ cliente: "GALA", ultimo: new Date("2026-11-12T13:00:00Z") }] });
+    expect(t).toContain("📭 *Sin nada cargado para los próximos 7 días (1)*\n• *GALA*: el último fue el 12/11");
+    expect(t).not.toContain("✅");
+    expect(armarParte({ ...vacio, sinCargar: [] })).not.toContain("📭");
+  });
   it("lo que falla al publicar LMTM-OS sale siempre, como lo de Make", () => {
     expect(decidirAviso({ origen: "despacho", nivel: 5, yaDicho: false, interrupcionesHoy: 9 })).toEqual({ accion: "enviar" });
   });

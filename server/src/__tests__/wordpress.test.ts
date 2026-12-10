@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { editarTextos, frenoReemplazo, jsonSinEtiquetas, quitarOcultos, textoAnterior } from "../services/wordpress.js";
+import { editarTextos, extractosCrudos, frenoReemplazo, jsonSinEtiquetas, quitarOcultos, textoAnterior } from "../services/wordpress.js";
 import { accionDesdeParametros, describir } from "../services/hostinger.js";
 
 const SPAM = `<div style="position: absolute; left: -7566px;"><p>Las tragamonedas ofrecen grandes emociones y, con <a href="https://xbet-bolivia.com/" rel="dofollow">1xbet bolivia</a>, puedes registrarte.</p></div>`;
@@ -100,5 +100,20 @@ describe("deshacer un reemplazar_texto", () => {
   it("pide el id del cambio", () => {
     expect(typeof accionDesdeParametros({ accion: "deshacer" })).toBe("string");
     expect(accionDesdeParametros({ accion: "deshacer", actionId: "9aad0bf7-0000-4000-8000-000000000000" })).toEqual({ accion: "deshacer", actionId: "9aad0bf7-0000-4000-8000-000000000000" });
+  });
+});
+
+describe("contenido crudo en la búsqueda (Divi, hoteloscarlescano 06/12)", () => {
+  const divi = `[et_pb_map address="Av. de los Trabajadores 3971" zoom_level="16" address_lat="-38.0794443" address_lng="-57.5415252"][et_pb_map_pin pin_address_lat="-38.0794443" pin_address_lng="-57.5415252"][/et_pb_map_pin][/et_pb_map]`;
+  it("muestra cuántas veces aparece y el texto exacto de alrededor", () => {
+    const r = extractosCrudos(divi, "-38.0794443", 20);
+    expect(r?.veces).toBe(2);
+    expect(r?.extractos[0]).toContain(`address_lat="-38.0794443"`);
+    expect(r?.extractos[1]).toContain(`pin_address_lat="-38.0794443"`);
+  });
+  it("no distingue mayúsculas y no devuelve nada si no está", () => {
+    expect(extractosCrudos("<h2>Hotel Oscar</h2>", "hotel oscar")?.extractos[0]).toBe("<h2>Hotel Oscar</h2>");
+    expect(extractosCrudos(divi, "no está")).toBeUndefined();
+    expect(extractosCrudos("", "x")).toBeUndefined();
   });
 });

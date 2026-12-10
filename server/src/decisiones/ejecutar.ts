@@ -24,7 +24,7 @@ const pesos = (n: number) => `$${Math.round(n).toLocaleString("es-AR")}`;
 export async function ejecutarAccion(
   db: Db,
   d: Pick<DecisionFila, "clientId" | "que" | "porque"> & { accion: Accion },
-  opts: { ensayo: boolean },
+  opts: { ensayo: boolean; porPersona?: boolean },
 ): Promise<ResultadoEjecucion> {
   const at = new Date().toISOString();
   const { ensayo } = opts;
@@ -117,7 +117,8 @@ export async function ejecutarAccion(
     if (accion.tipo === "negativas") {
       // Google con validateOnly en el ensayo; la marca se protege adentro.
       const { agregarNegativas } = await import("../services/ads-actions.js");
-      const r = await agregarNegativas(db, { clientId, campaignId: accion.campaignId, terminos: accion.terminos, approved: !ensayo, ensayo });
+      // Sin persona (el piloto automático) solo pasa lo que los números prueban.
+      const r = await agregarNegativas(db, { clientId, campaignId: accion.campaignId, terminos: accion.terminos, approved: !ensayo, ensayo, firmaHumana: opts.porPersona === true });
       const marca = r.rechazadosPorMarca?.length ? ` No se incluyeron por ser de la marca: ${r.rechazadosPorMarca.join(", ")}.` : "";
       if (!r.ok) return fin(false, `${r.error ?? "No se pudieron agregar las negativas."}${marca}`);
       const n = r.aplicados?.length ?? 0;

@@ -37,7 +37,7 @@ import { adsCampaigns, adsAdsets, adsConnections, agentActions, clients } from "
 import { and, eq } from "drizzle-orm";
 import { withFreshAccessToken } from "./ads/token-refresh.js";
 import { mutate, searchStream } from "./ads/providers/google.js";
-import { esTerminoDeMarca, variantesDeMarca } from "./ads-keywords.js";
+import { claveTermino, esTerminoDeMarca, evidenciaDeCampana, faltaEvidencia, pisaKeywordPropia, variantesDeMarca, type EvidenciaCampana } from "./ads-keywords.js";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 
@@ -147,7 +147,35 @@ export interface ResultadoNegativas {
   aplicados?: string[];
   /** Términos rechazados por ser de la marca, con el motivo a la vista. */
   rechazadosPorMarca?: string[];
+  /** Ya eran negativas de la campaña: no se repiten. */
+  yaEstaban?: string[];
+  /** Los que no pasaron las guardas de evidencia o de keyword propia, con el motivo. */
+  frenados?: Array<{ termino: string; motivo: string }>;
   ensayo?: boolean;
+}
+
+/**
+ * Qué negativas se aplican de verdad. Nunca las que ya están ni las que apagan
+ * una keyword propia; sin firma humana (agente solo o piloto automático),
+ * además, solo las que los números de la campaña prueban. Una persona puede
+ * negativizar algo irrelevante con pocos clics: ella lo leyó. Puro.
+ */
+export function planNegativas(pedidos: string[], ev: EvidenciaCampana, firmaHumana: boolean) {
+  const aplicar: string[] = [];
+  const yaEstaban: string[] = [];
+  const frenados: Array<{ termino: string; motivo: string }> = [];
+  for (const t of pedidos) {
+    const k = claveTermino(t);
+    if (ev.negativas.has(k)) { yaEstaban.push(t); continue; }
+    if (pisaKeywordPropia(t, ev.keywords)) { frenados.push({ termino: t, motivo: "apagaría una keyword propia de la campaña" }); continue; }
+    if (!firmaHumana) {
+      const s = ev.terminos.get(k);
+      const motivo = s ? faltaEvidencia(s, ev) : "no aparece en las búsquedas de la campaña de los últimos 30 días: no sale de la auditoría";
+      if (motivo) { frenados.push({ termino: t, motivo }); continue; }
+    }
+    aplicar.push(t);
+  }
+  return { aplicar, yaEstaban, frenados };
 }
 
 /**
@@ -170,6 +198,8 @@ export async function agregarNegativas(
     agentId?: string | null;
     approved?: boolean;
     ensayo?: boolean;
+    /** Lo firmó una persona (no el agente solo ni el piloto): levanta la guarda de evidencia. */
+    firmaHumana?: boolean;
   },
 ): Promise<ResultadoNegativas> {
   const { clientId, campaignId } = input;
@@ -216,7 +246,13 @@ export async function agregarNegativas(
 
   try {
     const fresca = await withFreshAccessToken(db, conn);
-    await mutate(fresca, cuenta, "campaignCriteria", aplicables.map((t) => ({
+    const ev = await evidenciaDeCampana(fresca, cuenta, campaignId);
+    const { aplicar, yaEstaban, frenados } = planNegativas(aplicables, ev, input.firmaHumana === true);
+    if (aplicar.length === 0) {
+      const motivos = [...yaEstaban.map((t) => `«${t}» ya era negativa`), ...frenados.map((f) => `«${f.termino}»: ${f.motivo}`)].join("; ");
+      return { ok: false, rechazadosPorMarca, yaEstaban, frenados, error: `No se agregó ninguna negativa en "${camp.name}". ${motivos}.` };
+    }
+    await mutate(fresca, cuenta, "campaignCriteria", aplicar.map((t) => ({
       create: {
         campaign: `customers/${cuenta}/campaigns/${campaignId}`,
         negative: true,
@@ -228,10 +264,16 @@ export async function agregarNegativas(
       await db.insert(agentActions).values({
         clientId, agentId: input.agentId ?? null, kind: "add_negative_keywords",
         entityType: "campaign", entityId: campaignId,
-        detail: { name: camp.name, cuenta, terminos: aplicables, rechazadosPorMarca },
+        detail: {
+          name: camp.name, cuenta, terminos: aplicar, rechazadosPorMarca, yaEstaban, frenados,
+          firmaHumana: input.firmaHumana === true,
+          // Con qué números se decidió: sin esto no se puede auditar después por qué se puso.
+          campana: { clics: ev.clics, conversiones: ev.conversiones },
+          evidencia: aplicar.map((t) => ({ termino: t, ...(ev.terminos.get(claveTermino(t)) ?? { clics: 0, conversiones: 0 }) })),
+        },
       }).catch(() => {});
     }
-    return { ok: true, aplicados: aplicables, rechazadosPorMarca, ensayo: input.ensayo === true };
+    return { ok: true, aplicados: aplicar, rechazadosPorMarca, yaEstaban, frenados, ensayo: input.ensayo === true };
   } catch (e) {
     return { ok: false, error: `Google rechazó las negativas: ${e instanceof Error ? e.message : String(e)}` };
   }

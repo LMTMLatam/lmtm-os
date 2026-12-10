@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { decidirDespacho } from "../despacho.js";
 import { paginaParaPublicar, permisoAlcanza } from "../publicar-meta.js";
-import { dondePublica, hastaBytes, leerEstado, noEntra, publicarEnRedes, seguirDesde, textoParaLinkedin, tituloParaYoutube, urlParaConectar } from "../publicar-redes.js";
+import { dondePublica, hastaBytes, leerEstado, noEntra, opcionesInvalidas, publicarEnRedes, seguirDesde, textoParaLinkedin, tituloParaYoutube, urlParaConectar } from "../publicar-redes.js";
 
 vi.mock("../contenido-drive.js", () => ({
   token: async () => "t-drive",
@@ -31,7 +31,7 @@ describe("qué publica LMTM-OS directo", () => {
   });
 
   it("lee lo elegido en la ficha e ignora lo incompleto", () => {
-    expect(dondePublica({ publicarEn: { linkedin: { conexion: "c", id: "urn:li:organization:1", nombre: "Hotel" }, google: { id: "x" }, tiktok: { conexion: "c", id: "y" } } })).toEqual({ linkedin: { conexion: "c", id: "urn:li:organization:1", nombre: "Hotel" } });
+    expect(dondePublica({ publicarEn: { linkedin: { conexion: "c", id: "urn:li:organization:1", nombre: "Hotel" }, google: { id: "x" }, snapchat: { conexion: "c", id: "y" } } })).toEqual({ linkedin: { conexion: "c", id: "urn:li:organization:1", nombre: "Hotel" } });
     expect(dondePublica(null)).toEqual({});
   });
 });
@@ -127,5 +127,19 @@ describe("publicar", () => {
     expect(r.LinkedIn).toEqual({ ok: true, via: "propia", id: "urn:li:share:9", link: "https://www.linkedin.com/feed/update/urn:li:share:9" });
     expect(r.YouTube).toMatchObject({ ok: false, error: expect.stringMatching(/no está elegida/) });
     expect(cuerpos).toEqual([expect.objectContaining({ author: "urn:li:organization:1", commentary: "Hola", lifecycleState: "PUBLISHED" })]);
+  });
+});
+
+describe("TikTok", () => {
+  const o = { privacidad: "PUBLIC_TO_EVERYONE", comentarios: false, duo: false, stitch: false, marcaPropia: false, pagado: false };
+  it("no publica sin que alguien elija la privacidad, ni con una que la cuenta no permite", () => {
+    expect(opcionesInvalidas(undefined)).toMatch(/Falta elegir/);
+    expect(opcionesInvalidas({ ...o, privacidad: "" })).toMatch(/Falta elegir/);
+    expect(opcionesInvalidas(o, ["SELF_ONLY"])).toMatch(/no permite/);
+    expect(opcionesInvalidas(o, ["PUBLIC_TO_EVERYONE"])).toBeNull();
+  });
+  it("el contenido pagado no puede ser privado", () => {
+    expect(opcionesInvalidas({ ...o, privacidad: "SELF_ONLY", pagado: true })).toMatch(/no puede ser privado/);
+    expect(opcionesInvalidas({ ...o, privacidad: "SELF_ONLY", marcaPropia: true })).toBeNull();
   });
 });

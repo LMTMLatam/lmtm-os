@@ -132,17 +132,36 @@ async function documentoElementor(s: SesionWp, postId: number): Promise<{ nonce:
   return { nonce, elementos: d.data!.elements!, estado: d.data?.status?.value ?? "publish" };
 }
 
+/**
+ * Dónde aparece `texto` en el contenido crudo de una página, con lo que tiene alrededor, exacto. Pura.
+ * 06/12: sin esto, en las webs con Divi el agente probaba `reemplazar_texto` a ciegas para adivinar cómo estaba
+ * escrito un atributo (31 pruebas fallidas en hoteloscarlescano.com.ar).
+ */
+export function extractosCrudos(crudo: string, texto: string, margen = 150, max = 5): { veces: number; extractos: string[] } | undefined {
+  if (!crudo || !texto) return undefined;
+  const bajo = crudo.toLowerCase(), t = texto.toLowerCase();
+  const out: string[] = [];
+  let veces = 0;
+  for (let i = bajo.indexOf(t); i !== -1; i = bajo.indexOf(t, i + t.length)) {
+    veces += 1;
+    if (out.length < max) out.push(crudo.slice(Math.max(0, i - margen), i + t.length + margen));
+  }
+  return veces ? { veces, extractos: out } : undefined;
+}
+
 /** Lectura: dónde aparece un texto en la web (páginas, entradas, menús, widgets). */
 export async function buscarEnWeb(s: SesionWp, texto: string): Promise<unknown> {
   const q = encodeURIComponent(texto);
   const resultados: unknown[] = [];
   for (const tipo of ["pages", "posts"]) {
-    const r = await s.get(`/wp-json/wp/v2/${tipo}?search=${q}&context=edit&status=any&per_page=20&_fields=id,title,link,modified,status`);
-    for (const p of (Array.isArray(r.json) ? r.json : []) as Array<{ id: number; title?: { raw?: string }; link?: string; modified?: string; status?: string }>) {
+    const r = await s.get(`/wp-json/wp/v2/${tipo}?search=${q}&context=edit&status=any&per_page=20&_fields=id,title,link,modified,status,content`);
+    for (const p of (Array.isArray(r.json) ? r.json : []) as Array<{ id: number; title?: { raw?: string }; link?: string; modified?: string; status?: string; content?: { raw?: string } }>) {
       const doc = await documentoElementor(s, p.id).catch(() => null);
       const widgets: unknown[] = [];
       if (doc) editarTextos(doc.elementos, (v, e, campo) => { if (v.toLowerCase().includes(texto.toLowerCase())) widgets.push({ elemento: e.id, tipo: e.widgetType ?? e.elType, campo, extracto: v.slice(0, 300) }); return v; });
-      resultados.push({ objeto: "pagina", postId: p.id, tipo, titulo: p.title?.raw, link: p.link, estado: p.status, modificada: p.modified, elementor: !!doc, widgets });
+      // Sin Elementor (Divi, Gutenberg) el texto vive en el contenido crudo: se muestra tal cual para copiarlo en `buscar`.
+      const crudo = doc ? undefined : extractosCrudos(p.content?.raw ?? "", texto);
+      resultados.push({ objeto: "pagina", postId: p.id, tipo, titulo: p.title?.raw, link: p.link, estado: p.status, modificada: p.modified, elementor: !!doc, widgets, ...(crudo ? { contenidoCrudo: crudo } : {}) });
     }
   }
   const menus = await s.get(`/wp-json/wp/v2/menu-items?context=edit&per_page=100&search=${q}&_fields=id,title,url,menus,status`);

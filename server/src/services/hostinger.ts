@@ -595,7 +595,7 @@ export async function ejecutarCambioWeb(db: Db, p: PayloadAccionWeb, agentId: st
       const c = await cambiarContenido(sesion, r.web.domain, p.accion as never);
       const fila = await db.insert(agentActions).values({
         clientId: p.clientId, agentId, kind: `web_${p.accion.accion}`,
-        entityType: "web", entityId: r.web.domain, detail: { accion: p.accion, justificacion: p.justificacion, ok: c.ok, respaldo: c.respaldo ?? null },
+        entityType: "web", entityId: r.web.domain, detail: { accion: p.accion, justificacion: p.justificacion, ok: c.ok, detalle: c.detalle, respaldo: c.respaldo ?? null },
       }).returning({ id: agentActions.id }).then((f) => f[0]?.id ?? null).catch(() => null);
       const vuelta = c.ok && fila && p.accion.accion === "reemplazar_texto" ? ` Para volver atrás: accion "deshacer" con actionId "${fila}".` : "";
       return { ok: c.ok, detalle: c.detalle + vuelta };
